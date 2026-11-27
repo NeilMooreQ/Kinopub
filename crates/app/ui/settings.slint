@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { Pill } from "parts.slint";
 
 /// An on/off switch.
-component Toggle inherits Rectangle {
+export component Toggle inherits Rectangle {
     in-out property <bool> on;
     callback toggled(bool);
     width: 46px;
@@ -34,7 +34,7 @@ component Toggle inherits Rectangle {
 }
 
 /// A row: a title, a line under it, a control on the right.
-component Row inherits Rectangle {
+export component Row inherits Rectangle {
     in property <string> title;
     in property <string> sub;
     in property <bool> last;
@@ -78,7 +78,7 @@ component Row inherits Rectangle {
 }
 
 /// A group of rows in a rounded card, with a heading over it.
-component Group inherits VerticalLayout {
+export component Group inherits VerticalLayout {
     in property <string> title;
     spacing: 8px;
     Text {

@@ -12,7 +12,7 @@ pub mod model;
 pub mod store;
 pub mod sync;
 
-pub use api::{Client, ContentType, Feed};
+pub use api::{Client, ContentType, Feed, Via};
 pub use auth::{DeviceCode, Poll, Token};
 pub use model::*;
 
@@ -37,6 +37,9 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Network(e) => write!(f, "network: {e}"),
+            // The own relay's words (`Via`).
+            Error::Status(503, text) if text.contains("server_logged_out") => write!(f, "сервер не вошёл в kino.pub"),
+            Error::Status(401, text) if text == "relay key" => write!(f, "сервер не принял ключ (Ctrl+Shift+K)"),
             Error::Status(code, text) => write!(f, "kino.pub answered {code}: {text}"),
             Error::LoggedOut => write!(f, "not logged in"),
             Error::CodeExpired => write!(f, "the login code expired"),

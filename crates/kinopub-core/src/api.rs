@@ -75,9 +75,41 @@ impl Feed {
     }
 }
 
+/// A relay to use instead of kino.pub itself: the same API under
+/// `{base}/v1`, the person by nickname and key (the relay holds the login).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Via {
+    pub base: String,
+    pub nick: String,
+    pub key: String,
+}
+
+/// Where a request goes: kino.pub with the access token, or the relay.
+enum To {
+    Kinopub(String),
+    Relay(Via),
+}
+
+impl To {
+    fn url(&self, path: &str) -> String {
+        match self {
+            To::Kinopub(_) => format!("{API}/{path}"),
+            To::Relay(v) => format!("{}/v1/{path}", v.base),
+        }
+    }
+
+    fn sign<B>(&self, req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        match self {
+            To::Kinopub(t) => req.header("Authorization", format!("Bearer {t}")),
+            To::Relay(v) => req.header("X-Nick", &v.nick).header("X-Key", &v.key),
+        }
+    }
+}
+
 pub struct Client {
     agent: ureq::Agent,
     token: Mutex<Option<Token>>,
+    via: Mutex<Option<Via>>,
     store: Box<dyn TokenStore>,
     cache: Option<crate::cache::Cache>,
 }
@@ -92,7 +124,7 @@ impl Client {
             .build()
             .into();
         let token = store.load()?;
-        Ok(Self { agent, token: Mutex::new(token), store, cache: None })
+        Ok(Self { agent, token: Mutex::new(token), via: Mutex::new(None), store, cache: None })
     }
 
     /// Keeps the answers in `dir`, for the `*_cached` reads.
@@ -109,7 +141,35 @@ impl Client {
     }
 
     pub fn logged_in(&self) -> bool {
-        self.token.lock().unwrap().is_some()
+        self.via.lock().unwrap().is_some() || self.token.lock().unwrap().is_some()
+    }
+
+    /// Through a relay (or, `None`, kino.pub itself with this device's own
+    /// login again).
+    pub fn set_via(&self, via: Option<Via>) {
+        *self.via.lock().unwrap() = via;
+    }
+
+    pub fn via(&self) -> Option<Via> {
+        self.via.lock().unwrap().clone()
+    }
+
+    /// Asks the relay who the nickname and key are: its answer
+    /// (`{"name", "owner"}`), or why not.
+    pub fn ping(&self, via: &Via) -> Result<serde_json::Value> {
+        let mut resp = self
+            .agent
+            .get(format!("{}/ping", via.base))
+            .header("X-Nick", &via.nick)
+            .header("X-Key", &via.key)
+            .call()
+            .map_err(|e| Error::Network(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = resp.body_mut().read_to_string().map_err(|e| Error::Network(e.to_string()))?;
+        match status {
+            200 => serde_json::from_str(&body).map_err(|e| Error::Format(e.to_string())),
+            s => Err(Error::Status(s, short(&body))),
+        }
     }
 
     // ---- login ----
@@ -229,23 +289,14 @@ impl Client {
     /// `status` must be 200.
     pub fn get_json(&self, path: &str, query: &[(&str, String)]) -> Result<serde_json::Value> {
         let keep = self.cache.as_ref().filter(|_| crate::cache::keepable(path)).map(|c| (c, query));
-        self.send(path, keep, |agent, token| {
-            agent
-                .get(format!("{API}/{path}"))
-                .header("Authorization", format!("Bearer {token}"))
-                .query_pairs(query.iter().map(|(k, v)| (*k, v.as_str())))
-                .call()
+        self.send(path, keep, |agent, to| {
+            to.sign(agent.get(to.url(path))).query_pairs(query.iter().map(|(k, v)| (*k, v.as_str()))).call()
         })
     }
 
     /// POST a form to `path`.
     pub fn post(&self, path: &str, form: &[(&str, &str)]) -> Result<serde_json::Value> {
-        self.send(path, None, |agent, token| {
-            agent
-                .post(format!("{API}/{path}"))
-                .header("Authorization", format!("Bearer {token}"))
-                .send_form(form.iter().copied())
-        })
+        self.send(path, None, |agent, to| to.sign(agent.post(to.url(path))).send_form(form.iter().copied()))
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
@@ -257,18 +308,24 @@ impl Client {
         &self,
         path: &str,
         keep: Option<(&crate::cache::Cache, &[(&str, String)])>,
-        call: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        call: impl Fn(&ureq::Agent, &To) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<serde_json::Value> {
-        let mut token = self.access()?;
+        let via = self.via();
+        let mut to = match &via {
+            Some(v) => To::Relay(v.clone()),
+            None => To::Kinopub(self.access()?),
+        };
         let (mut renewed, mut waited) = (false, 0);
         loop {
-            let mut resp = call(&self.agent, &token).map_err(|e| Error::Network(e.to_string()))?;
+            let mut resp = call(&self.agent, &to).map_err(|e| Error::Network(e.to_string()))?;
             let status = resp.status().as_u16();
             let body = resp.body_mut().read_to_string().map_err(|e| Error::Network(e.to_string()))?;
             match status {
+                // The relay: its key refused (no login of ours to renew).
+                401 if via.is_some() => return Err(Error::Status(401, "relay key".into())),
                 401 if !renewed => {
                     renewed = true;
-                    token = self.renew()?;
+                    to = To::Kinopub(self.renew()?);
                 }
                 401 => return Err(Error::LoggedOut),
                 429 if waited < 3 => {

@@ -7,6 +7,7 @@ import { LoginPage } from "login.slint";
 import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.slint";
 import { PlayerPage } from "player.slint";
 import { SettingsSheet } from "settings.slint";
+import { RelaySheet } from "relay.slint";
 
 export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact }
 
@@ -102,6 +103,21 @@ export component AppWindow inherits Window {
     callback settings-clear();
     callback settings-sync();
     callback settings-logout();
+    /// The hidden «Мой сервер» sheet (Ctrl+Shift+K).
+    in-out property <bool> relay-open;
+    in-out property <bool> relay-on;
+    in-out property <string> relay-nick;
+    in-out property <string> relay-key;
+    in property <string> relay-status;
+    callback relay-show();
+    callback relay-check(string, string);
+    callback relay-done(bool, string, string);
+    callback relay-cancel();
+    changed relay-open => {
+        if !self.relay-open {
+            keys.focus();
+        }
+    }
     /// The banner's height and the window's, for the trailer's place.
     out property <length> hero-height: round(clamp(root.height * 0.74, 440px, 860px) / 1px) * 1px;
     out property <length> detail-hero-height: round(clamp(root.width * 0.52, 480px, 760px) / 1px) * 1px;
@@ -230,6 +246,15 @@ export component AppWindow inherits Window {
             if e.text == Key.Shift {
                 Held.shift = true;
                 return reject;
+            }
+            // The hidden «Мой сервер» (К on the Russian layout).
+            if e.modifiers.control && e.modifiers.shift && (e.text == "k" || e.text == "K" || e.text == "л" || e.text == "Л") {
+                if !root.relay-open { root.relay-show(); }
+                return accept;
+            }
+            if e.text == Key.Escape && root.relay-open {
+                root.relay-cancel();
+                return accept;
             }
             if e.modifiers.alt && e.text == Key.LeftArrow {
                 root.nav-back();
@@ -476,6 +501,15 @@ export component AppWindow inherits Window {
             clear => { root.settings-clear(); }
             sync => { root.settings-sync(); }
             logout => { root.settings-logout(); }
+        }
+        if root.relay-open: RelaySheet {
+            on <=> root.relay-on;
+            nick <=> root.relay-nick;
+            key <=> root.relay-key;
+            status: root.relay-status;
+            check(n, k) => { root.relay-check(n, k); }
+            done(on, n, k) => { root.relay-done(on, n, k); }
+            cancel => { root.relay-cancel(); }
         }
         // The page sinks into its own colour at the window's edges (as Unify's
         // content): under the tabs once scrolled, and always at the bottom. At

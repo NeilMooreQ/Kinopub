@@ -13,6 +13,7 @@ mod login;
 mod mpv;
 mod nav;
 mod pip;
+mod relay;
 mod player;
 mod search;
 mod settings;
@@ -57,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
+    client.set_via(relay::via());
     let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
     let ui = AppWindow::new()?;
     let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
@@ -187,6 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_hero_shown, player::hero_shown, id);
     wire!(on_hero_hidden, player::hero_hidden);
     settings::wire(&ui, &app);
+    relay::wire(&ui, &app);
     player::attach(&ui);
     if app.client.logged_in() {
         library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());

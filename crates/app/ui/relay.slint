@@ -1,0 +1,134 @@
+// The hidden «Мой сервер» sheet (Ctrl+Shift+K): the API through the
+// household's relay, by nickname and key.
+import { Theme } from "theme.slint";
+import { Pill } from "parts.slint";
+import { Toggle, Row, Group } from "settings.slint";
+
+/// A one-line field.
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> secret;
+    callback accepted();
+    width: 260px;
+    height: 32px;
+    border-radius: 8px;
+    background: Theme.surface-hover;
+    if root.text == "": Text {
+        x: 10px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: 12px;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accepted => { root.accepted(); }
+    }
+}
+
+export component RelaySheet inherits Rectangle {
+    in-out property <bool> on;
+    in-out property <string> nick;
+    in-out property <string> key;
+    in property <string> status;
+    callback check(string, string);
+    callback done(bool, string, string);
+    callback cancel();
+    background: #000000a0;
+    TouchArea {
+        clicked => { root.cancel(); }
+    }
+    sheet := Rectangle {
+        width: min(600px, root.width - 48px);
+        height: round(min(root.height - 48px, col.preferred-height + 40px) / 1px) * 1px;
+        x: round((root.width - self.width) / 2 / 1px) * 1px;
+        y: round((root.height - self.height) / 2 / 1px) * 1px;
+        border-radius: 20px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #000000c0;
+        clip: true;
+        TouchArea {}
+        col := VerticalLayout {
+            x: 24px;
+            y: 20px;
+            width: sheet.width - 48px;
+            height: self.preferred-height;
+            spacing: 22px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Мой сервер";
+                    color: Theme.text;
+                    font-size: 24px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Pill {
+                    label: "Отмена";
+                    horizontal-stretch: 0;
+                    clicked => { root.cancel(); }
+                }
+                Pill {
+                    label: "Готово";
+                    primary: true;
+                    horizontal-stretch: 0;
+                    clicked => { root.done(root.on, root.nick, root.key); }
+                }
+            }
+            Group {
+                title: "ПОДКЛЮЧЕНИЕ";
+                Row {
+                    title: "Через мой сервер";
+                    sub: "Списки и поиск идут через домашний сервер с его входом в kino.pub. Видео по-прежнему приходит напрямую.";
+                    Toggle {
+                        on <=> root.on;
+                    }
+                }
+                Row {
+                    title: "Никнейм";
+                    Field {
+                        text <=> root.nick;
+                        placeholder: "Neil";
+                    }
+                }
+                Row {
+                    title: "Ключ";
+                    sub: "Его выдаёт владелец сервера.";
+                    last: true;
+                    Field {
+                        text <=> root.key;
+                        secret: true;
+                        accepted => { root.check(root.nick, root.key); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                Pill {
+                    label: "Проверить";
+                    horizontal-stretch: 0;
+                    clicked => { root.check(root.nick, root.key); }
+                }
+                Text {
+                    text: root.status;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+}

@@ -22,6 +22,11 @@ pub struct Settings {
     /// Where the read-ahead goes, and how much it may take, GB.
     pub preload_dir: String,
     pub preload_gb: f32,
+    /// Through the own relay (`relay`) instead of kino.pub itself: who, by
+    /// nickname and key.
+    pub server_on: bool,
+    pub server_nick: String,
+    pub server_key: String,
 }
 
 impl Default for Settings {
@@ -33,6 +38,9 @@ impl Default for Settings {
             preload: true,
             preload_dir: default_preload_dir().to_string_lossy().into_owned(),
             preload_gb: 4.,
+            server_on: false,
+            server_nick: String::new(),
+            server_key: String::new(),
         }
     }
 }
@@ -57,7 +65,7 @@ pub fn get() -> Settings {
     s
 }
 
-fn set(s: Settings) {
+pub fn set(s: Settings) {
     if let Ok(json) = serde_json::to_vec_pretty(&s) {
         let _ = std::fs::create_dir_all(crate::data_dir());
         kinopub_core::cache::write_whole(&file(), &json);
@@ -181,6 +189,15 @@ pub fn sync_now(app: &Rc<App>) {
 }
 
 pub fn logout(app: &Rc<App>) {
+    // Through the relay: off it (this computer's own login, if any, stays).
+    if app.client.via().is_some() {
+        crate::relay::forget(app);
+        close(app);
+        if !app.client.logged_in() {
+            crate::login::start(app);
+        }
+        return;
+    }
     let _ = app.client.logout();
     close(app);
     crate::login::start(app);
