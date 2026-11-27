@@ -56,6 +56,7 @@ const RENDER_API_TYPE: c_int = 1;
 const RENDER_OPENGL_INIT: c_int = 2;
 const RENDER_OPENGL_FBO: c_int = 3;
 const RENDER_FLIP_Y: c_int = 4;
+const RENDER_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
 pub const FORMAT_FLAG: c_int = 3;
 pub const FORMAT_DOUBLE: c_int = 5;
@@ -275,9 +276,13 @@ impl Render {
     pub fn draw(&self, fbo: u32, w: i32, h: i32) {
         let mut target = mpv_opengl_fbo { fbo: fbo as c_int, w, h, internal_format: 0 };
         let mut flip: c_int = 0;
+        // Never wait for the frame's moment here: this is the UI's thread
+        // (waiting held every UI frame to the video's, ~40 ms).
+        let mut block: c_int = 0;
         let mut params = [
             mpv_render_param { kind: RENDER_OPENGL_FBO, data: (&mut target as *mut mpv_opengl_fbo).cast() },
             mpv_render_param { kind: RENDER_FLIP_Y, data: (&mut flip as *mut c_int).cast() },
+            mpv_render_param { kind: RENDER_BLOCK_FOR_TARGET_TIME, data: (&mut block as *mut c_int).cast() },
             mpv_render_param { kind: 0, data: std::ptr::null_mut() },
         ];
         let r = unsafe { (self.api.render_render)(self.ctx, params.as_mut_ptr()) };

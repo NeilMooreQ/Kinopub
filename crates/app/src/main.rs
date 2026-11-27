@@ -139,6 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_toggle_mute, player::toggle_mute);
     wire!(on_trailer_mute, player::trailer_mute);
     wire!(on_hero_shown, player::hero_shown, id);
+    wire!(on_hero_hidden, player::hero_hidden);
     settings::wire(&ui, &app);
     player::attach(&ui);
     if app.client.logged_in() {

@@ -158,6 +158,8 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
             // mpv's renderer without its own framebuffers: with them, sharing
             // Slint's OpenGL context garbled most of the picture.
             ("gpu-dumb-mode", "yes"),
+            // Frames are timed by mpv's core, not by waiting in the draw.
+            ("video-timing-offset", "0"),
             ("keep-open", "yes"),
             ("hls-bitrate", "max"),
             ("cache", "yes"),
@@ -288,7 +290,9 @@ pub fn attach(ui: &AppWindow) {
                 let Some(f) = frame.as_ref() else { return };
                 // Only a new frame is drawn (the UI redraws for itself too).
                 if new || r.update() & 1 != 0 {
+                    let t0 = std::time::Instant::now();
                     crate::gl::around(gl, || r.draw(f.fbo, w as i32, h as i32));
+                    fps_note(t0.elapsed());
                     app.player.drawn.set(true);
                     if new {
                         app.player.bars.borrow_mut().clear();
@@ -322,6 +326,7 @@ pub fn attach(ui: &AppWindow) {
                 }
             }
             RenderingState::AfterRendering => {
+                fps_note(std::time::Duration::ZERO);
                 if app.player.drawn.replace(false)
                     && let Some(r) = app.player.render.borrow().as_ref()
                 {
@@ -359,6 +364,27 @@ pub fn attach(ui: &AppWindow) {
     });
     if let Err(e) = r {
         eprintln!("player: no OpenGL rendering notifier: {e:?}");
+    }
+}
+
+/// KINOPUB_FPS: once a second, the UI's frames and the slowest video draw.
+fn fps_note(draw: std::time::Duration) {
+    use std::sync::Mutex;
+    static S: Mutex<Option<(std::time::Instant, u32, u32, std::time::Duration)>> = Mutex::new(None);
+    if std::env::var_os("KINOPUB_FPS").is_none() {
+        return;
+    }
+    let mut s = S.lock().unwrap();
+    let e = s.get_or_insert((std::time::Instant::now(), 0, 0, std::time::Duration::ZERO));
+    if draw > std::time::Duration::ZERO {
+        e.2 += 1;
+        e.3 = e.3.max(draw);
+    } else {
+        e.1 += 1;
+    }
+    if e.0.elapsed() >= std::time::Duration::from_secs(1) {
+        eprintln!("fps: ui {} video {} slowest draw {:?}", e.1, e.2, e.3);
+        *e = (std::time::Instant::now(), 0, 0, std::time::Duration::ZERO);
     }
 }
 
@@ -1130,6 +1156,11 @@ pub fn hero_shown(app: &Rc<App>, id: i32) {
     if app.player.trailer_screen.get() == 4 && (app.player.trailer.get() || app.player.trailer_wait.running()) {
         return;
     }
+    // Back at the banner, its trailer still there: it just goes on.
+    if app.player.trailer.get() && app.player.trailer_screen.get() == 1 && app.player.trailer_for.get() == i64::from(id) {
+        send(|mpv| mpv.set("pause", "no"));
+        return;
+    }
     stop_trailer(app);
     if ui.get_home_scroll() < -60. {
         return;
@@ -1206,6 +1237,13 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
         *app.player.pending.borrow_mut() = Some(url);
     }
     ui.window().request_redraw();
+}
+
+/// The banner scrolled out of sight: its trailer waits (paused).
+pub fn hero_hidden(app: &Rc<App>) {
+    if app.player.trailer.get() && app.player.trailer_screen.get() == 1 {
+        send(|mpv| mpv.set("pause", "yes"));
+    }
 }
 
 /// Trailers' first and last seconds: studios' logos, credits.

@@ -87,8 +87,11 @@ export component AppWindow inherits Window {
     }
     /// Home scrolled back to its banner: its trailer again.
     property <bool> home-top: root.home-scroll > -60px;
+    callback hero-hidden();
     changed home-top => {
-        if root.home-top && root.screen == 1 && root.heroes.length > root.hero-index {
+        if !root.home-top {
+            root.hero-hidden();
+        } else if root.screen == 1 && root.heroes.length > root.hero-index {
             root.hero-shown(root.heroes[root.hero-index].id);
         }
     }
