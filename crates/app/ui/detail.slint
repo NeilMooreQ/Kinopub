@@ -202,47 +202,32 @@ component Chip inherits Rectangle {
 /// «▶ ━━━ 38 мин»: the play button with how far you got.
 component PlayButton inherits Rectangle {
     in property <string> label;
-    in property <float> progress;
-    in property <string> note;
     callback clicked();
-    height: 44px;
-    width: row.preferred-width + 40px;
+    height: 48px;
+    width: max(180px, row.preferred-width + 48px);
     border-radius: self.height / 2;
     background: ta.has-hover ? #ffffff : Theme.primary;
     animate background { duration: 150ms; }
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale: ta.pressed ? 0.97 : 1;
+    animate transform-scale { duration: 120ms; }
     row := HorizontalLayout {
-        x: 20px;
+        x: (parent.width - self.width) / 2;
         width: self.preferred-width;
         spacing: 10px;
-        alignment: center;
         VerticalLayout {
             alignment: center;
             Path {
-                width: 12px;
-                height: 14px;
-                commands: "M 0 0 L 12 7 L 0 14 Z";
+                width: 13px;
+                height: 15px;
+                commands: "M 0 0 L 13 7.5 L 0 15 Z";
                 fill: Theme.on-primary;
             }
         }
-        if root.progress > 0: VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 46px;
-                height: 4px;
-                border-radius: 2px;
-                background: #0b0b0f40;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * clamp(root.progress, 0, 1);
-                    border-radius: 2px;
-                    background: Theme.on-primary;
-                }
-            }
-        }
         Text {
-            text: root.progress > 0 && root.note != "" ? root.note : root.label;
+            text: root.label;
             color: Theme.on-primary;
-            font-size: Theme.size-body;
+            font-size: 15px;
             font-weight: 700;
             vertical-alignment: center;
         }
@@ -253,6 +238,36 @@ component PlayButton inherits Rectangle {
     }
     accessible-role: button;
     accessible-label: root.label;
+}
+
+/// How far through, under the play button: a thin line and what is left.
+component Through inherits HorizontalLayout {
+    in property <float> progress;
+    in property <string> note;
+    spacing: 10px;
+    alignment: start;
+    if root.progress > 0: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 120px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: #ffffff38;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.progress, 0, 1);
+                border-radius: 1.5px;
+                background: Theme.text;
+            }
+        }
+    }
+    Text {
+        text: root.note;
+        color: #d0d0d6;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
 }
 
 /// A section's title: «Похожее».
@@ -290,12 +305,36 @@ export component DetailPage inherits Rectangle {
     /// A trailer plays behind the head (mpv draws it under the UI).
     in property <bool> trailer;
     in property <image> video;
+    in property <int> crop-top;
+    in property <int> crop-bottom;
     in property <bool> trailer-muted;
     callback trailer-mute();
     property <length> head-height: clamp(root.width * 0.52, 480px, 760px);
+    /// The video plays in the head (the player is this page's child): the
+    /// head grows to `grow` (the window), the page scrolls on under it.
+    in property <bool> playing;
+    in property <length> grow;
+    /// Bumped by each title opened: the page comes in (fades, slides from
+    /// the right); `leaving`: it goes out the same way, back to home.
+    in property <int> nav;
+    in property <bool> leaving;
+    property <bool> entered;
+    property <bool> on: root.entered && !root.leaving;
+    changed nav => { root.entered = false; }
+    Timer {
+        interval: 16ms;
+        running: !root.entered;
+        triggered => { root.entered = true; }
+    }
+    opacity: root.on ? 1 : 0;
+    // In: 300 ms; out: 220 ms; a reset (a new title): at once.
+    animate opacity { duration: root.on ? 300ms : root.leaving ? 220ms : 0ms; easing: ease-out; }
     property <bool> trailer-shown: root.trailer && page.content-y > -6px;
     background: Theme.bg;
     page := Flickable {
+        x: root.on ? 0 : 40px;
+        animate x { duration: root.on ? 300ms : root.leaving ? 220ms : 0ms; easing: ease-out; }
+        width: root.width;
         interactive: false;
         content-height: col.preferred-height;
         animate content-y { duration: 180ms; easing: ease-out; }
@@ -316,7 +355,7 @@ export component DetailPage inherits Rectangle {
                 // The head: the art (or the trailer) full width, what it is
                 // over its bottom.
                 Rectangle {
-                    height: root.head-height;
+                    height: root.playing ? root.grow : max(root.head-height, root.grow);
                     background: #000000;
                     clip: true;
                     Image {
@@ -329,6 +368,8 @@ export component DetailPage inherits Rectangle {
                     }
                     Image {
                         source: root.video;
+                        source-clip-y: root.crop-top;
+                        source-clip-height: max(1, self.source.height - root.crop-top - root.crop-bottom);
                         width: parent.width;
                         height: parent.height;
                         image-fit: cover;
@@ -442,14 +483,12 @@ export component DetailPage inherits Rectangle {
                             padding-top: 8px;
                             PlayButton {
                                 label: root.detail.play-label;
-                                progress: root.detail.play-progress;
-                                note: root.detail.play-note;
                                 clicked => { root.play(); }
                             }
                             // In the bookmarks: «✓», else «+».
                             Rectangle {
-                                width: 44px;
-                                height: 44px;
+                                width: 48px;
+                                height: 48px;
                                 border-radius: self.height / 2;
                                 background: sa.has-hover ? Theme.glass-hover : Theme.glass;
                                 animate background { duration: 150ms; }
@@ -467,6 +506,10 @@ export component DetailPage inherits Rectangle {
                                 accessible-role: button;
                                 accessible-label: root.detail.saved ? "В закладках" : "В закладки";
                             }
+                        }
+                        if root.detail.play-label != "" && root.detail.play-note != "": Through {
+                            progress: root.detail.play-progress;
+                            note: root.detail.play-note;
                         }
                         if root.loading: Text {
                             text: "Загружаем…";
@@ -490,7 +533,8 @@ export component DetailPage inherits Rectangle {
                         }
                     }
                     // The cast, bottom right.
-                    if root.detail.cast != "": VerticalLayout {
+                    // Only where it has room beside the text (the cast row is below).
+                    if root.detail.cast != "" && root.width >= 1100px: VerticalLayout {
                         x: parent.width - Theme.side - self.width;
                         y: parent.height - self.height - 12px;
                         width: min(320px, parent.width * 0.26);
@@ -509,6 +553,8 @@ export component DetailPage inherits Rectangle {
                             height: min(self.preferred-height, 3 * 16px);
                         }
                     }
+                    // The player, when playing.
+                    @children
                 }
                 // The season (a menu) and its episodes.
                 if root.detail.series && root.seasons.length > 0: VerticalLayout {
@@ -800,7 +846,17 @@ export component DetailPage inherits Rectangle {
         }
     }
     // Back, over everything.
+    // A strip under the back button once the head has scrolled away.
     Rectangle {
+        height: 72px;
+        y: 0;
+        background: page.content-y < -((root.playing ? root.grow : root.head-height) - 72px) ? #0b0b0fe0 : #0b0b0f00;
+        animate background { duration: 250ms; }
+    }
+    // While playing, the player's own controls are at the top: this one
+    // shows once they scroll away (and closes the player).
+    Rectangle {
+        visible: !root.playing || page.content-y < -(root.grow - 72px);
         x: Theme.side - 8px;
         y: 16px;
         width: 40px;

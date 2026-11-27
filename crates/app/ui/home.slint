@@ -4,6 +4,12 @@ import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, 
 /// A titled row of cards that pages sideways with the arrows.
 component ShelfRow inherits Rectangle {
     in property <Shelf> shelf;
+    /// A card's trailer: the title playing (0 none) and the picture.
+    in property <int> card-trailer;
+    in property <image> video;
+    in property <int> crop-top;
+    in property <int> crop-bottom;
+    callback card-hover(int, bool);
     callback open(int);
     property <length> art-w: root.shelf.style == 1 ? Theme.wide-w : root.shelf.style == 3 ? 300px : Theme.poster-w;
     property <length> art-h: root.shelf.style == 1 ? Theme.wide-h : root.shelf.style == 3 ? 380px : Theme.poster-h;
@@ -84,6 +90,11 @@ component ShelfRow inherits Rectangle {
                     }
                     if root.shelf.style == 3: TallCard {
                         card: c;
+                        playing: root.card-trailer == c.id;
+                        video: root.video;
+                        crop-top: root.crop-top;
+                        crop-bottom: root.crop-bottom;
+                        hover(on) => { root.card-hover(c.id, on); }
                         clicked => { root.open(c.id); }
                     }
                 }
@@ -114,6 +125,8 @@ component HeroBanner inherits Rectangle {
     /// The trailer plays here (and shows: the page is at its top).
     in property <bool> trailer;
     in property <image> video;
+    in property <int> crop-top;
+    in property <int> crop-bottom;
     in property <bool> muted;
     callback open(int);
     callback play(int);
@@ -132,9 +145,11 @@ component HeroBanner inherits Rectangle {
             animate opacity { duration: 500ms; }
         }
     }
-    // The trailer, over the art, cropped to fill.
+    // The trailer, over the art, cropped to fill (its own bars cut off).
     Image {
         source: root.video;
+        source-clip-y: root.crop-top;
+        source-clip-height: max(1, self.source.height - root.crop-top - root.crop-bottom);
         width: parent.width;
         height: parent.height;
         image-fit: cover;
@@ -407,11 +422,16 @@ export component HomePage inherits Rectangle {
     /// A trailer plays in the banner (`video`); its sound.
     in property <bool> trailer;
     in property <image> video;
+    in property <int> crop-top;
+    in property <int> crop-bottom;
     in property <bool> trailer-muted;
     callback trailer-mute();
+    /// A big card's trailer (the title, 0 none): then not the banner's.
+    in property <int> card-trailer;
+    callback card-hover(int, bool);
     /// The banner's height (Rust fits the trailer to it).
     out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
-    property <bool> trailer-shown: root.trailer && root.tab != 4 && page.content-y > -6px;
+    property <bool> trailer-shown: root.trailer && root.card-trailer == 0 && root.tab != 4 && page.content-y > -6px;
     background: Theme.bg;
     changed tab => {
         if self.tab == 4 {
@@ -437,6 +457,8 @@ export component HomePage inherits Rectangle {
                     height: root.hero-height;
                     trailer: root.trailer-shown;
                     video: root.video;
+                    crop-top: root.crop-top;
+                    crop-bottom: root.crop-bottom;
                     muted: root.trailer-muted;
                     mute => { root.trailer-mute(); }
                     heroes: root.heroes;
@@ -461,6 +483,11 @@ export component HomePage inherits Rectangle {
                 }
                 for s in root.shelves: ShelfRow {
                     shelf: s;
+                    card-trailer: root.trailer ? root.card-trailer : 0;
+                    video: root.video;
+                    crop-top: root.crop-top;
+                    crop-bottom: root.crop-bottom;
+                    card-hover(id, on) => { root.card-hover(id, on); }
                     open(id) => { root.open(id); }
                 }
             }
@@ -513,7 +540,7 @@ export component HomePage inherits Rectangle {
                 accessible-label: tab;
             }
             Rectangle { horizontal-stretch: 1; }
-            Text {
+            if root.width >= 1100px: Text {
                 text: root.user;
                 color: Theme.muted;
                 font-size: Theme.size-body;

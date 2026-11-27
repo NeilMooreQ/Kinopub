@@ -16,8 +16,8 @@ pub struct Settings {
     pub extras: bool,
     /// Trailers behind the banners.
     pub trailers: bool,
-    /// Read ahead of playback (the whole video as the network allows) and
-    /// the next episode near the end.
+    /// What plays and the next episode saved on disk (kept between runs;
+    /// see `downloads`), mpv reading ahead meanwhile.
     pub preload: bool,
     /// Where the read-ahead goes, and how much it may take, GB.
     pub preload_dir: String,

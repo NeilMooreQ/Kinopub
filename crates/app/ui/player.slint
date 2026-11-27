@@ -44,6 +44,16 @@ component Glyph inherits Rectangle {
         stroke: Theme.text;
         stroke-width: 1.8px;
     }
+    // Picture in picture: a small screen in the corner of a big one.
+    if root.name == "pip": Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 1 2.5 L 15 2.5 L 15 13.5 L 1 13.5 Z M 8 8 L 13 8 L 13 11.5 L 8 11.5 Z";
+        stroke: Theme.text;
+        stroke-width: 1.5px;
+    }
     if root.name == "volume" || root.name == "muted": Path {
         viewbox-width: 16;
         viewbox-height: 16;
@@ -221,6 +231,13 @@ export component PlayerPage inherits Rectangle {
     callback set-volume(float);
     callback toggle-mute();
     callback toggle-fullscreen();
+    /// Small (picture in picture): the picture, play and the way back; the
+    /// picture drags the window.
+    in property <bool> compact;
+    callback pip();
+    callback drag-by(length, length);
+    callback dropped();
+    property <bool> dragged;
     /// 0 none, 1 audio, 2 subtitles, 3 quality, 4 speed.
     property <int> menu;
     property <int> idle;
@@ -243,14 +260,35 @@ export component PlayerPage inherits Rectangle {
     }
     // The whole picture: a click pauses, a double click fills the screen.
     TouchArea {
-        mouse-cursor: root.shown ? MouseCursor.default : MouseCursor.none;
+        mouse-cursor: root.compact && self.pressed ? MouseCursor.grabbing : root.shown ? MouseCursor.default : MouseCursor.none;
         changed mouse-x => { root.idle = 0; }
         changed mouse-y => { root.idle = 0; }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.dragged = false;
+            }
+            if e.kind == PointerEventKind.up && root.dragged {
+                root.dropped();
+            }
+        }
+        moved => {
+            if root.compact && self.pressed {
+                if abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px {
+                    root.dragged = true;
+                }
+                if root.dragged {
+                    root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+        }
         clicked => {
             root.idle = 0;
+            if root.dragged { return; }
             if root.menu != 0 { root.menu = 0; } else { root.toggle-pause(); }
         }
-        double-clicked => { root.toggle-fullscreen(); }
+        double-clicked => {
+            if root.compact { root.pip(); } else { root.toggle-fullscreen(); }
+        }
     }
     // Shades so the controls read on any picture.
     Rectangle {
@@ -303,8 +341,8 @@ export component PlayerPage inherits Rectangle {
         animate opacity { duration: 250ms; }
         // Top left: back, full screen.
         Rectangle {
-            x: 24px;
-            y: 22px;
+            x: root.compact ? 10px : 24px;
+            y: root.compact ? 10px : 22px;
             width: tl.preferred-width + 8px;
             height: 40px;
             border-radius: 20px;
@@ -312,22 +350,29 @@ export component PlayerPage inherits Rectangle {
             tl := HorizontalLayout {
                 padding: 4px;
                 spacing: 2px;
-                PillButton {
+                if !root.compact: PillButton {
                     hovered => { root.idle = 0; }
                     glyph: "back";
                     label: "Назад";
                     clicked => { root.close(); }
                 }
-                PillButton {
+                if !root.compact: PillButton {
                     hovered => { root.idle = 0; }
                     glyph: root.fullscreen ? "window" : "full";
                     label: root.fullscreen ? "Окно" : "Во весь экран";
                     clicked => { root.toggle-fullscreen(); }
                 }
+                PillButton {
+                    hovered => { root.idle = 0; }
+                    glyph: "pip";
+                    label: root.compact ? "Вернуть в окно" : "Картинка в картинке";
+                    clicked => { root.pip(); }
+                }
             }
         }
         // Top right: the volume.
         volume-box := Rectangle {
+            visible: !root.compact;
             x: parent.width - self.width - 24px;
             y: 22px;
             width: 190px;
@@ -411,7 +456,7 @@ export component PlayerPage inherits Rectangle {
             }
         }
         // Bottom left: what plays.
-        VerticalLayout {
+        if !root.compact: VerticalLayout {
             x: 26px;
             y: parent.height - 72px - self.height - 14px;
             width: parent.width * 0.5;
@@ -434,6 +479,7 @@ export component PlayerPage inherits Rectangle {
         }
         // Bottom right: next, subtitles, voices, quality, speed.
         Rectangle {
+            visible: !root.compact;
             x: parent.width - self.width - 24px;
             y: parent.height - 72px - self.height - 14px;
             width: br.preferred-width + 8px;
@@ -480,7 +526,20 @@ export component PlayerPage inherits Rectangle {
             }
         }
         // The seek bar in a pill.
+        // Small: where it is, a thin line at the bottom.
+        if root.compact: Rectangle {
+            x: 0;
+            y: parent.height - 3px;
+            height: 3px;
+            background: #ffffff30;
+            Rectangle {
+                x: 0;
+                width: parent.width * (root.duration > 0 ? clamp(root.time / root.duration, 0, 1) : 0);
+                background: Theme.text;
+            }
+        }
         seek-box := Rectangle {
+            visible: !root.compact;
             x: 24px;
             y: parent.height - self.height - 22px;
             width: parent.width - 48px;

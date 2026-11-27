@@ -36,6 +36,10 @@ pub struct State {
     frame: RefCell<Option<crate::gl::Frame>>,
     /// A frame was drawn this round (mpv is told it went on screen).
     drawn: Cell<bool>,
+    /// A trailer's black bars as last looked at (top, bottom; the latest
+    /// three), and when.
+    bars: RefCell<std::collections::VecDeque<(u32, u32)>>,
+    bars_at: Cell<Option<std::time::Instant>>,
     /// The picture's size as shown (mpv's dwidth × dheight), for its shape.
     video_w: Cell<f32>,
     video_h: Cell<f32>,
@@ -85,9 +89,33 @@ struct Now {
 
 impl Now {
     /// One quality, one voice.
+    /// The saved video's name: the title, the episode, the quality, the voice.
+    fn key(&self) -> String {
+        let quality = self.video.files.get(self.file).map_or("", |f| f.quality.as_str());
+        format!("{}-{}-{}-{}-a{}", self.item.id, self.season.unwrap_or(0), self.video.number, quality, self.voice())
+    }
+
+    /// kino.pub's audio index of the voice.
+    fn voice(&self) -> i32 {
+        self.video.audios.get(self.audio).map_or(1, |a| if a.index > 0 { a.index } else { self.audio as i32 + 1 })
+    }
+
+    /// What to play: the saved video, or the stream (saved meanwhile, when
+    /// the settings preload).
+    fn source(&self) -> Option<String> {
+        if let Some(f) = crate::downloads::local(&self.key()) {
+            return Some(f.to_string_lossy().into_owned());
+        }
+        let url = self.url()?;
+        if crate::settings::get().preload {
+            crate::downloads::fetch(self.key(), url.clone());
+        }
+        Some(url)
+    }
+
     fn url(&self) -> Option<String> {
         let f = self.video.files.get(self.file).or(self.video.files.first())?;
-        let voice = self.video.audios.get(self.audio).map_or(1, |a| if a.index > 0 { a.index } else { self.audio as i32 + 1 });
+        let voice = self.voice();
         Some(if f.url.hls.is_empty() { f.url.hls4.clone() } else { with_voice(&f.url.hls, voice) })
     }
 }
@@ -262,6 +290,30 @@ pub fn attach(ui: &AppWindow) {
                 if new || r.update() & 1 != 0 {
                     crate::gl::around(gl, || r.draw(f.fbo, w as i32, h as i32));
                     app.player.drawn.set(true);
+                    if new {
+                        app.player.bars.borrow_mut().clear();
+                        ui.set_video_crop_top(0);
+                        ui.set_video_crop_bottom(0);
+                    }
+                    // A trailer's baked-in bars: looked for once a second,
+                    // cut off as the last three looks agree (the smallest).
+                    let due = app.player.bars_at.get().is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1));
+                    if app.player.trailer.get() && due {
+                        app.player.bars_at.set(Some(std::time::Instant::now()));
+                        let mut seen = app.player.bars.borrow_mut();
+                        seen.push_back(crate::gl::bars(gl, f));
+                        if seen.len() > 3 {
+                            seen.pop_front();
+                        }
+                        if seen.len() == 3 {
+                            let mt = seen.iter().map(|s| s.0).min().unwrap_or(0);
+                            let mb = seen.iter().map(|s| s.1).min().unwrap_or(0);
+                            // Thin ones are the picture's own dark edge.
+                            let cut = |v: u32| if v > f.h / 40 { v as i32 + 2 } else { 0 };
+                            ui.set_video_crop_top(cut(mt));
+                            ui.set_video_crop_bottom(cut(mb));
+                        }
+                    }
                 }
                 if new && let Some(tex) = std::num::NonZeroU32::new(f.tex) {
                     // SAFETY: the texture lives in this window's context until replaced.
@@ -320,6 +372,10 @@ fn video_size(ui: &AppWindow, app: &Rc<App>) -> (u32, u32) {
     let (ww, wh) = (win.width.max(1) as f32, win.height.max(1) as f32);
     let (w, h) = if ui.get_screen() == 3 && !app.player.trailer.get() {
         if ww / wh > aspect { (wh * aspect, wh) } else { (ww, ww / aspect) }
+    } else if app.player.trailer_screen.get() == 4 {
+        // A card (300 × 380 px, cropped): enough for it at 200 %.
+        let h = 760. * ui.window().scale_factor().min(2.) / 2.;
+        (h * aspect, h)
     } else {
         (ww, ww / aspect)
     };
@@ -391,7 +447,11 @@ fn listen(mpv: &'static mpv::Mpv) {
                 mpv::EVENT_PLAYBACK_RESTART => Ev::Restarted,
                 mpv::EVENT_END_FILE => {
                     let end = unsafe { &*(e.data as *const mpv::mpv_event_end_file) };
-                    if end.reason == mpv::END_ERROR { Ev::Failed } else { continue }
+                    match end.reason {
+                        mpv::END_ERROR => Ev::Failed,
+                        mpv::END_EOF => Ev::Ended,
+                        _ => continue,
+                    }
                 }
                 _ => continue,
             };
@@ -407,6 +467,8 @@ enum Ev {
     Loaded,
     Restarted,
     Failed,
+    /// A file played to its end (or to `end`).
+    Ended,
 }
 
 /// Plays a video of a title: `season` for a series, the video's number,
@@ -431,6 +493,7 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
         cache(mpv, &settings);
         mpv.set("pause", "no");
         mpv.set("start", &start_at);
+        mpv.set("end", "none");
     });
     if app.player.render.borrow().is_some() {
         load(url);
@@ -441,26 +504,27 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
     }
 }
 
-/// mpv's read-ahead as the settings say: with preload, as much of the video
-/// as the network gives, on disk in the chosen folder, up to the chosen
-/// size, and the next playlist entry opened before this one ends.
+/// mpv's read-ahead: modest and in memory (whole videos are saved by
+/// `downloads`); with preload, the next playlist entry opened early.
 fn cache(mpv: &mpv::Mpv, s: &crate::settings::Settings) {
-    if s.preload {
-        let _ = std::fs::create_dir_all(&s.preload_dir);
-        mpv.set("cache", "yes");
-        mpv.set("cache-on-disk", "yes");
-        mpv.set("demuxer-cache-dir", &s.preload_dir);
-        mpv.set("demuxer-max-bytes", &format!("{}MiB", (s.preload_gb.max(0.5) * 1024.) as u64));
-        mpv.set("demuxer-max-back-bytes", "512MiB");
-        mpv.set("demuxer-readahead-secs", "36000");
-        mpv.set("prefetch-playlist", "yes");
-    } else {
-        mpv.set("cache-on-disk", "no");
-        mpv.set("demuxer-max-bytes", "300MiB");
-        mpv.set("demuxer-max-back-bytes", "100MiB");
-        mpv.set("demuxer-readahead-secs", "60");
-        mpv.set("prefetch-playlist", "no");
-    }
+    mpv.set("hls-bitrate", "max");
+    mpv.set("cache", "yes");
+    mpv.set("cache-on-disk", "no");
+    mpv.set("demuxer-max-bytes", "200MiB");
+    mpv.set("demuxer-max-back-bytes", "64MiB");
+    mpv.set("demuxer-readahead-secs", "300");
+    mpv.set("prefetch-playlist", if s.preload { "yes" } else { "no" });
+}
+
+/// A trailer's read-ahead: small (it is short, and seen in passing).
+fn trailer_cache(mpv: &mpv::Mpv) {
+    // 720p is plenty for a banner or a card.
+    mpv.set("hls-bitrate", "3500000");
+    mpv.set("cache-on-disk", "no");
+    mpv.set("demuxer-max-bytes", "32MiB");
+    mpv.set("demuxer-max-back-bytes", "8MiB");
+    mpv.set("demuxer-readahead-secs", "20");
+    mpv.set("prefetch-playlist", "no");
 }
 
 /// The state and the screen for a video of `item` (no load): its quality
@@ -480,7 +544,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
         .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
         .unwrap_or(0);
     let now = Now { item: item.clone(), season, video: video.clone(), file, audio };
-    let Some(url) = now.url() else {
+    let Some(url) = now.source() else {
         show_error(&ui, "у этого видео нет потока");
         return None;
     };
@@ -523,6 +587,13 @@ static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 
 fn load(url: String) {
     LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    crate::with_app(|app| {
+        app.player.bars.borrow_mut().clear();
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_video_crop_top(0);
+            ui.set_video_crop_bottom(0);
+        }
+    });
     WAITING.store(true, std::sync::atomic::Ordering::Relaxed);
     send(move |mpv| {
         if let Err(e) = mpv.command(&["loadfile", &url, "replace"]) {
@@ -561,7 +632,7 @@ fn event(app: &Rc<App>, ev: Ev) {
             }
             Ev::Prop(name, v) if name == "eof-reached" && v > 0.5 => stop_trailer(app),
             Ev::Prop(name, v) if name == "mute" => ui.set_trailer_muted(v > 0.5),
-            Ev::Failed => stop_trailer(app),
+            Ev::Failed | Ev::Ended => stop_trailer(app),
             _ => {}
         }
         return;
@@ -618,6 +689,8 @@ fn event(app: &Rc<App>, ev: Ev) {
             ui.set_player_buffering(false);
         }
         Ev::Failed => show_error(&ui, "поток не открылся"),
+        // The end of a file shows through `eof-reached` (and the next episode).
+        Ev::Ended => {}
     }
 }
 
@@ -773,7 +846,7 @@ fn queue_next(app: &Rc<App>) {
             .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
             .unwrap_or(0);
         let next = Now { item: n.item.clone(), season, video, file, audio };
-        next.url().map(|u| (season, number, u))
+        next.source().map(|u| (season, number, u))
     };
     let Some((season, number, url)) = next else { return };
     app.player.queued.set(Some((season, number)));
@@ -863,7 +936,7 @@ pub fn pick_quality(app: &Rc<App>, i: i32) {
 /// The current video again from where it is: a voice or a quality changed.
 fn reload(app: &Rc<App>) {
     let Some(ui) = app.ui.upgrade() else { return };
-    let Some(url) = app.player.now.borrow().as_ref().and_then(Now::url) else { return };
+    let Some(url) = app.player.now.borrow().as_ref().and_then(Now::source) else { return };
     let at = ui.get_player_time().max(0.);
     ui.set_player_buffering(true);
     send(move |mpv| mpv.set("start", &format!("{at:.1}")));
@@ -920,6 +993,7 @@ pub fn volume(_app: &Rc<App>, by: i32) {
 }
 
 pub fn toggle_fullscreen(app: &Rc<App>) {
+    crate::pip::leave(app);
     if let Some(ui) = app.ui.upgrade() {
         let on = !ui.get_player_fullscreen();
         ui.window().set_fullscreen(on);
@@ -929,6 +1003,7 @@ pub fn toggle_fullscreen(app: &Rc<App>) {
 
 /// Back to the title's page; kino.pub learns where it stopped.
 pub fn close(app: &Rc<App>) {
+    crate::pip::leave(app);
     save_position(app);
     app.player.pending.borrow_mut().take();
     send(|mpv| {
@@ -1050,8 +1125,15 @@ fn send_mark(app: &Rc<App>, t: f64) {
 /// The banner shows title `id`: its trailer plays after a moment on it
 /// (silent unless the viewer turned the sound on), in the banner.
 pub fn hero_shown(app: &Rc<App>, id: i32) {
-    stop_trailer(app);
     let Some(ui) = app.ui.upgrade() else { return };
+    // A card's trailer goes on; the banner scrolled away plays nothing.
+    if app.player.trailer_screen.get() == 4 && (app.player.trailer.get() || app.player.trailer_wait.running()) {
+        return;
+    }
+    stop_trailer(app);
+    if ui.get_home_scroll() < -60. {
+        return;
+    }
     if ui.get_screen() != 1 || ui.get_tab() == 4 || id <= 0 {
         return;
     }
@@ -1091,9 +1173,11 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     let Some(ui) = app.ui.upgrade() else { return };
     // Moved on meanwhile: another title, page or the player.
     let screen = app.player.trailer_screen.get();
+    // 4: a big card on home.
+    let page = if screen == 4 { 1 } else { screen };
     if app.player.trailer_for.get() != id
-        || ui.get_screen() != screen
-        || (screen == 1 && ui.get_tab() == 4)
+        || ui.get_screen() != page
+        || (page == 1 && ui.get_tab() == 4)
         || ui.get_settings_open()
         || app.player.now.borrow().is_some()
     {
@@ -1103,18 +1187,39 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
         return;
     }
     app.player.trailer.set(true);
-    let muted = ui.get_trailer_muted();
+    // A card's preview is silent; the studios' logos at the start and the
+    // credits at the end are skipped.
+    let muted = ui.get_trailer_muted() || screen == 4;
     send(move |mpv| {
         mpv.set("mute", if muted { "yes" } else { "no" });
-        mpv.set("start", "none");
+        mpv.set("start", &TRAILER_SKIP.0.to_string());
+        mpv.set("end", &format!("-{}", TRAILER_SKIP.1));
+        trailer_cache(mpv);
         mpv.set("pause", "no");
     });
+    if screen == 4 {
+        ui.set_card_trailer(id as i32);
+    }
     if app.player.render.borrow().is_some() {
         load(url);
     } else {
         *app.player.pending.borrow_mut() = Some(url);
     }
     ui.window().request_redraw();
+}
+
+/// Trailers' first and last seconds: studios' logos, credits.
+const TRAILER_SKIP: (u32, u32) = (8, 10);
+
+/// The pointer on a big card (or off it): its trailer after a moment,
+/// in the card; gone when the pointer leaves.
+pub fn card_hover(app: &Rc<App>, id: i32, on: bool) {
+    if on {
+        stop_trailer(app);
+        wait_trailer(app, 4, i64::from(id), 900);
+    } else if app.player.trailer_screen.get() == 4 && app.player.trailer_for.get() == i64::from(id) {
+        stop_trailer(app);
+    }
 }
 
 /// No trailer (another page, a title opened, the player).
@@ -1127,6 +1232,7 @@ pub fn stop_trailer(app: &Rc<App>) {
     }
     if let Some(ui) = app.ui.upgrade() {
         ui.set_trailer(false);
+        ui.set_card_trailer(0);
     }
 }
 

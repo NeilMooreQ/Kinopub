@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod detail;
+mod downloads;
 mod extras;
 mod gl;
 mod home;
@@ -9,6 +10,7 @@ mod images;
 mod library_sync;
 mod login;
 mod mpv;
+mod pip;
 mod player;
 mod search;
 mod settings;
@@ -28,6 +30,7 @@ pub struct App {
     pub home: RefCell<home::Models>,
     pub detail: RefCell<detail::State>,
     pub player: player::State,
+    pub pip: pip::State,
     pub search: RefCell<search::State>,
 }
 
@@ -46,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
     let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
     let ui = AppWindow::new()?;
-    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), search: Default::default() });
+    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
         let app = app.clone();
@@ -115,6 +118,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_close, player::close);
     wire!(on_player_next, player::next);
     wire!(on_player_toggle_fullscreen, player::toggle_fullscreen);
+    wire!(on_pip_toggle, pip::toggle);
+    {
+        let app = app.clone();
+        ui.on_card_hover(move |id, on| player::card_hover(&app, id, on));
+    }
+    wire!(on_pip_dropped, pip::dropped);
+    {
+        let app = app.clone();
+        ui.on_pip_drag(move |dx, dy| pip::drag(&app, dx, dy));
+    }
     wire!(on_player_seek, player::seek, t);
     wire!(on_player_step, player::step, d);
     wire!(on_player_volume, player::volume, v);
@@ -147,6 +160,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         login::start(&app);
     }
+    // KINOPUB_SIZE=<w>x<h>: the window's size, logical px (checks).
+    if let Some((w, h)) = std::env::var("KINOPUB_SIZE").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
     shot_later(&ui);
     ui.run()?;
     Ok(())
@@ -164,7 +184,7 @@ fn shot_later(ui: &AppWindow) {
     slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
         let Some(ui) = weak.upgrade() else { return };
         if scroll > 0. {
-            if ui.get_screen() == 2 {
+            if ui.get_screen() >= 2 {
                 ui.set_detail_scroll(-scroll);
             } else {
                 ui.set_home_scroll(-scroll);

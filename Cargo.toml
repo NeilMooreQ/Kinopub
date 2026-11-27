@@ -19,7 +19,7 @@ slint-build = { version = "=1.18.1", default-features = false, features = ["comp
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # SQLite built in (bundled): FTS5 for the catalog search.
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
-windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_System_LibraryLoader"] }
 
 [profile.dev.package."*"]
 opt-level = 2
@@ -28,3 +28,11 @@ opt-level = 2
 # at a low frame rate even in checks.
 [profile.dev.package.kinopub]
 opt-level = 2
+
+# A small, quick release: one optimized unit, no symbols, no unwinding.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -183,7 +183,7 @@ export component SettingsSheet inherits Rectangle {
                     }
                     Row {
                         title: "Предзагрузка";
-                        sub: "Фильм загружается вперёд, пока смотрите, озвучки переключаются без паузы, следующая серия начинает грузиться ближе к концу (другие версии фильма — нет).";
+                        sub: "То, что смотрите, и следующая серия сохраняются на диск и остаются между запусками: потом играют без сети. Недокачанное продолжается при следующем просмотре. Озвучки переключаются без паузы.";
                         Toggle {
                             on <=> root.preload;
                             toggled(v) => { root.flag("preload", v); }
@@ -191,7 +191,7 @@ export component SettingsSheet inherits Rectangle {
                     }
                     Row {
                         title: "Объём предзагрузки";
-                        sub: root.preload-gb + " ГБ на диске";
+                        sub: root.preload-gb + " ГБ на диске; давно открытое удаляется первым";
                         slider := Rectangle {
                             width: 200px;
                             height: 28px;

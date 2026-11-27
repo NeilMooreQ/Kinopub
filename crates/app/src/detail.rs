@@ -47,8 +47,10 @@ pub fn open(app: &Rc<App>, id: i64) {
     ui.set_seasons(ModelRc::default());
     ui.set_episodes(ModelRc::default());
     ui.set_season(0);
-    // A new page starts at its top.
+    // A new page starts at its top, coming in.
     ui.set_detail_scroll(0.);
+    ui.set_detail_leaving(false);
+    ui.set_detail_nav(ui.get_detail_nav().wrapping_add(1));
     ui.set_screen(2);
     // The library's copy (or the answer cache's, or at least the card).
     let kept = app.library.detail(id).or_else(|| app.client.item_cached(id)).or_else(|| app.library.item(id));
@@ -89,13 +91,31 @@ fn fetch(app: &Rc<App>, generation: u64, id: i64) {
 
 pub fn back(app: &Rc<App>) {
     app.detail.borrow_mut().generation += 1;
-    if let Some(ui) = app.ui.upgrade() {
-        ui.set_screen(1);
-        // The banner's trailer again.
-        let heroes = ui.get_heroes();
-        if let Some(h) = slint::Model::row_data(&heroes, ui.get_hero_index().max(0) as usize) {
-            crate::player::hero_shown(app, h.id);
+    let Some(ui) = app.ui.upgrade() else { return };
+    if ui.get_detail_leaving() {
+        return;
+    }
+    // The page goes out, then home is the screen.
+    ui.set_detail_leaving(true);
+    let weak = app.ui.clone();
+    slint::Timer::single_shot(std::time::Duration::from_millis(230), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_detail_leaving() {
+            return;
         }
+        ui.set_detail_leaving(false);
+        if ui.get_screen() == 2 {
+            ui.set_screen(1);
+        }
+        with_app(|app| home_again(app, &ui));
+    });
+}
+
+/// Home is shown again: its banner's trailer.
+fn home_again(app: &Rc<App>, ui: &crate::AppWindow) {
+    let heroes = ui.get_heroes();
+    if let Some(h) = slint::Model::row_data(&heroes, ui.get_hero_index().max(0) as usize) {
+        crate::player::hero_shown(app, h.id);
     }
 }
 
@@ -409,6 +429,12 @@ fn through(v: &Video) -> f32 {
     if started(v) && v.duration > 0 { (v.watching.time as f32 / v.duration as f32).clamp(0.02, 1.) } else { 0. }
 }
 
+/// «осталось…» → «Осталось…».
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 fn left(v: &Video) -> String {
     let min = ((v.duration - v.watching.time).max(0) + 59) / 60;
     format!("осталось {min} мин")
@@ -418,7 +444,7 @@ fn next_up(item: &Item) -> Option<Next> {
     if !item.is_series() {
         let v = item.videos.first()?;
         return Some(if started(v) {
-            Next { season: None, number: v.number.max(1), resume: v.watching.time, label: "Продолжить".into(), note: left(v), progress: through(v) }
+            Next { season: None, number: v.number.max(1), resume: v.watching.time, label: "Продолжить".into(), note: capital(&left(v)), progress: through(v) }
         } else {
             Next {
                 season: None,
@@ -436,13 +462,13 @@ fn next_up(item: &Item) -> Option<Next> {
     // Where the viewer stopped: the last started episode; else the one
     // after the last watched; all watched: from the start.
     if let Some((s, e)) = all.iter().rev().find(|(_, e)| started(e)) {
-        return Some(Next { season: Some(*s), number: e.number, resume: e.watching.time, label: format!("Продолжить · {}", tag(*s, e)), note: left(e), progress: through(e) });
+        return Some(Next { season: Some(*s), number: e.number, resume: e.watching.time, label: format!("Продолжить · {}", tag(*s, e)), note: capital(&left(e)), progress: through(e) });
     }
     match all.iter().rposition(|(_, e)| watched(e)) {
         None => Some(Next { season: Some(first_s), number: first.number, resume: 0, label: format!("Смотреть · {}", tag(first_s, first)), note: String::new(), progress: 0. }),
         Some(i) if i + 1 < all.len() => {
             let (s, e) = all[i + 1];
-            Some(Next { season: Some(s), number: e.number, resume: 0, label: format!("Смотреть · {}", tag(s, e)), note: "следующая серия".into(), progress: 0. })
+            Some(Next { season: Some(s), number: e.number, resume: 0, label: format!("Смотреть · {}", tag(s, e)), note: "Следующая серия".into(), progress: 0. })
         }
         Some(_) => Some(Next { season: Some(first_s), number: first.number, resume: 0, label: "Смотреть снова".into(), note: String::new(), progress: 0. }),
     }
@@ -808,7 +834,7 @@ mod tests {
         assert_eq!((n.season, n.number, n.resume), (Some(1), 2, 0));
         let started = series(vec![vec![ep(1, 1, 0), ep(2, 0, 1200)]]);
         let n = next_up(&started).unwrap();
-        assert_eq!((n.number, n.resume, n.note.as_str()), (2, 1200, "осталось 30 мин"));
+        assert_eq!((n.number, n.resume, n.note.as_str()), (2, 1200, "Осталось 30 мин"));
         let across = series(vec![vec![ep(1, 1, 0)], vec![ep(1, -1, 0)]]);
         assert_eq!(next_up(&across).unwrap().season, Some(2));
         let done = series(vec![vec![ep(1, 1, 0)]]);

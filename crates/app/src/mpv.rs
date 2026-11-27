@@ -66,6 +66,7 @@ pub const EVENT_FILE_LOADED: c_int = 8;
 pub const EVENT_PLAYBACK_RESTART: c_int = 21;
 pub const EVENT_PROPERTY_CHANGE: c_int = 22;
 /// mpv_end_file_reason: failed.
+pub const END_EOF: c_int = 0;
 pub const END_ERROR: c_int = 4;
 
 struct Api {

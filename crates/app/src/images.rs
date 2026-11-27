@@ -16,14 +16,21 @@ use std::{
 /// The disk cache's size: past it, the least recently used go.
 const DISK_MAX: u64 = 1500 << 20;
 const DISK_AFTER_TRIM: u64 = 1000 << 20;
-/// Decoded pictures kept in memory (a poster at 340 px is ~0.5 MB).
+/// Decoded pictures kept in memory (a poster at 340 px is ~0.7 MB, a
+/// banner at 1920 px ~8 MB): at most so many, and so many bytes.
 const MEMORY_ITEMS: usize = 400;
+const MEMORY_BYTES: usize = 160 << 20;
 
 /// The last decoded pictures by (url, width), least recent first.
 #[derive(Default)]
 struct Memory {
     map: HashMap<(String, u32), Pixels>,
     order: VecDeque<(String, u32)>,
+    bytes: usize,
+}
+
+fn size(px: &Pixels) -> usize {
+    px.width() as usize * px.height() as usize * 4
 }
 
 impl Memory {
@@ -36,12 +43,16 @@ impl Memory {
         Some(px)
     }
     fn put(&mut self, key: (String, u32), px: Pixels) {
-        if self.map.insert(key.clone(), px).is_none() {
-            self.order.push_back(key);
+        self.bytes += size(&px);
+        match self.map.insert(key.clone(), px) {
+            Some(old) => self.bytes -= size(&old),
+            None => self.order.push_back(key),
         }
-        while self.order.len() > MEMORY_ITEMS {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
+        while self.order.len() > MEMORY_ITEMS || (self.bytes > MEMORY_BYTES && self.order.len() > 1) {
+            if let Some(old) = self.order.pop_front()
+                && let Some(px) = self.map.remove(&old)
+            {
+                self.bytes -= size(&px);
             }
         }
     }

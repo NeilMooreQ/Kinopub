@@ -12,8 +12,15 @@ export component AppWindow inherits Window {
     title: "Kinopub";
     preferred-width: 1440px;
     preferred-height: 900px;
-    min-width: 900px;
-    min-height: 600px;
+    min-width: root.pip ? 200px : 900px;
+    min-height: root.pip ? 112px : 600px;
+    /// Picture in picture: a small frameless video over other windows.
+    in-out property <bool> pip;
+    no-frame: root.pip;
+    always-on-top: root.pip;
+    callback pip-toggle();
+    callback pip-drag(length, length);
+    callback pip-dropped();
     // Black under the video: mpv draws it before the UI.
     background: root.screen == 3 ? #000000 : Theme.bg;
     default-font-family: "Segoe UI Variable Display";
@@ -46,6 +53,12 @@ export component AppWindow inherits Window {
     callback hero-shown(int);
     /// mpv's current frame (a texture), wherever the video shows.
     in property <image> video-frame;
+    /// Black bars baked into a trailer, texture px: cut off where it shows.
+    in property <int> video-crop-top;
+    in property <int> video-crop-bottom;
+    /// The big card whose trailer plays (0 none), and the pointer on one.
+    in property <int> card-trailer;
+    callback card-hover(int, bool);
     // «Настройки».
     in-out property <bool> settings-open;
     in-out property <bool> set-anonymous;
@@ -69,6 +82,13 @@ export component AppWindow inherits Window {
     out property <length> detail-hero-height: clamp(root.width * 0.52, 480px, 760px);
     changed hero-index => {
         if root.heroes.length > root.hero-index {
+            root.hero-shown(root.heroes[root.hero-index].id);
+        }
+    }
+    /// Home scrolled back to its banner: its trailer again.
+    property <bool> home-top: root.home-scroll > -60px;
+    changed home-top => {
+        if root.home-top && root.screen == 1 && root.heroes.length > root.hero-index {
             root.hero-shown(root.heroes[root.hero-index].id);
         }
     }
@@ -130,7 +150,13 @@ export component AppWindow inherits Window {
     callback player-toggle-mute();
     callback player-pick-speed(int);
     forward-focus: keys;
-    changed screen => { keys.focus(); }
+    changed screen => {
+        keys.focus();
+        // Playing: the page at its top (the head is the video).
+        if root.screen == 3 {
+            root.detail-scroll = 0;
+        }
+    }
     changed tab => {
         if self.tab != 4 {
             keys.focus();
@@ -156,7 +182,9 @@ export component AppWindow inherits Window {
                 if e.text == Key.DownArrow { root.player-volume(-5); return accept; }
                 if e.text == "m" || e.text == "M" || e.text == "ь" || e.text == "Ь" { root.player-toggle-mute(); return accept; }
                 if e.text == "f" || e.text == "F" || e.text == "а" || e.text == "А" { root.player-toggle-fullscreen(); return accept; }
+                if e.text == "p" || e.text == "P" || e.text == "з" || e.text == "З" { root.pip-toggle(); return accept; }
                 if e.text == Key.Escape {
+                    if root.pip { root.pip-toggle(); return accept; }
                     if root.player-fullscreen { root.player-toggle-fullscreen(); } else { root.player-close(); }
                     return accept;
                 }
@@ -180,8 +208,25 @@ export component AppWindow inherits Window {
         failed: root.login-failed;
         retry => { root.login-retry(); }
     }
+    /// Page transitions: a title page coming in (bumped by Rust) or going
+    /// back; home shows under it meanwhile (not after: lighter).
+    in property <int> detail-nav;
+    in property <bool> detail-leaving;
+    property <bool> home-peek;
+    changed detail-nav => {
+        root.home-peek = true;
+        peek.running = true;
+    }
+    peek := Timer {
+        interval: 340ms;
+        running: false;
+        triggered => {
+            root.home-peek = false;
+            self.running = false;
+        }
+    }
     if root.screen >= 1: HomePage {
-        visible: root.screen == 1;
+        visible: root.screen == 1 || root.home-peek || root.detail-leaving;
         heroes: root.heroes;
         shelves: root.shelves;
         user: root.user;
@@ -197,16 +242,27 @@ export component AppWindow inherits Window {
         settings => { root.open-settings(); }
         trailer: root.trailer;
         video: root.video-frame;
+        crop-top: root.video-crop-top;
+        crop-bottom: root.video-crop-bottom;
         trailer-muted: root.trailer-muted;
         trailer-mute => { root.trailer-mute(); }
+        card-trailer: root.card-trailer;
+        card-hover(id, on) => { root.card-hover(id, on); }
 
         search(t) => { root.search(t); }
         open(id) => { root.open-item(id); }
         play(id) => { root.play-item(id); }
         retry => { root.home-retry(); }
     }
+    /// The title page's head while playing: grows to the window, and back.
+    property <length> player-grow: root.screen == 3 ? root.height : root.detail-hero-height;
+    animate player-grow { duration: 450ms; easing: ease-in-out; }
     if root.screen >= 2: DetailPage {
-        visible: root.screen == 2;
+        visible: root.screen >= 2;
+        playing: root.screen == 3;
+        nav: root.detail-nav;
+        leaving: root.detail-leaving;
+        grow: root.player-grow;
         detail: root.detail;
         loading: root.detail-loading;
         error: root.detail-error;
@@ -214,7 +270,9 @@ export component AppWindow inherits Window {
         season <=> root.season;
         episodes: root.episodes;
         scroll <=> root.detail-scroll;
-        back => { root.detail-back(); }
+        back => {
+            if root.screen == 3 { root.player-close(); } else { root.detail-back(); }
+        }
         play => { root.detail-play(); }
         play-episode(s, e) => { root.play-episode(s, e); }
         pick-season(i) => { root.pick-season(i); }
@@ -222,6 +280,8 @@ export component AppWindow inherits Window {
         save => { root.detail-save(); }
         trailer: root.trailer && root.screen == 2;
         video: root.video-frame;
+        crop-top: root.video-crop-top;
+        crop-bottom: root.video-crop-bottom;
         trailer-muted: root.trailer-muted;
         trailer-mute => { root.trailer-mute(); }
         similar: root.similar;
@@ -233,39 +293,43 @@ export component AppWindow inherits Window {
         save-in(i) => { root.detail-save-in(i); }
         save-folders: root.save-folders;
         save-open <=> root.save-open;
-    }
-    if root.screen == 3: PlayerPage {
-        video: root.video-frame;
-        title: root.player-title;
-        subtitle: root.player-subtitle;
-        time: root.player-time;
-        duration: root.player-duration;
-        paused: root.player-paused;
-        buffering: root.player-buffering;
-        error: root.player-error;
-        has-next: root.player-has-next;
-        fullscreen: root.player-fullscreen;
-        audios: root.player-audios;
-        audio: root.player-audio;
-        subs: root.player-subs;
-        sub: root.player-sub;
-        qualities: root.player-qualities;
-        quality: root.player-quality;
-        volume: root.player-level;
-        muted: root.player-muted;
-        speed: root.player-speed;
-        set-volume(v) => { root.player-set-volume(v); }
-        toggle-mute => { root.player-toggle-mute(); }
-        pick-speed(i) => { root.player-pick-speed(i); }
-        toggle-pause => { root.player-toggle-pause(); }
-        seek(t) => { root.player-seek(t); }
-        step(d) => { root.player-step(d); }
-        close => { root.player-close(); }
-        next => { root.player-next(); }
-        pick-audio(i) => { root.player-pick-audio(i); }
-        pick-sub(i) => { root.player-pick-sub(i); }
-        pick-quality(i) => { root.player-pick-quality(i); }
-        toggle-fullscreen => { root.player-toggle-fullscreen(); }
+        if root.screen == 3: PlayerPage {
+            video: root.video-frame;
+            title: root.player-title;
+            subtitle: root.player-subtitle;
+            time: root.player-time;
+            duration: root.player-duration;
+            paused: root.player-paused;
+            buffering: root.player-buffering;
+            error: root.player-error;
+            has-next: root.player-has-next;
+            fullscreen: root.player-fullscreen;
+            audios: root.player-audios;
+            audio: root.player-audio;
+            subs: root.player-subs;
+            sub: root.player-sub;
+            qualities: root.player-qualities;
+            quality: root.player-quality;
+            volume: root.player-level;
+            muted: root.player-muted;
+            speed: root.player-speed;
+            set-volume(v) => { root.player-set-volume(v); }
+            toggle-mute => { root.player-toggle-mute(); }
+            pick-speed(i) => { root.player-pick-speed(i); }
+            toggle-pause => { root.player-toggle-pause(); }
+            seek(t) => { root.player-seek(t); }
+            step(d) => { root.player-step(d); }
+            close => { root.player-close(); }
+            next => { root.player-next(); }
+            pick-audio(i) => { root.player-pick-audio(i); }
+            pick-sub(i) => { root.player-pick-sub(i); }
+            pick-quality(i) => { root.player-pick-quality(i); }
+            toggle-fullscreen => { root.player-toggle-fullscreen(); }
+            compact: root.pip;
+            pip => { root.pip-toggle(); }
+            drag-by(dx, dy) => { root.pip-drag(dx, dy); }
+            dropped => { root.pip-dropped(); }
+        }
     }
     if root.settings-open: SettingsSheet {
         anonymous <=> root.set-anonymous;

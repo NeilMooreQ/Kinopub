@@ -13,6 +13,7 @@ type GetInt = unsafe extern "system" fn(u32, *mut i32);
 type Viewport = unsafe extern "system" fn(i32, i32, i32, i32);
 type PixelStore = unsafe extern "system" fn(u32, i32);
 type Disable = unsafe extern "system" fn(u32);
+type ReadPixels = unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
 
 pub struct Gl {
     gen_textures: GenFn,
@@ -29,6 +30,7 @@ pub struct Gl {
     pixel_store: PixelStore,
     bind_buffer: BindFn,
     disable: Disable,
+    read_pixels: ReadPixels,
 }
 
 const TEXTURE_2D: u32 = 0x0DE1;
@@ -71,6 +73,7 @@ impl Gl {
             pixel_store: f!("glPixelStorei"),
             bind_buffer: f!("glBindBuffer"),
             disable: f!("glDisable"),
+            read_pixels: f!("glReadPixels"),
         })
     }
 }
@@ -135,4 +138,31 @@ pub fn around(gl: &Gl, draw: impl FnOnce()) {
         (gl.bind_framebuffer)(FRAMEBUFFER, fbo as u32);
         (gl.viewport)(vp[0], vp[1], vp[2], vp[3]);
     }
+}
+
+/// Black bars baked into the picture (a wide film inside a 16:9 trailer):
+/// rows (top, bottom) of `frame` that are black in three columns.
+pub fn bars(gl: &Gl, frame: &Frame) -> (u32, u32) {
+    let h = frame.h as usize;
+    let mut cols = Vec::new();
+    unsafe {
+        let mut old = 0;
+        (gl.get_integer)(FRAMEBUFFER_BINDING, &mut old);
+        (gl.bind_framebuffer)(FRAMEBUFFER, frame.fbo);
+        (gl.pixel_store)(0x0D05, 1); // PACK_ALIGNMENT
+        for x in [frame.w / 4, frame.w / 2, frame.w * 3 / 4] {
+            let mut px = vec![0u8; h * 4];
+            (gl.read_pixels)(x as i32, 0, 1, h as i32, RGBA, UNSIGNED_BYTE, px.as_mut_ptr().cast());
+            cols.push(px);
+        }
+        (gl.pixel_store)(0x0D05, 4);
+        (gl.bind_framebuffer)(FRAMEBUFFER, old as u32);
+    }
+    let dark = |row: usize| cols.iter().all(|c| c[row * 4] < 20 && c[row * 4 + 1] < 20 && c[row * 4 + 2] < 20);
+    let top = (0..h).take_while(|&y| dark(y)).count();
+    if top == h {
+        return (0, 0); // all black: a fade, not bars
+    }
+    let bottom = (0..h).rev().take_while(|&y| dark(y)).count();
+    (top as u32, bottom as u32)
 }
