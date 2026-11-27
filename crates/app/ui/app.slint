@@ -96,6 +96,7 @@ export component AppWindow inherits Window {
     in-out property <float> set-preload-gb;
     in property <string> set-library;
     in property <string> set-note;
+    in property <string> set-version;
     callback open-settings();
     callback settings-close();
     callback settings-flag(string, bool);
@@ -495,6 +496,7 @@ export component AppWindow inherits Window {
             library: root.set-library;
             user: root.user;
             note: root.set-note;
+            version: root.set-version;
             close => { root.settings-close(); }
             flag(n, v) => { root.settings-flag(n, v); }
             set-preload-gb(g) => { root.settings-preload-gb(g); }

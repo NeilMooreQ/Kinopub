@@ -9,6 +9,7 @@ pub mod auth;
 pub mod cache;
 pub mod library;
 pub mod model;
+pub mod release;
 pub mod store;
 pub mod sync;
 

@@ -1,0 +1,21 @@
+[package]
+name = "kinopub-setup"
+description = "Kinopub's installer and uninstaller."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "KinopubSetup"
+path = "src/main.rs"
+
+[dependencies]
+kinopub-core = { path = "../kinopub-core" }
+slint.workspace = true
+# Already in the lock through the UI stack (Microsoft's); here for the
+# shortcuts (IShellLinkW), the known folders and the registry.
+windows = { version = "=0.62.2", features = ["Win32_Security", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+slint-build.workspace = true

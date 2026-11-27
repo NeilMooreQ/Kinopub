@@ -16,6 +16,7 @@ mod pip;
 mod relay;
 mod player;
 mod search;
+mod update;
 mod settings;
 
 use kinopub_core::{Client, library::Library, store::CredentialStore};
@@ -57,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !only_copy() {
         return Ok(());
     }
+    update::guard();
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
     client.set_via(relay::via());
     let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
@@ -190,6 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_hero_hidden, player::hero_hidden);
     settings::wire(&ui, &app);
     relay::wire(&ui, &app);
+    update::start();
     player::attach(&ui);
     if app.client.logged_in() {
         library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());

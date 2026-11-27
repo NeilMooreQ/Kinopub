@@ -107,6 +107,7 @@ export component SettingsSheet inherits Rectangle {
     in property <string> library;
     in property <string> user;
     in property <string> note;
+    in property <string> version;
     callback close();
     callback flag(string, bool);
     callback set-preload-gb(float);
@@ -285,11 +286,15 @@ export component SettingsSheet inherits Rectangle {
                     Row {
                         title: root.user == "" ? "Kino.pub" : root.user;
                         sub: "Вход на этом компьютере";
-                        last: true;
                         Pill {
                             label: "Выйти";
                             clicked => { root.logout(); }
                         }
+                    }
+                    Row {
+                        title: "Kinopub";
+                        sub: root.version;
+                        last: true;
                     }
                 }
                 if root.note != "": Text {

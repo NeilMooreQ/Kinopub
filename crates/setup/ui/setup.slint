@@ -1,0 +1,133 @@
+// The installer's one window: install (or remove) Kinopub for this user.
+import "../../app/ui/fonts/InterVariable.ttf";
+import { Theme } from "../../app/ui/theme.slint";
+import { Pill } from "../../app/ui/parts.slint";
+import { Toggle } from "../../app/ui/settings.slint";
+
+export component SetupWindow inherits Window {
+    title: root.removing ? "Удаление Kinopub" : "Установка Kinopub";
+    icon: @image-url("../../app/icon/icon.png");
+    default-font-family: "Inter Variable";
+    width: 560px;
+    height: 400px;
+    background: Theme.bg;
+
+    /// Removing, not installing (`--uninstall`).
+    in property <bool> removing;
+    /// 0 ready, 1 working, 2 done, 3 failed.
+    in property <int> stage;
+    in property <float> progress;
+    in property <string> status;
+    in property <string> folder;
+    in-out property <bool> desktop: true;
+    in-out property <bool> wipe: false;
+    callback go();
+    callback open-app();
+    callback quit();
+
+    VerticalLayout {
+        padding: 36px;
+        spacing: 18px;
+        HorizontalLayout {
+            spacing: 18px;
+            Image {
+                source: @image-url("../../app/icon/icon.png");
+                width: 72px;
+                height: 72px;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: "Kinopub";
+                    color: Theme.text;
+                    font-size: 28px;
+                    font-weight: 800;
+                }
+                Text {
+                    text: root.removing ? "Удаление с этого компьютера" : "kino.pub для Windows";
+                    color: Theme.muted;
+                    font-size: 14px;
+                }
+            }
+        }
+        Text {
+            text: root.removing
+                ? "Программа и её ярлыки удалятся. Библиотека, настройки и вход останутся, если не удалить и их."
+                : "Установится в " + root.folder + " — только для вас, без прав администратора. Дальше программа обновляется сама.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: 52px;
+            border-radius: 12px;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                Text {
+                    text: root.removing ? "Удалить и мои данные" : "Ярлык на рабочем столе";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    if root.removing: Toggle {
+                        on <=> root.wipe;
+                    }
+                    if !root.removing: Toggle {
+                        on <=> root.desktop;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 8px;
+            vertical-stretch: 1;
+            alignment: end;
+            if root.stage == 1: Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.surface;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    border-radius: 3px;
+                    background: Theme.text;
+                }
+            }
+            Text {
+                text: root.status;
+                color: root.stage == 3 ? Theme.danger : Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            if root.stage == 0 || root.stage == 3: Pill {
+                label: "Отмена";
+                clicked => { root.quit(); }
+            }
+            if root.stage == 0 || root.stage == 3: Pill {
+                label: root.stage == 3 ? "Ещё раз" : (root.removing ? "Удалить" : "Установить");
+                primary: true;
+                clicked => { root.go(); }
+            }
+            if root.stage == 2 && !root.removing: Pill {
+                label: "Закрыть";
+                clicked => { root.quit(); }
+            }
+            if root.stage == 2: Pill {
+                label: root.removing ? "Готово" : "Открыть Kinopub";
+                primary: true;
+                clicked => { root.removing ? root.quit() : root.open-app(); }
+            }
+        }
+    }
+}

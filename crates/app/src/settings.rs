@@ -88,6 +88,7 @@ pub fn show(app: &Rc<App>) {
     ui.set_set_preload_dir(s.preload_dir.as_str().into());
     ui.set_set_preload_gb(s.preload_gb);
     ui.set_set_library(library_line(app).into());
+    ui.set_set_version(crate::update::line().into());
 }
 
 fn library_line(app: &Rc<App>) -> String {
