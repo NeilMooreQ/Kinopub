@@ -276,10 +276,14 @@ export component PlayerPage inherits Rectangle {
     in property <int> flash;
     in property <int> flash-tick;
     property <bool> flashing;
+    /// Seconds jumped in a row the same way (shown: «10», «20»…).
+    property <int> flash-sum;
+    property <int> flash-dir;
     changed flash-tick => {
+        root.flash-sum = root.flashing && root.flash-dir == root.flash ? root.flash-sum + 10 : 10;
+        root.flash-dir = root.flash;
         root.flashing = true;
-        flash-off.running = false;
-        flash-off.running = true;
+        flash-off.restart();
     }
     flash-off := Timer {
         interval: 650ms;
@@ -353,7 +357,7 @@ export component PlayerPage inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed && !root.dragged && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
+            if self.pressed && !root.dragged && (abs(self.mouse-x - self.pressed-x) > 10px || abs(self.mouse-y - self.pressed-y) > 10px) {
                 root.dragged = true;
                 if !root.compact && !root.fullscreen {
                     // Windows moves it from here on (the press is its).
@@ -426,8 +430,8 @@ export component PlayerPage inherits Rectangle {
         height: 72px;
         border-radius: self.height / 2;
         background: #00000070;
-        opacity: root.flashing && !root.shown ? 1 : 0;
-        animate opacity { duration: 180ms; }
+        opacity: root.flashing ? 1 : 0;
+        animate opacity { duration: root.flashing ? 60ms : 260ms; }
         Path {
             width: 36px;
             height: 36px;
@@ -439,7 +443,7 @@ export component PlayerPage inherits Rectangle {
             stroke-line-cap: round;
         }
         Text {
-            text: "10";
+            text: root.flash-sum;
             color: Theme.text;
             font-size: 12px;
             font-weight: 700;

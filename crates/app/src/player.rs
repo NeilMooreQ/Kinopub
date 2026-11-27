@@ -116,23 +116,29 @@ impl Now {
 
     /// What to play: the saved video, or the stream (saved meanwhile, when
     /// the settings preload).
-    fn source(&self) -> Option<String> {
+    /// What to play and its kind (`State::fallback`; `LOCAL` the saved
+    /// file): the saved video, else the first kind of stream there is (and
+    /// the voice's own stream saved meanwhile, when the settings preload).
+    fn source(&self) -> Option<(u8, String)> {
         if let Some(f) = crate::downloads::local(&self.key()) {
-            return Some(f.to_string_lossy().into_owned());
+            return Some((LOCAL, f.to_string_lossy().into_owned()));
         }
-        let url = self.url()?;
-        if crate::settings::get().preload {
-            crate::downloads::fetch(self.key(), url.clone());
+        if crate::settings::get().preload
+            && let Some(u) = self.url()
+        {
+            crate::downloads::fetch(self.key(), u);
         }
-        Some(url)
+        (0..=2).find_map(|l| self.url_at(l).map(|u| (l, u)))
     }
 
-    /// The stream at fallback `level` (see `State::fallback`).
+    /// The stream of kind `level`: 0 the full master (every voice on one
+    /// timeline, qualities as its editions: a voice switches at once and in
+    /// step), 1 the voice's own stream, 2 the plain file.
     fn url_at(&self, level: u8) -> Option<String> {
         let f = self.video.files.get(self.file).or(self.video.files.first())?;
         let u = match level {
-            0 => return self.url(),
-            1 => &f.url.hls4,
+            0 => &f.url.hls4,
+            1 => return self.url(),
             _ => &f.url.http,
         };
         (!u.is_empty()).then(|| u.clone())
@@ -236,24 +242,7 @@ fn start() -> Result<(), String> {
     Ok(())
 }
 
-static SLOW: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
 
-/// Runs `f` on a second command thread, for work that waits on the network
-/// (pause and seek stay quick on the first).
-fn send_slow(f: impl FnOnce(&'static mpv::Mpv) + Send + 'static) {
-    let tx = SLOW.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            if let Ok(mpv) = mpv_get() {
-                for job in rx {
-                    job(mpv);
-                }
-            }
-        });
-        Mutex::new(tx)
-    });
-    let _ = tx.lock().unwrap().send(Box::new(f));
-}
 
 /// Runs `f` on the command thread.
 fn send(f: impl FnOnce(&'static mpv::Mpv) + Send + 'static) {
@@ -627,7 +616,6 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
         mpv.set("pause", "no");
         mpv.set("start", &start_at);
         mpv.set("end", "none");
-        mpv.set("aid", "auto");
     });
     if app.player.render.borrow().is_some() {
         load(url);
@@ -690,7 +678,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
         .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
         .unwrap_or(0);
     let now = Now { item: item.clone(), season, video: video.clone(), file, audio };
-    let Some(url) = now.source() else {
+    let Some((level, url)) = now.source() else {
         show_error(&ui, "у этого видео нет потока");
         return None;
     };
@@ -745,8 +733,23 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     }
     ui.set_player_has_frame(false);
     app.player.clear_frame.set(true);
+    let (now_voice, now_file) = (now.voice(), now.file);
     *app.player.now.borrow_mut() = Some(now);
+    app.player.fallback.set(level);
+    let (voice, file) = (now_voice, now_file);
+    send(move |mpv| stream_opts(mpv, level, voice, file));
     Some(url)
+}
+
+/// The saved file (one voice), as a kind of source.
+const LOCAL: u8 = 9;
+
+/// mpv's choices for a source of kind `level`: the voice by its number
+/// where the stream has them all, the quality as the master's edition
+/// (its variants run from the best, as kino.pub's files).
+fn stream_opts(mpv: &mpv::Mpv, level: u8, voice: i32, file: usize) {
+    mpv.set("aid", &if level == 0 || level == 2 { voice.to_string() } else { "auto".to_string() });
+    mpv.set("edition", &if level == 0 { file.to_string() } else { "auto".to_string() });
 }
 
 /// Bumped by every load: voices joined for an older file are not added.
@@ -913,15 +916,12 @@ pub fn pick_audio(app: &Rc<App>, i: i32) {
         ui.set_player_audio(i);
     }
     remember(app);
-    // Joined already: switched in place (and back in step with the picture).
+    // In the stream: switched in place; else its own stream, reloaded.
     if let Some(id) = app.player.voice_tracks.borrow().get(&index).copied() {
-        send(move |mpv| {
-            mpv.set("aid", &id.to_string());
-            let _ = mpv.command(&["seek", "0", "relative+exact"]);
-        });
+        send(move |mpv| mpv.set("aid", &id.to_string()));
         return;
     }
-    join_voice(app, index);
+    reload(app);
 }
 
 /// The video again from the next kind of stream (where it was), the voice
@@ -931,15 +931,16 @@ fn fall_back(app: &Rc<App>) -> bool {
     let next = {
         let now = app.player.now.borrow();
         let Some(n) = now.as_ref() else { return false };
-        (app.player.fallback.get() + 1..=2).find_map(|l| n.url_at(l).map(|u| (l, u, n.voice())))
+        (app.player.fallback.get().saturating_add(1)..=2).find_map(|l| n.url_at(l).map(|u| (l, u, n.voice())))
     };
     let Some((level, url, voice)) = next else { return false };
     eprintln!("player: stream refused, trying kind {level}");
     app.player.fallback.set(level);
     let at = ui.get_player_time().max(0.);
+    let file = app.player.now.borrow().as_ref().map_or(0, |n| n.file);
     send(move |mpv| {
         mpv.set("start", &if at > 1. { format!("{at:.1}") } else { "none".to_string() });
-        mpv.set("aid", &voice.to_string());
+        stream_opts(mpv, level, voice, file);
     });
     load(url);
     true
@@ -949,100 +950,17 @@ fn fall_back(app: &Rc<App>) -> bool {
 /// playlists of this quality), so a voice switches at once. On a slow
 /// thread: each voice's playlist is a request.
 fn join_voices(app: &Rc<App>) {
-    // The last file's tracks are gone with it. Voices join when picked
-    // (adding them all at once held mpv's core: pause and seek waited).
     app.player.voice_tracks.borrow_mut().clear();
-    // A fallback stream has every voice already: track N is voice N.
-    if app.player.fallback.get() > 0 {
-        let n = app.player.now.borrow().as_ref().map_or(0, |n| n.video.audios.len() as i32);
-        app.player.voice_tracks.borrow_mut().extend((1..=n).map(|i| (i, i64::from(i))));
-        return;
-    }
-    // The stream's own voice is its first audio track.
-    let current = app.player.now.borrow().as_ref().map_or(1, |n| n.voice());
-    let load = LOADS.load(std::sync::atomic::Ordering::SeqCst);
-    send(move |mpv| {
-        let id = first_audio_track(mpv);
-        if let (Some(id), Some(w)) = (id, WINDOW.get())
-            && LOADS.load(std::sync::atomic::Ordering::SeqCst) == load
-        {
-            on_ui(w, move |_| with_app(|app| {
-                app.player.voice_tracks.borrow_mut().insert(current, id);
-            }));
-        }
-    });
+    let level = app.player.fallback.get();
+    let Some((count, current)) = app.player.now.borrow().as_ref().map(|n| (n.video.audios.len() as i32, n.voice())) else { return };
+    // The full master and the plain file: track N is voice N (one
+    // timeline: in step). A voice's own stream and the saved file have one.
+    let all: Vec<(i32, i64)> = if level == 0 || level == 2 { (1..=count).map(|i| (i, i64::from(i))).collect() } else { vec![(current, 1)] };
+    app.player.voice_tracks.borrow_mut().extend(all);
 }
 
-fn first_audio_track(mpv: &mpv::Mpv) -> Option<i64> {
-    let n: i64 = mpv.get("track-list/count").and_then(|s| s.parse().ok()).unwrap_or(0);
-    (0..n).find_map(|i| {
-        let get = |k: &str| mpv.get(&format!("track-list/{i}/{k}")).unwrap_or_default();
-        (get("type") == "audio" && get("external") != "yes").then(|| get("id").parse().ok()).flatten()
-    })
-}
 
-/// Voice `index` joined as a track from the full master (one request and
-/// one track, now), selected, the sound brought back in step.
-fn join_voice(app: &Rc<App>, index: i32) {
-    let Some((hls4, height)) = app.player.now.borrow().as_ref().and_then(|n| {
-        let f = n.video.files.get(n.file).or(n.video.files.first())?;
-        Some((f.url.hls4.clone(), f.h))
-    }) else {
-        return;
-    };
-    if hls4.is_empty() {
-        reload(app);
-        return;
-    }
-    let load = LOADS.load(std::sync::atomic::Ordering::SeqCst);
-    let agent_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
-    send_slow(move |mpv| {
-        let Ok(text) = ureq::get(&hls4).header("User-Agent", agent_ua).call().and_then(|mut r| r.body_mut().read_to_string()) else {
-            return;
-        };
-        let Some((_, name, lang, uri)) = master_voices(&text, height).into_iter().find(|v| v.0 == index) else { return };
-        if LOADS.load(std::sync::atomic::Ordering::SeqCst) != load {
-            return;
-        }
-        let _ = mpv.command(&["audio-add", &uri, "select", &name, &lang]);
-        // In step with the picture again.
-        let _ = mpv.command(&["seek", "0", "relative+exact"]);
-        let id: Option<i64> = mpv.get("aid").and_then(|s| s.parse().ok());
-        if let (Some(id), Some(w)) = (id, WINDOW.get()) {
-            on_ui(w, move |_| with_app(|app| {
-                app.player.voice_tracks.borrow_mut().insert(index, id);
-            }));
-        }
-    });
-}
 
-/// The audio playlists of a master for the variant `height` px high:
-/// (kino.pub's audio index, name, language, uri). The index is the name's
-/// «01.» (kino.pub numbers them as its API does).
-fn master_voices(text: &str, height: i32) -> Vec<(i32, String, String, String)> {
-    let attr = |line: &str, key: &str| -> Option<String> {
-        let at = line.find(&format!("{key}="))? + key.len() + 1;
-        let rest = &line[at..];
-        Some(if let Some(r) = rest.strip_prefix('"') { r[..r.find('"')?].to_string() } else { rest.split(',').next()?.to_string() })
-    };
-    // The audio group of the variant this tall (else the first).
-    let mut group = None;
-    for line in text.lines().filter(|l| l.starts_with("#EXT-X-STREAM-INF")) {
-        let h = attr(line, "RESOLUTION").and_then(|r| r.split('x').nth(1)?.parse::<i32>().ok());
-        if group.is_none() || h == Some(height) {
-            group = attr(line, "AUDIO");
-        }
-    }
-    text.lines()
-        .filter(|l| l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO"))
-        .filter(|l| group.is_none() || attr(l, "GROUP-ID") == group)
-        .filter_map(|l| {
-            let name = attr(l, "NAME")?;
-            let index = name.split('.').next()?.trim().parse().ok()?;
-            Some((index, name, attr(l, "LANGUAGE").unwrap_or_default(), attr(l, "URI")?))
-        })
-        .collect()
-}
 
 /// With preload: the next episode (or part) appended to mpv's playlist, so
 /// mpv opens it before this one ends; other versions of a movie are not
@@ -1070,7 +988,7 @@ fn queue_next(app: &Rc<App>) {
         // The kind of stream that plays this one (a refused kind is not
         // tried again for the next).
         let level = app.player.fallback.get();
-        if level == 0 { next.source() } else { next.url_at(level) }.map(|u| (season, number, u))
+        if level == 0 || level == LOCAL { next.source().map(|x| x.1) } else { next.url_at(level) }.map(|u| (season, number, u))
     };
     let Some((season, number, url)) = next else { return };
     app.player.queued.set(Some((season, number)));
@@ -1176,19 +1094,21 @@ pub fn pick_quality(app: &Rc<App>, i: i32) {
 /// The current video again from where it is: a voice or a quality changed.
 fn reload(app: &Rc<App>) {
     let Some(ui) = app.ui.upgrade() else { return };
-    // The kind of stream that played (a refused one is not tried again).
+    // The kind of stream that played (a refused one is not tried again);
+    // the saved file or the full master: the best there is again.
     let level = app.player.fallback.get();
-    let Some((url, voice)) = app.player.now.borrow().as_ref().and_then(|n| {
-        let u = if level == 0 { n.source() } else { n.url_at(level) }?;
-        Some((u, n.voice()))
+    let Some((level, url, voice, file)) = app.player.now.borrow().as_ref().and_then(|n| {
+        let (l, u) = if level == 0 || level == LOCAL { n.source()? } else { (level, n.url_at(level)?) };
+        Some((l, u, n.voice(), n.file))
     }) else {
         return;
     };
+    app.player.fallback.set(level);
     let at = ui.get_player_time().max(0.);
     ui.set_player_buffering(true);
     send(move |mpv| {
         mpv.set("start", &format!("{at:.1}"));
-        mpv.set("aid", &if level > 0 { voice.to_string() } else { "auto".to_string() });
+        stream_opts(mpv, level, voice, file);
     });
     load(url);
 }
@@ -1227,7 +1147,14 @@ pub fn toggle_pause(_app: &Rc<App>) {
 /// A frame back (−1) or on (1): paused there.
 pub fn frame(_app: &Rc<App>, d: i32) {
     send(move |mpv| {
-        let _ = mpv.command(&[if d < 0 { "frame-back-step" } else { "frame-step" }]);
+        // By seeking (not by playing the frame): no sound.
+        // Paused first (a frame step by seeking leaves the play state).
+        mpv.set("pause", "yes");
+        if d < 0 {
+            let _ = mpv.command(&["frame-back-step"]);
+        } else {
+            let _ = mpv.command(&["frame-step", "1", "seek"]);
+        }
     });
 }
 
@@ -1671,14 +1598,6 @@ mod tests {
         assert_eq!(next_of(&item, None, 1), None);
     }
 
-    #[test]
-    fn master_voices_of_the_variant() {
-        let m = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio1080\",NAME=\"01. Jask (RUS)\",LANGUAGE=\"rus\",URI=\"https://a/1080-a1.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio1080\",NAME=\"02. Кравец (RUS)\",LANGUAGE=\"rus\",URI=\"https://a/1080-a2.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio720\",NAME=\"01. Jask (RUS)\",LANGUAGE=\"rus\",URI=\"https://a/720-a1.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x960,AUDIO=\"audio1080\"\nv1.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x640,AUDIO=\"audio720\"\nv2.m3u8\n";
-        let v = master_voices(m, 960);
-        assert_eq!(v.len(), 2);
-        assert_eq!((v[1].0, v[1].3.as_str()), (2, "https://a/1080-a2.m3u8"));
-        assert_eq!(master_voices(m, 640).len(), 1);
-    }
 
     #[test]
     fn next_skips_other_versions() {

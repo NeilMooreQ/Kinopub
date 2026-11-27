@@ -417,9 +417,9 @@ export component AppWindow inherits Window {
                 set-volume(v) => { root.player-set-volume(v); }
                 toggle-mute => { root.player-toggle-mute(); }
                 pick-speed(i) => { root.player-pick-speed(i); }
-                toggle-pause => { root.player-toggle-pause(); }
-                seek(t) => { root.player-seek(t); }
-                step(d) => { root.player-step(d); }
+                toggle-pause => { root.player-toggle-pause(); keys.focus(); }
+                seek(t) => { root.player-seek(t); keys.focus(); }
+                step(d) => { root.player-step(d); keys.focus(); }
                 close => { root.player-close(); }
                 next => { root.player-next(); }
                 pick-audio(i) => { root.player-pick-audio(i); }
