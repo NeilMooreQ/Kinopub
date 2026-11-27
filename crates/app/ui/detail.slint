@@ -309,7 +309,7 @@ export component DetailPage inherits Rectangle {
     in property <int> crop-bottom;
     in property <bool> trailer-muted;
     callback trailer-mute();
-    property <length> head-height: clamp(root.width * 0.52, 480px, 760px);
+    property <length> head-height: round(clamp(root.width * 0.52, 480px, 760px) / 1px) * 1px;
     /// The video plays in the head (the player is this page's child): the
     /// head grows to `grow` (the window), the page scrolls on under it.
     in property <bool> playing;
@@ -402,8 +402,9 @@ export component DetailPage inherits Rectangle {
                         accessible-role: button;
                         accessible-label: root.trailer-muted ? "Включить звук" : "Выключить звук";
                     }
-                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1ed0 20%, #1c1c1e00 52%); }
                     Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
+                    // Last: the bottom is the page's own colour, whatever is above.
+                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1ed0 20%, #1c1c1e00 52%); }
                     head := VerticalLayout {
                         x: Theme.side;
                         y: parent.height - self.height - 8px;
@@ -600,36 +601,54 @@ export component DetailPage inherits Rectangle {
                         property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
                         height: 169px + 74px + 24px;
                         eh := TouchArea {}
-                        eps := Flickable {
-                            interactive: false;
-                            content-width: erow.preferred-width;
-                            animate content-x { duration: 300ms; easing: ease-out; }
-                            Wheel {
-                                width: erow.preferred-width;
-                                height: eps.height;
-                                sideways: true;
-                                offset <=> eps.content-x;
-                                room: eps.content-width - eps.width;
-                                erow := HorizontalLayout {
-                                    padding-left: Theme.side;
-                                    padding-right: Theme.side;
-                                    padding-top: 4px;
-                                    spacing: 18px;
-                                    alignment: start;
-                                    for e in root.episodes: EpisodeCard {
-                                        ep: e;
-                                        clicked => { root.play-episode(e.season, e.number); }
+                        esw := SwipeGestureHandler {
+                            // Dragged sideways with the mouse (a click still opens a card).
+                            property <length> from;
+                            property <bool> began;
+                            handle-swipe-left: eps.content-width > eps.width;
+                            handle-swipe-right: eps.content-width > eps.width;
+                            moved => {
+                                if !self.began {
+                                    self.from = eps.content-x;
+                                    self.began = true;
+                                }
+                                eps.content-x = clamp(self.from + self.current-position.x - self.pressed-position.x, min(0, eps.width - eps.content-width), 0);
+                            }
+                            swiped => { self.began = false; }
+                            cancelled => { self.began = false; }
+                            eps := Flickable {
+                                interactive: false;
+                                content-width: erow.preferred-width;
+                                animate content-x { duration: esw.swiping ? 0ms : 300ms; easing: ease-out; }
+                                ew := Wheel {
+                                    width: erow.preferred-width;
+                                    height: eps.height;
+                                    sideways: true;
+                                    offset <=> eps.content-x;
+                                    room: eps.content-width - eps.width;
+                                    erow := HorizontalLayout {
+                                        padding-left: Theme.side;
+                                        padding-right: Theme.side;
+                                        padding-top: 4px;
+                                        spacing: 18px;
+                                        alignment: start;
+                                        for e in root.episodes: EpisodeCard {
+                                            ep: e;
+                                            clicked => { root.play-episode(e.season, e.number); }
+                                        }
                                     }
                                 }
                             }
                         }
-                        if eh.has-hover && eps.content-x < 0: Arrow {
+                        epsl := Arrow {
+                            visible: (eh.has-hover || ew.has-hover || epsl.hovered || epsr.hovered) && eps.content-x < 0;
                             left: true;
                             x: 8px;
                             y: 4px + 84px - 20px;
                             clicked => { eps.content-x = min(0, eps.content-x + parent.page-w); }
                         }
-                        if eh.has-hover && eps.content-x > eps.width - eps.content-width: Arrow {
+                        epsr := Arrow {
+                            visible: (eh.has-hover || ew.has-hover || epsl.hovered || epsr.hovered) && eps.content-x > eps.width - eps.content-width;
                             x: parent.width - self.width - 8px;
                             y: 4px + 84px - 20px;
                             clicked => { eps.content-x = max(eps.width - eps.content-width, eps.content-x - parent.page-w); }
@@ -649,38 +668,56 @@ export component DetailPage inherits Rectangle {
                         height: Theme.poster-h + 50px + 24px;
                         sh := TouchArea {}
                         // Room above for a lifted card's shadow (the list clips).
-                        sim := Flickable {
+                        ssw := SwipeGestureHandler {
                             y: -18px;
                             height: parent.height + 18px;
-                            interactive: false;
-                            content-width: srow.preferred-width;
-                            animate content-x { duration: 300ms; easing: ease-out; }
-                            Wheel {
-                                width: srow.preferred-width;
-                                height: sim.height;
-                                sideways: true;
-                                offset <=> sim.content-x;
-                                room: sim.content-width - sim.width;
-                                srow := HorizontalLayout {
-                                    padding-left: Theme.side;
-                                    padding-right: Theme.side;
-                                    padding-top: 30px;
-                                    spacing: 18px;
-                                    alignment: start;
-                                    for c in root.similar: PosterCard {
-                                        card: c;
-                                        clicked => { root.open(c.id); }
+                            // Dragged sideways with the mouse (a click still opens a card).
+                            property <length> from;
+                            property <bool> began;
+                            handle-swipe-left: sim.content-width > sim.width;
+                            handle-swipe-right: sim.content-width > sim.width;
+                            moved => {
+                                if !self.began {
+                                    self.from = sim.content-x;
+                                    self.began = true;
+                                }
+                                sim.content-x = clamp(self.from + self.current-position.x - self.pressed-position.x, min(0, sim.width - sim.content-width), 0);
+                            }
+                            swiped => { self.began = false; }
+                            cancelled => { self.began = false; }
+                            sim := Flickable {
+                                interactive: false;
+                                content-width: srow.preferred-width;
+                                animate content-x { duration: ssw.swiping ? 0ms : 300ms; easing: ease-out; }
+                                sw2 := Wheel {
+                                    width: srow.preferred-width;
+                                    height: sim.height;
+                                    sideways: true;
+                                    offset <=> sim.content-x;
+                                    room: sim.content-width - sim.width;
+                                    srow := HorizontalLayout {
+                                        padding-left: Theme.side;
+                                        padding-right: Theme.side;
+                                        padding-top: 30px;
+                                        spacing: 18px;
+                                        alignment: start;
+                                        for c in root.similar: PosterCard {
+                                            card: c;
+                                            clicked => { root.open(c.id); }
+                                        }
                                     }
                                 }
                             }
                         }
-                        if sh.has-hover && sim.content-x < 0: Arrow {
+                        siml := Arrow {
+                            visible: (sh.has-hover || sw2.has-hover || siml.hovered || simr.hovered) && sim.content-x < 0;
                             left: true;
                             x: 8px;
                             y: 12px + Theme.poster-h / 2 - 20px;
                             clicked => { sim.content-x = min(0, sim.content-x + parent.page-w); }
                         }
-                        if sh.has-hover && sim.content-x > sim.width - sim.content-width: Arrow {
+                        simr := Arrow {
+                            visible: (sh.has-hover || sw2.has-hover || siml.hovered || simr.hovered) && sim.content-x > sim.width - sim.content-width;
                             x: parent.width - self.width - 8px;
                             y: 12px + Theme.poster-h / 2 - 20px;
                             clicked => { sim.content-x = max(sim.width - sim.content-width, sim.content-x - parent.page-w); }
@@ -700,74 +737,92 @@ export component DetailPage inherits Rectangle {
                         property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
                         height: 92px + 50px;
                         ph := TouchArea {}
-                        ppl := Flickable {
-                            interactive: false;
-                            content-width: prow.preferred-width;
-                            animate content-x { duration: 300ms; easing: ease-out; }
-                            Wheel {
-                                width: prow.preferred-width;
-                                height: ppl.height;
-                                sideways: true;
-                                offset <=> ppl.content-x;
-                                room: ppl.content-width - ppl.width;
-                                prow := HorizontalLayout {
-                                    padding-left: Theme.side;
-                                    padding-right: Theme.side;
-                                    spacing: 22px;
-                                    alignment: start;
-                                    for p in root.people: VerticalLayout {
-                                        width: 104px;
-                                        spacing: 6px;
-                                        HorizontalLayout {
-                                            alignment: center;
-                                            Rectangle {
-                                                width: 92px;
-                                                height: 92px;
-                                                border-radius: self.height / 2;
-                                                clip: true;
-                                                background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
-                                                Text {
-                                                    text: p.initials;
-                                                    color: #e8e8ee;
-                                                    font-size: 28px;
-                                                    font-weight: 600;
-                                                }
-                                                Image {
-                                                    source: p.photo;
-                                                    width: parent.width;
-                                                    height: parent.height;
-                                                    image-fit: cover;
-                                                    opacity: p.has-photo ? 1 : 0;
-                                                    animate opacity { duration: 300ms; }
+                        psw := SwipeGestureHandler {
+                            // Dragged sideways with the mouse (a click still opens a card).
+                            property <length> from;
+                            property <bool> began;
+                            handle-swipe-left: ppl.content-width > ppl.width;
+                            handle-swipe-right: ppl.content-width > ppl.width;
+                            moved => {
+                                if !self.began {
+                                    self.from = ppl.content-x;
+                                    self.began = true;
+                                }
+                                ppl.content-x = clamp(self.from + self.current-position.x - self.pressed-position.x, min(0, ppl.width - ppl.content-width), 0);
+                            }
+                            swiped => { self.began = false; }
+                            cancelled => { self.began = false; }
+                            ppl := Flickable {
+                                interactive: false;
+                                content-width: prow.preferred-width;
+                                animate content-x { duration: psw.swiping ? 0ms : 300ms; easing: ease-out; }
+                                pw := Wheel {
+                                    width: prow.preferred-width;
+                                    height: ppl.height;
+                                    sideways: true;
+                                    offset <=> ppl.content-x;
+                                    room: ppl.content-width - ppl.width;
+                                    prow := HorizontalLayout {
+                                        padding-left: Theme.side;
+                                        padding-right: Theme.side;
+                                        spacing: 22px;
+                                        alignment: start;
+                                        for p in root.people: VerticalLayout {
+                                            width: 104px;
+                                            spacing: 6px;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 92px;
+                                                    height: 92px;
+                                                    border-radius: self.height / 2;
+                                                    clip: true;
+                                                    background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
+                                                    Text {
+                                                        text: p.initials;
+                                                        color: #e8e8ee;
+                                                        font-size: 28px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Image {
+                                                        source: p.photo;
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        image-fit: cover;
+                                                        opacity: p.has-photo ? 1 : 0;
+                                                        animate opacity { duration: 300ms; }
+                                                    }
                                                 }
                                             }
-                                        }
-                                        Text {
-                                            text: p.name;
-                                            color: Theme.text;
-                                            font-size: 12px;
-                                            font-weight: 600;
-                                            horizontal-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        Text {
-                                            text: p.role;
-                                            color: Theme.muted;
-                                            font-size: 11px;
-                                            horizontal-alignment: center;
-                                            overflow: elide;
+                                            Text {
+                                                text: p.name;
+                                                color: Theme.text;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: p.role;
+                                                color: Theme.muted;
+                                                font-size: 11px;
+                                                horizontal-alignment: center;
+                                                overflow: elide;
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                        if ph.has-hover && ppl.content-x < 0: Arrow {
+                        ppll := Arrow {
+                            visible: (ph.has-hover || pw.has-hover || ppll.hovered || pplr.hovered) && ppl.content-x < 0;
                             left: true;
                             x: 8px;
                             y: 46px - 20px;
                             clicked => { ppl.content-x = min(0, ppl.content-x + parent.page-w); }
                         }
-                        if ph.has-hover && ppl.content-x > ppl.width - ppl.content-width: Arrow {
+                        pplr := Arrow {
+                            visible: (ph.has-hover || pw.has-hover || ppll.hovered || pplr.hovered) && ppl.content-x > ppl.width - ppl.content-width;
                             x: parent.width - self.width - 8px;
                             y: 46px - 20px;
                             clicked => { ppl.content-x = max(ppl.width - ppl.content-width, ppl.content-x - parent.page-w); }

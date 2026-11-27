@@ -15,6 +15,9 @@ export struct Card {
     rank: int,
     /// «Фильм · Драма · Боевик», for the big cards.
     meta: string,
+    /// The name as a logo (the big cards), over the text.
+    logo: image,
+    has-logo: bool,
 }
 
 /// A row of the home screen.
@@ -84,6 +87,7 @@ export component Pill inherits Rectangle {
 /// A round arrow to page a shelf.
 export component Arrow inherits Rectangle {
     in property <bool> left;
+    out property <bool> hovered: ta.has-hover;
     callback clicked();
     width: 40px;
     height: 40px;
@@ -471,7 +475,18 @@ export component TallCard inherits Rectangle {
                     }
                 }
             }
-            Text {
+            if root.card.has-logo: HorizontalLayout {
+                alignment: start;
+                Image {
+                    source: root.card.logo;
+                    height: min(84px, 240px * self.source.height / max(1, self.source.width));
+                    width: self.height * self.source.width / max(1, self.source.height);
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: root.card.title;
+                }
+            }
+            if !root.card.has-logo: Text {
                 text: root.card.title;
                 color: Theme.text;
                 font-size: 24px;

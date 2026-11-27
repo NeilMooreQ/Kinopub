@@ -65,6 +65,11 @@ pub struct State {
     queued: Cell<Option<(Option<i32>, i32)>>,
     /// mpv plays a banner's trailer (not a title): silent, in the banner.
     trailer: Cell<bool>,
+    /// A row of big cards in sight: its titles, whose trailers take turns,
+    /// and the one now; titles found without a trailer in a row.
+    card_queue: RefCell<Vec<i64>>,
+    card_at: Cell<usize>,
+    card_misses: Cell<usize>,
     /// The banner title waited on (a trailer starts after a moment on it).
     trailer_wait: slint::Timer,
     trailer_for: Cell<i64>,
@@ -666,9 +671,21 @@ fn event(app: &Rc<App>, ev: Ev) {
                 WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
                 ui.set_trailer(true);
             }
-            Ev::Prop(name, v) if name == "eof-reached" && v > 0.5 => stop_trailer(app),
+            Ev::Prop(name, v) if name == "eof-reached" && v > 0.5 => {
+                let card = app.player.trailer_screen.get() == 4;
+                stop_trailer(app);
+                if card {
+                    next_card(app, false);
+                }
+            }
             Ev::Prop(name, v) if name == "mute" => ui.set_trailer_muted(v > 0.5),
-            Ev::Failed | Ev::Ended => stop_trailer(app),
+            Ev::Failed | Ev::Ended => {
+                let card = app.player.trailer_screen.get() == 4;
+                stop_trailer(app);
+                if card {
+                    next_card(app, false);
+                }
+            }
             _ => {}
         }
         return;
@@ -1177,7 +1194,7 @@ pub fn hero_shown(app: &Rc<App>, id: i32) {
     if ui.get_home_scroll() < -60. {
         return;
     }
-    if ui.get_screen() != 1 || ui.get_tab() == 4 || id <= 0 {
+    if ui.get_screen() != 1 || ui.get_tab() == crate::home::SEARCH as i32 || id <= 0 {
         return;
     }
     wait_trailer(app, 1, i64::from(id), 2500);
@@ -1205,8 +1222,16 @@ fn wait_trailer(app: &Rc<App>, screen: i32, id: i64, after_ms: u64) {
                 .get_json("items/trailer", &[("id", id.to_string())])
                 .ok()
                 .and_then(|v| v["trailer"].as_array()?.first()?["url"].as_str().map(str::to_string));
-            if let Some(url) = url {
-                on_ui(&w, move |_| with_app(|app| start_trailer(app, id, url)));
+            match url {
+                Some(url) => on_ui(&w, move |_| with_app(|app| start_trailer(app, id, url))),
+                // No trailer: a row's card hands over to the next.
+                None => on_ui(&w, move |_| {
+                    with_app(|app| {
+                        if app.player.trailer_screen.get() == 4 && app.player.trailer_for.get() == id {
+                            next_card(app, true);
+                        }
+                    })
+                }),
             }
         });
     });
@@ -1220,7 +1245,7 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     let page = if screen == 4 { 1 } else { screen };
     if app.player.trailer_for.get() != id
         || ui.get_screen() != page
-        || (page == 1 && ui.get_tab() == 4)
+        || (page == 1 && ui.get_tab() == crate::home::SEARCH as i32)
         || ui.get_settings_open()
         || app.player.now.borrow().is_some()
     {
@@ -1264,12 +1289,61 @@ const TRAILER_SKIP: (u32, u32) = (8, 10);
 /// The pointer on a big card (or off it): its trailer after a moment,
 /// in the card; gone when the pointer leaves.
 pub fn card_hover(app: &Rc<App>, id: i32, on: bool) {
+    let id = i64::from(id);
+    let queued = app.player.card_queue.borrow().iter().position(|&x| x == id);
     if on {
+        // Already this one's: it goes on.
+        if app.player.trailer_screen.get() == 4 && app.player.trailer_for.get() == id {
+            return;
+        }
+        if let Some(at) = queued {
+            app.player.card_at.set(at);
+        }
         stop_trailer(app);
-        wait_trailer(app, 4, i64::from(id), 900);
-    } else if app.player.trailer_screen.get() == 4 && app.player.trailer_for.get() == i64::from(id) {
+        wait_trailer(app, 4, id, 900);
+    } else if queued.is_none() && app.player.trailer_screen.get() == 4 && app.player.trailer_for.get() == id {
+        // Off a card of a row not in sight: done. (In sight, it plays on.)
         stop_trailer(app);
     }
+}
+
+/// A row of big cards came into sight (or went): their trailers by turns,
+/// silent, from the first, the next as one ends.
+pub fn tall_shown(app: &Rc<App>, n: i32, on: bool) {
+    if !on {
+        let was = !app.player.card_queue.borrow().is_empty();
+        app.player.card_queue.borrow_mut().clear();
+        if was && app.player.trailer_screen.get() == 4 {
+            stop_trailer(app);
+        }
+        return;
+    }
+    let ids = crate::home::shelf_ids(app, n.max(0) as usize);
+    if ids.is_empty() {
+        return;
+    }
+    let first = ids[0];
+    *app.player.card_queue.borrow_mut() = ids;
+    app.player.card_at.set(0);
+    app.player.card_misses.set(0);
+    stop_trailer(app);
+    wait_trailer(app, 4, first, 1200);
+}
+
+/// The row's next title (its trailer ended, or it has none).
+fn next_card(app: &Rc<App>, missed: bool) {
+    let queue = app.player.card_queue.borrow().clone();
+    if queue.is_empty() {
+        return;
+    }
+    let misses = if missed { app.player.card_misses.get() + 1 } else { 0 };
+    app.player.card_misses.set(misses);
+    if misses >= queue.len() {
+        return;
+    }
+    let at = (app.player.card_at.get() + 1) % queue.len();
+    app.player.card_at.set(at);
+    wait_trailer(app, 4, queue[at], if missed { 50 } else { 600 });
 }
 
 /// No trailer (another page, a title opened, the player).

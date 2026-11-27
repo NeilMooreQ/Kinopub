@@ -132,6 +132,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let app = app.clone();
         ui.on_card_hover(move |id, on| player::card_hover(&app, id, on));
     }
+    {
+        let app = app.clone();
+        ui.on_tall_shown(move |n, on| player::tall_shown(&app, n, on));
+    }
     wire!(on_pip_dropped, pip::dropped);
     {
         let app = app.clone();

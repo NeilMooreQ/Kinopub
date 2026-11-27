@@ -67,6 +67,8 @@ export component AppWindow inherits Window {
     /// The big card whose trailer plays (0 none), and the pointer on one.
     in property <int> card-trailer;
     callback card-hover(int, bool);
+    /// A row of big cards came into sight (its place) or went.
+    callback tall-shown(int, bool);
     // Search's filters (see SearchView).
     in-out property <int> search-kind;
     in-out property <int> search-genre;
@@ -97,8 +99,8 @@ export component AppWindow inherits Window {
     callback settings-sync();
     callback settings-logout();
     /// The banner's height and the window's, for the trailer's place.
-    out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
-    out property <length> detail-hero-height: clamp(root.width * 0.52, 480px, 760px);
+    out property <length> hero-height: round(clamp(root.height * 0.74, 440px, 860px) / 1px) * 1px;
+    out property <length> detail-hero-height: round(clamp(root.width * 0.52, 480px, 760px) / 1px) * 1px;
     changed hero-index => {
         if root.heroes.length > root.hero-index {
             root.hero-shown(root.heroes[root.hero-index].id);
@@ -180,7 +182,7 @@ export component AppWindow inherits Window {
         }
     }
     changed tab => {
-        if self.tab != 4 {
+        if self.tab != 5 {
             keys.focus();
         }
     }
@@ -281,6 +283,7 @@ export component AppWindow inherits Window {
         card-hover(id, on) => { root.card-hover(id, on); }
         caption-room: root.caption-room;
         drag => { root.bar-pressed(); }
+        tall-shown(n, on) => { root.tall-shown(n, on); }
         search-kind <=> root.search-kind;
         search-genre <=> root.search-genre;
         search-country <=> root.search-country;
@@ -393,6 +396,18 @@ export component AppWindow inherits Window {
         clear => { root.settings-clear(); }
         sync => { root.settings-sync(); }
         logout => { root.settings-logout(); }
+    }
+    // Dark fades at the window's top and bottom (the bar and the buttons
+    // read over any picture; the page sinks into the edge).
+    if (root.screen == 1 || root.screen == 2) && !root.settings-open: Rectangle {
+        y: 0;
+        height: 120px;
+        background: @linear-gradient(180deg, #000000a8 0%, #00000060 45%, #00000000 100%);
+    }
+    if (root.screen == 1 || root.screen == 2) && !root.settings-open: Rectangle {
+        y: root.height - self.height;
+        height: 72px;
+        background: @linear-gradient(0deg, #00000099 0%, #00000000 100%);
     }
     // The window's buttons (drawn; Windows handles them).
     if root.caption-room > 0: HorizontalLayout {

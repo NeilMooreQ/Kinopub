@@ -11,8 +11,9 @@ use std::rc::Rc;
 pub const HOME: usize = 0;
 pub const MOVIES: usize = 1;
 pub const SERIES: usize = 2;
-pub const BOOKMARKS: usize = 3;
-pub const SEARCH: usize = 4;
+pub const ANIME: usize = 3;
+pub const BOOKMARKS: usize = 4;
+pub const SEARCH: usize = 5;
 
 #[derive(Clone, Copy)]
 enum Source {
@@ -21,6 +22,29 @@ enum Source {
     /// Only series with new episodes.
     NewEpisodes,
     Feed(Feed, ContentType),
+    /// From the library (no request): anime by kind and order.
+    Anime(Anime),
+}
+
+/// The anime page's rows.
+#[derive(Clone, Copy)]
+enum Anime {
+    Series,
+    Movies,
+    Top,
+    Fresh,
+}
+
+fn anime_filter(a: Anime) -> kinopub_core::library::Filter {
+    use kinopub_core::library::{Filter, Sort};
+    let year = 1970 + (kinopub_core::library::now() / 31_557_600) as i32;
+    let f = Filter { genre: "Аниме".into(), ..Default::default() };
+    match a {
+        Anime::Series => Filter { kinds: vec!["serial".into()], sort: Sort::Updated, ..f },
+        Anime::Movies => Filter { kinds: vec!["movie".into()], sort: Sort::Popular, ..f },
+        Anime::Top => Filter { min_rating: 7.5, sort: Sort::Rating, ..f },
+        Anime::Fresh => Filter { year_from: year - 1, sort: Sort::Popular, ..f },
+    }
 }
 
 /// How a shelf shows its cards (as the UI's Shelf.style).
@@ -61,6 +85,12 @@ fn shelves_of(tab: usize) -> Vec<(String, i32, Source)> {
             s("Документальные сериалы", POSTERS, Source::Feed(Fresh, DocuSerial)),
             s("ТВ-шоу", POSTERS, Source::Feed(Fresh, TvShow)),
         ],
+        ANIME => vec![
+            s("Новые серии", POSTERS, Source::Anime(Anime::Series)),
+            s("Популярное", TALL, Source::Anime(Anime::Fresh)),
+            s("Высокий рейтинг", POSTERS, Source::Anime(Anime::Top)),
+            s("Полнометражное", POSTERS, Source::Anime(Anime::Movies)),
+        ],
         _ => vec![],
     }
 }
@@ -91,7 +121,7 @@ struct Page {
 
 #[derive(Default)]
 pub struct Models {
-    pages: [Page; 4],
+    pages: [Page; 5],
     tab: usize,
 }
 
@@ -109,6 +139,7 @@ pub struct CardData {
     progress: f32,
     /// The title's IMDb number (its poster from IMDb), 0 if unknown.
     imdb: i64,
+    series: bool,
 }
 
 struct HeroData {
@@ -231,8 +262,20 @@ fn load_tab(app: &Rc<App>, tab: usize) {
             on_ui(&weak, move |_| with_app(|app| show_heroes(app, tab, generation, heroes)));
         }));
     }
+    // Anime: the banner from the library (popular, with a wide picture).
+    if tab == ANIME {
+        let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
+        let heroes: Vec<HeroData> =
+            app.library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
+        show_heroes(app, tab, generation, heroes);
+    }
     for (n, (_, style, source)) in fixed.iter().enumerate() {
         let (wide, source) = (*style == WIDE, *source);
+        if let Source::Anime(a) = source {
+            let items = app.library.find("", &anime_filter(a), 30);
+            show_shelf(app, tab, generation, n, items.iter().map(|i| card(i, wide)).collect(), true);
+            continue;
+        }
         let local_first = matches!(source, Source::Watching);
         let kept = fetch_cached(&app.client, source);
         if local_first {
@@ -360,6 +403,7 @@ fn fetch_cached(client: &Client, source: Source) -> Option<Vec<Item>> {
         }
         Source::NewEpisodes => client.watching_serials_cached(),
         Source::Feed(feed, kind) => Some(client.feed_cached(feed, kind, 1)?.items),
+        Source::Anime(_) => None,
     }
 }
 
@@ -372,6 +416,7 @@ fn fetch(client: &Client, source: Source) -> kinopub_core::Result<Vec<Item>> {
         }
         Source::NewEpisodes => client.watching_serials(),
         Source::Feed(feed, kind) => Ok(client.feed(feed, kind, 1)?.items),
+        Source::Anime(_) => Ok(vec![]),
     }
 }
 
@@ -448,6 +493,54 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
     }
 }
 
+/// A big card's title as its logo, when the open databases have one.
+fn card_logo(app: &Rc<App>, target: Target, i: usize, imdb: i64, series: bool) {
+    if imdb <= 0 || !crate::settings::get().extras {
+        return;
+    }
+    let put = move |logo: String| {
+        with_app(|app| {
+            let weak = app.ui.clone();
+            app.images.load(&logo, 600, move |px| {
+                on_ui(&weak, move |_| {
+                    with_app(|app| {
+                        if let Some(cards) = target.cards(app)
+                            && let Some(mut row) = cards.row_data(i)
+                        {
+                            row.logo = slint::Image::from_rgba8(px);
+                            row.has_logo = true;
+                            cards.set_row_data(i, row);
+                        }
+                    })
+                })
+            });
+        })
+    };
+    if let Some(e) = crate::extras::kept(imdb) {
+        if !e.logo.is_empty() {
+            put(e.logo);
+        }
+        return;
+    }
+    let weak = app.ui.clone();
+    std::thread::spawn(move || {
+        let Some(e) = crate::extras::get(imdb, series) else { return };
+        if !e.logo.is_empty() {
+            on_ui(&weak, move |_| put(e.logo));
+        }
+    });
+}
+
+/// The ids of row `n` of the page shown.
+pub fn shelf_ids(app: &Rc<App>, n: usize) -> Vec<i64> {
+    let m = app.home.borrow();
+    if m.tab >= m.pages.len() {
+        return vec![];
+    }
+    let Some(cards) = m.pages[m.tab].cards.get(n) else { return vec![] };
+    (0..cards.row_count()).filter_map(|i| cards.row_data(i)).map(|c| i64::from(c.id)).collect()
+}
+
 /// The banner's title as its logo, when the open databases have one.
 fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, imdb: i64, series: bool) {
     if imdb <= 0 || !crate::settings::get().extras {
@@ -521,7 +614,11 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
         && data.iter().enumerate().all(|(i, c)| cards.row_data(i).is_some_and(|r| r.id as i64 == c.id && r.badge.as_str() == c.badge));
     if !same {
         cards.set_vec(vec![]);
+        let logos: Vec<(i64, bool)> = if style == TALL { data.iter().map(|c| (c.imdb, c.series)).collect() } else { vec![] };
         fill(app, &cards, data, wide, Target::Shelf { tab, generation, n });
+        for (i, (imdb, series)) in logos.into_iter().enumerate() {
+            card_logo(app, Target::Shelf { tab, generation, n }, i, imdb, series);
+        }
     }
     if let Some(mut s) = shelves.row_data(n)
         && (s.loading || done)
@@ -577,6 +674,8 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
             badge: c.badge.into(),
             rank: c.rank,
             meta: c.meta.into(),
+            logo: Default::default(),
+            has_logo: false,
         });
         if imdb && c.imdb > 0 {
             match known.get(&c.imdb) {
@@ -653,6 +752,7 @@ pub fn card(i: &Item, wide: bool) -> CardData {
         rank: 0,
         meta: meta(i),
         imdb: i.imdb,
+        series: i.is_series(),
     }
 }
 
