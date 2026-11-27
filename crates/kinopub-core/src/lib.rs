@@ -1,0 +1,48 @@
+//! kino.pub without a UI: the device login, the token kept in Windows'
+//! Credential Manager, the API (api.srvkp.com/v1) and its models.
+//!
+//! The protocol follows the Kodi add-on kodi.kino.pub (BSD-3-Clause), whose
+//! client id this app uses too. Calls block: run them off the UI thread.
+
+pub mod api;
+pub mod auth;
+pub mod model;
+pub mod store;
+
+pub use api::{Client, ContentType, Feed};
+pub use auth::{DeviceCode, Poll, Token};
+pub use model::*;
+
+/// What can go wrong talking to kino.pub.
+#[derive(Debug)]
+pub enum Error {
+    /// No connection, a timeout, TLS.
+    Network(String),
+    /// The server answered with an error status (and its text).
+    Status(u16, String),
+    /// Not logged in, or the login was revoked: log in again.
+    LoggedOut,
+    /// The login code ran out before it was entered.
+    CodeExpired,
+    /// An answer that is not what the API should send.
+    Format(String),
+    /// The token could not be read or saved.
+    Store(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Network(e) => write!(f, "network: {e}"),
+            Error::Status(code, text) => write!(f, "kino.pub answered {code}: {text}"),
+            Error::LoggedOut => write!(f, "not logged in"),
+            Error::CodeExpired => write!(f, "the login code expired"),
+            Error::Format(e) => write!(f, "unexpected answer: {e}"),
+            Error::Store(e) => write!(f, "token store: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;

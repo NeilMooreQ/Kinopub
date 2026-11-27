@@ -1,0 +1,13 @@
+[package]
+name = "kinopub-core"
+description = "kino.pub: device login, the API, its models. No UI."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows-sys.workspace = true

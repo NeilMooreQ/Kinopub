@@ -1,0 +1,370 @@
+//! The client: one blocking HTTPS agent, the token renewed before it runs
+//! out (and once more on a 401), 429 waited out.
+use crate::{
+    Error, Result,
+    auth::{self, CodeReply, DeviceCode, Poll, Token, TokenReply},
+    model::*,
+    store::TokenStore,
+};
+use serde::de::DeserializeOwned;
+use std::{sync::Mutex, time::Duration};
+
+const API: &str = "https://api.srvkp.com/v1";
+/// The add-on sends a browser's; the API has been seen to refuse others.
+const USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
+
+/// The catalog's kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentType {
+    Movie,
+    Serial,
+    TvShow,
+    DocuMovie,
+    DocuSerial,
+    Concert,
+    ThreeD,
+    FourK,
+}
+
+impl ContentType {
+    pub fn key(self) -> &'static str {
+        match self {
+            ContentType::Movie => "movie",
+            ContentType::Serial => "serial",
+            ContentType::TvShow => "tvshow",
+            ContentType::DocuMovie => "documovie",
+            ContentType::DocuSerial => "docuserial",
+            ContentType::Concert => "concert",
+            ContentType::ThreeD => "3d",
+            ContentType::FourK => "4k",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "movie" | "movies" => ContentType::Movie,
+            "serial" | "serials" => ContentType::Serial,
+            "tvshow" => ContentType::TvShow,
+            "documovie" => ContentType::DocuMovie,
+            "docuserial" => ContentType::DocuSerial,
+            "concert" => ContentType::Concert,
+            "3d" => ContentType::ThreeD,
+            "4k" => ContentType::FourK,
+            _ => return None,
+        })
+    }
+}
+
+/// The catalog's ready-made lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    /// New on kino.pub.
+    Fresh,
+    /// Watched most right now.
+    Hot,
+    Popular,
+}
+
+impl Feed {
+    fn path(self) -> &'static str {
+        match self {
+            Feed::Fresh => "items/fresh",
+            Feed::Hot => "items/hot",
+            Feed::Popular => "items/popular",
+        }
+    }
+}
+
+pub struct Client {
+    agent: ureq::Agent,
+    token: Mutex<Option<Token>>,
+    store: Box<dyn TokenStore>,
+}
+
+impl Client {
+    /// A client with the token `store` keeps (if any).
+    pub fn new(store: Box<dyn TokenStore>) -> Result<Self> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .user_agent(USER_AGENT)
+            .build()
+            .into();
+        let token = store.load()?;
+        Ok(Self { agent, token: Mutex::new(token), store })
+    }
+
+    pub fn logged_in(&self) -> bool {
+        self.token.lock().unwrap().is_some()
+    }
+
+    // ---- login ----
+
+    /// A code for the user to enter at `verification_uri`.
+    pub fn start_login(&self) -> Result<DeviceCode> {
+        let r: CodeReply = self.oauth(
+            auth::DEVICE_URL,
+            &[("grant_type", "device_code"), ("client_id", auth::CLIENT_ID), ("client_secret", auth::CLIENT_SECRET)],
+        )?;
+        Ok(r.into())
+    }
+
+    /// Whether the code was entered; call every `code.interval` seconds.
+    pub fn poll_login(&self, code: &DeviceCode) -> Result<Poll> {
+        if auth::now() > code.expires_at {
+            return Err(Error::CodeExpired);
+        }
+        let r = self.oauth::<TokenReply>(
+            auth::DEVICE_URL,
+            &[
+                ("grant_type", "device_token"),
+                ("client_id", auth::CLIENT_ID),
+                ("client_secret", auth::CLIENT_SECRET),
+                ("code", &code.code),
+            ],
+        );
+        match r {
+            Ok(t) => {
+                self.keep(t.into())?;
+                Ok(Poll::Done)
+            }
+            Err(Error::Status(400, e)) if e == "authorization_pending" => Ok(Poll::Pending),
+            Err(Error::Status(400, e)) if e == "code_expired" || e == "authorization_expired" => Err(Error::CodeExpired),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Names this device in kino.pub's device list.
+    pub fn notify_device(&self, title: &str, hardware: &str, software: &str) -> Result<()> {
+        self.post("device/notify", &[("title", title), ("hardware", hardware), ("software", software)]).map(drop)
+    }
+
+    /// Forgets the token here (the device stays in kino.pub's list).
+    pub fn logout(&self) -> Result<()> {
+        *self.token.lock().unwrap() = None;
+        self.store.clear()
+    }
+
+    fn keep(&self, t: Token) -> Result<()> {
+        self.store.save(&t)?;
+        *self.token.lock().unwrap() = Some(t);
+        Ok(())
+    }
+
+    /// A new access token from the refresh token. A refused refresh means
+    /// the login is gone: the token is dropped.
+    fn renew(&self) -> Result<String> {
+        let refresh = self.token.lock().unwrap().as_ref().map(|t| t.refresh.clone()).ok_or(Error::LoggedOut)?;
+        let r = self.oauth::<TokenReply>(
+            auth::TOKEN_URL,
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &refresh),
+                ("client_id", auth::CLIENT_ID),
+                ("client_secret", auth::CLIENT_SECRET),
+            ],
+        );
+        match r {
+            Ok(t) => {
+                let access = t.access_token.clone();
+                self.keep(t.into())?;
+                Ok(access)
+            }
+            Err(Error::Status(400 | 401, _)) => {
+                self.logout()?;
+                Err(Error::LoggedOut)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The access token, renewed when about to run out.
+    fn access(&self) -> Result<String> {
+        let t = self.token.lock().unwrap().clone().ok_or(Error::LoggedOut)?;
+        if t.stale() { self.renew() } else { Ok(t.access) }
+    }
+
+    /// An OAuth form post; a 400's `error` comes back as Status(400, error).
+    fn oauth<T: DeserializeOwned>(&self, url: &str, form: &[(&str, &str)]) -> Result<T> {
+        for attempt in 0..3 {
+            let mut resp =
+                self.agent.post(url).send_form(form.iter().copied()).map_err(|e| Error::Network(e.to_string()))?;
+            let status = resp.status().as_u16();
+            let body = resp.body_mut().read_to_string().map_err(|e| Error::Network(e.to_string()))?;
+            match status {
+                200 => return serde_json::from_str(&body).map_err(|e| Error::Format(format!("{e}: {}", short(&body)))),
+                429 if attempt < 2 => std::thread::sleep(Duration::from_secs(3)),
+                _ => {
+                    let error = serde_json::from_str::<serde_json::Value>(&body)
+                        .ok()
+                        .and_then(|v| v["error"].as_str().map(str::to_string))
+                        .unwrap_or_else(|| short(&body));
+                    return Err(Error::Status(status, error));
+                }
+            }
+        }
+        unreachable!()
+    }
+
+    // ---- requests ----
+
+    /// GET `path` (under /v1) with `query`, as JSON. The answer's own
+    /// `status` must be 200.
+    pub fn get_json(&self, path: &str, query: &[(&str, String)]) -> Result<serde_json::Value> {
+        self.send(path, |agent, token| {
+            agent
+                .get(format!("{API}/{path}"))
+                .header("Authorization", format!("Bearer {token}"))
+                .query_pairs(query.iter().map(|(k, v)| (*k, v.as_str())))
+                .call()
+        })
+    }
+
+    /// POST a form to `path`.
+    pub fn post(&self, path: &str, form: &[(&str, &str)]) -> Result<serde_json::Value> {
+        self.send(path, |agent, token| {
+            agent
+                .post(format!("{API}/{path}"))
+                .header("Authorization", format!("Bearer {token}"))
+                .send_form(form.iter().copied())
+        })
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
+        let v = self.get_json(path, query)?;
+        serde_json::from_value(v).map_err(|e| Error::Format(format!("{path}: {e}")))
+    }
+
+    fn send(
+        &self,
+        path: &str,
+        call: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<serde_json::Value> {
+        let mut token = self.access()?;
+        let (mut renewed, mut waited) = (false, 0);
+        loop {
+            let mut resp = call(&self.agent, &token).map_err(|e| Error::Network(e.to_string()))?;
+            let status = resp.status().as_u16();
+            let body = resp.body_mut().read_to_string().map_err(|e| Error::Network(e.to_string()))?;
+            match status {
+                401 if !renewed => {
+                    renewed = true;
+                    token = self.renew()?;
+                }
+                401 => return Err(Error::LoggedOut),
+                429 if waited < 3 => {
+                    waited += 1;
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+                200 => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(&body).map_err(|e| Error::Format(format!("{path}: {e}")))?;
+                    return match v["status"].as_i64() {
+                        Some(200) | None => Ok(v),
+                        Some(s) => Err(Error::Status(s as u16, short(&body))),
+                    };
+                }
+                _ => return Err(Error::Status(status, short(&body))),
+            }
+        }
+    }
+
+    // ---- the catalog ----
+
+    pub fn user(&self) -> Result<User> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            user: User,
+        }
+        Ok(self.get::<R>("user", &[])?.user)
+    }
+
+    /// A ready-made list, of one kind or all.
+    pub fn feed(&self, feed: Feed, kind: Option<ContentType>, page: u32) -> Result<Page<Item>> {
+        let mut q = vec![("page", page.max(1).to_string())];
+        if let Some(k) = kind {
+            q.push(("type", k.key().into()));
+        }
+        self.get(feed.path(), &q)
+    }
+
+    /// Titles by name.
+    pub fn search(&self, text: &str, kind: Option<ContentType>, page: u32) -> Result<Page<Item>> {
+        let mut q = vec![("q", text.to_string()), ("page", page.max(1).to_string()), ("field", "title".into())];
+        if let Some(k) = kind {
+            q.push(("type", k.key().into()));
+        }
+        self.get("items/search", &q)
+    }
+
+    /// One title with its videos or seasons and episodes, stream links included.
+    pub fn item(&self, id: i64) -> Result<Item> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            item: Item,
+        }
+        Ok(self.get::<R>(&format!("items/{id}"), &[])?.item)
+    }
+
+    /// Series with new episodes the user follows.
+    pub fn watching_serials(&self) -> Result<Vec<Item>> {
+        Ok(self.get::<Page<Item>>("watching/serials", &[("subscribed", "1".into())])?.items)
+    }
+
+    /// Movies started and not finished.
+    pub fn watching_movies(&self) -> Result<Vec<Item>> {
+        Ok(self.get::<Page<Item>>("watching/movies", &[])?.items)
+    }
+
+    /// Remembers where playback stopped: `video` is the video's or
+    /// episode's number, `season` the season's (series only).
+    pub fn mark_time(&self, id: i64, video: i32, season: Option<i32>, seconds: i64) -> Result<()> {
+        let mut q = vec![("id", id.to_string()), ("video", video.to_string()), ("time", seconds.to_string())];
+        if let Some(s) = season {
+            q.push(("season", s.to_string()));
+        }
+        self.get_json("watching/marktime", &q).map(drop)
+    }
+
+    /// Marks a video watched or not.
+    pub fn toggle_watched(&self, id: i64, video: i32, season: Option<i32>) -> Result<()> {
+        let mut q = vec![("id", id.to_string()), ("video", video.to_string())];
+        if let Some(s) = season {
+            q.push(("season", s.to_string()));
+        }
+        self.get_json("watching/toggle", &q).map(drop)
+    }
+
+    pub fn genres(&self, kind: ContentType) -> Result<Vec<Named>> {
+        Ok(self.get::<Page<Named>>("genres", &[("type", kind.key().into())])?.items)
+    }
+
+    pub fn bookmark_folders(&self) -> Result<Vec<Folder>> {
+        Ok(self.get::<Page<Folder>>("bookmarks", &[])?.items)
+    }
+
+    pub fn bookmarks(&self, folder: i64, page: u32) -> Result<Page<Item>> {
+        self.get(&format!("bookmarks/{folder}"), &[("page", page.max(1).to_string())])
+    }
+
+    pub fn collections(&self, page: u32) -> Result<Page<Collection>> {
+        self.get("collections/index", &[("page", page.max(1).to_string()), ("sort", "-updated".into())])
+    }
+}
+
+/// The start of a body, for an error.
+fn short(body: &str) -> String {
+    body.chars().take(300).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_round_trip() {
+        for k in [ContentType::Movie, ContentType::Serial, ContentType::FourK, ContentType::ThreeD] {
+            assert_eq!(ContentType::parse(k.key()), Some(k));
+        }
+    }
+}
