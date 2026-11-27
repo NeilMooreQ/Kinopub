@@ -40,6 +40,10 @@ pub struct State {
     /// then the texture to drop (a new video starts black, not with the
     /// old one's last frame).
     still_key: RefCell<Option<String>>,
+    /// The stream tried now: 0 the voice's own (hls), 1 the master with
+    /// every voice (hls4), 2 the plain file (http). Some titles' own
+    /// streams answer 403 while the others play (as on the site).
+    fallback: Cell<u8>,
     clear_frame: Cell<bool>,
     /// A trailer's black bars as last looked at (top, bottom; the latest
     /// three), and when.
@@ -121,6 +125,17 @@ impl Now {
             crate::downloads::fetch(self.key(), url.clone());
         }
         Some(url)
+    }
+
+    /// The stream at fallback `level` (see `State::fallback`).
+    fn url_at(&self, level: u8) -> Option<String> {
+        let f = self.video.files.get(self.file).or(self.video.files.first())?;
+        let u = match level {
+            0 => return self.url(),
+            1 => &f.url.hls4,
+            _ => &f.url.http,
+        };
+        (!u.is_empty()).then(|| u.clone())
     }
 
     fn url(&self) -> Option<String> {
@@ -612,6 +627,7 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
         mpv.set("pause", "no");
         mpv.set("start", &start_at);
         mpv.set("end", "none");
+        mpv.set("aid", "auto");
     });
     if app.player.render.borrow().is_some() {
         load(url);
@@ -648,6 +664,7 @@ fn trailer_cache(mpv: &mpv::Mpv) {
 /// The state and the screen for a video of `item` (no load): its quality
 /// and voice as chosen before; the stream to load.
 fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i64) -> Option<String> {
+    app.player.fallback.set(0);
     let ui = app.ui.upgrade()?;
     let video = match season {
         Some(s) => item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
@@ -837,7 +854,12 @@ fn event(app: &Rc<App>, ev: Ev) {
             ui.set_player_buffering(false);
             ui.set_player_has_frame(true);
         }
-        Ev::Failed => show_error(&ui, "поток не открылся"),
+        // Not opened: the next kind of stream, then the error.
+        Ev::Failed => {
+            if !fall_back(app) {
+                show_error(&ui, "поток не открылся");
+            }
+        }
         // The end of a file shows through `eof-reached` (and the next episode).
         Ev::Ended => {}
     }
@@ -884,12 +906,39 @@ pub fn pick_audio(app: &Rc<App>, i: i32) {
     reload(app);
 }
 
+/// The video again from the next kind of stream (where it was), the voice
+/// picked by its number among the stream's tracks; false: none left.
+fn fall_back(app: &Rc<App>) -> bool {
+    let Some(ui) = app.ui.upgrade() else { return false };
+    let next = {
+        let now = app.player.now.borrow();
+        let Some(n) = now.as_ref() else { return false };
+        (app.player.fallback.get() + 1..=2).find_map(|l| n.url_at(l).map(|u| (l, u, n.voice())))
+    };
+    let Some((level, url, voice)) = next else { return false };
+    eprintln!("player: stream refused, trying kind {level}");
+    app.player.fallback.set(level);
+    let at = ui.get_player_time().max(0.);
+    send(move |mpv| {
+        mpv.set("start", &if at > 1. { format!("{at:.1}") } else { "none".to_string() });
+        mpv.set("aid", &voice.to_string());
+    });
+    load(url);
+    true
+}
+
 /// Every voice of the stream as a track (from the full master's audio
 /// playlists of this quality), so a voice switches at once. On a slow
 /// thread: each voice's playlist is a request.
 fn join_voices(app: &Rc<App>) {
     // The last file's tracks are gone with it.
     app.player.voice_tracks.borrow_mut().clear();
+    // A fallback stream has every voice already: track N is voice N.
+    if app.player.fallback.get() > 0 {
+        let n = app.player.now.borrow().as_ref().map_or(0, |n| n.video.audios.len() as i32);
+        app.player.voice_tracks.borrow_mut().extend((1..=n).map(|i| (i, i64::from(i))));
+        return;
+    }
     let Some((hls4, height, current, own)) = app.player.now.borrow().as_ref().and_then(|n| {
         let f = n.video.files.get(n.file).or(n.video.files.first())?;
         let a = n.video.audios.get(n.audio);
@@ -995,7 +1044,10 @@ fn queue_next(app: &Rc<App>) {
             .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
             .unwrap_or(0);
         let next = Now { item: n.item.clone(), season, video, file, audio };
-        next.source().map(|u| (season, number, u))
+        // The kind of stream that plays this one (a refused kind is not
+        // tried again for the next).
+        let level = app.player.fallback.get();
+        if level == 0 { next.source() } else { next.url_at(level) }.map(|u| (season, number, u))
     };
     let Some((season, number, url)) = next else { return };
     app.player.queued.set(Some((season, number)));
@@ -1085,10 +1137,20 @@ pub fn pick_quality(app: &Rc<App>, i: i32) {
 /// The current video again from where it is: a voice or a quality changed.
 fn reload(app: &Rc<App>) {
     let Some(ui) = app.ui.upgrade() else { return };
-    let Some(url) = app.player.now.borrow().as_ref().and_then(Now::source) else { return };
+    // The kind of stream that played (a refused one is not tried again).
+    let level = app.player.fallback.get();
+    let Some((url, voice)) = app.player.now.borrow().as_ref().and_then(|n| {
+        let u = if level == 0 { n.source() } else { n.url_at(level) }?;
+        Some((u, n.voice()))
+    }) else {
+        return;
+    };
     let at = ui.get_player_time().max(0.);
     ui.set_player_buffering(true);
-    send(move |mpv| mpv.set("start", &format!("{at:.1}")));
+    send(move |mpv| {
+        mpv.set("start", &format!("{at:.1}"));
+        mpv.set("aid", &if level > 0 { voice.to_string() } else { "auto".to_string() });
+    });
     load(url);
 }
 
