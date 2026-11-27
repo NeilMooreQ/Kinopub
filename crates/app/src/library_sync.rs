@@ -29,7 +29,10 @@ pub fn start(client: Arc<Client>, lib: Arc<Library>, ui: slint::Weak<AppWindow>)
     }
     let (tx, rx) = channel();
     let _ = WAKE.set(Mutex::new(tx));
-    std::thread::spawn(move || run(&client, &lib, &ui, &rx));
+    std::thread::spawn(move || {
+        lib.fill_tags();
+        run(&client, &lib, &ui, &rx)
+    });
 }
 
 /// The catalog now (the settings' «Обновить»).

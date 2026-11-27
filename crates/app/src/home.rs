@@ -157,6 +157,7 @@ struct HeroData {
 /// The top bar's tab: a page (loaded the first time), or search.
 pub fn pick_tab(app: &Rc<App>, tab: usize) {
     let Some(ui) = app.ui.upgrade() else { return };
+    crate::nav::visit(app, crate::nav::Place::Tab(tab));
     crate::player::stop_trailer(app);
     ui.set_tab(tab as i32);
     if tab == SEARCH {
@@ -202,6 +203,7 @@ pub fn load(app: &Rc<App>) {
 
 fn load_tab(app: &Rc<App>, tab: usize) {
     let Some(ui) = app.ui.upgrade() else { return };
+    crate::nav::visit(app, crate::nav::Place::Tab(tab));
     ui.set_home_error("".into());
     ui.set_home_scroll(0.);
     let fixed = shelves_of(tab);
@@ -262,18 +264,37 @@ fn load_tab(app: &Rc<App>, tab: usize) {
             on_ui(&weak, move |_| with_app(|app| show_heroes(app, tab, generation, heroes)));
         }));
     }
-    // Anime: the banner from the library (popular, with a wide picture).
+    // Anime: all from the library, in the background (the page shows its
+    // empty rows meanwhile).
     if tab == ANIME {
-        let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
-        let heroes: Vec<HeroData> =
-            app.library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
-        show_heroes(app, tab, generation, heroes);
+        let rows: Vec<(usize, bool, Anime)> = fixed
+            .iter()
+            .enumerate()
+            .filter_map(|(n, (_, style, source))| match source {
+                Source::Anime(a) => Some((n, *style == WIDE, *a)),
+                _ => None,
+            })
+            .collect();
+        let (library, weak) = (app.library.clone(), app.ui.clone());
+        std::thread::spawn(move || {
+            let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
+            let heroes: Vec<HeroData> =
+                library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
+            let shelves: Vec<(usize, Vec<CardData>)> =
+                rows.into_iter().map(|(n, wide, a)| (n, library.find("", &anime_filter(a), 30).iter().map(|i| card(i, wide)).collect())).collect();
+            on_ui(&weak, move |_| {
+                with_app(|app| {
+                    show_heroes(app, tab, generation, heroes);
+                    for (n, cards) in shelves {
+                        show_shelf(app, tab, generation, n, cards, true);
+                    }
+                })
+            });
+        });
     }
     for (n, (_, style, source)) in fixed.iter().enumerate() {
         let (wide, source) = (*style == WIDE, *source);
-        if let Source::Anime(a) = source {
-            let items = app.library.find("", &anime_filter(a), 30);
-            show_shelf(app, tab, generation, n, items.iter().map(|i| card(i, wide)).collect(), true);
+        if let Source::Anime(_) = source {
             continue;
         }
         let local_first = matches!(source, Source::Watching);
@@ -328,14 +349,13 @@ fn load_tab(app: &Rc<App>, tab: usize) {
 /// The bookmark folders and their titles as the library has them.
 fn show_folders(app: &Rc<App>, generation: u64, done: bool) {
     let folders = app.library.folders();
-    if folders.is_empty() && !done {
-        return;
-    }
     let ids: Vec<i64> = folders.iter().map(|f| f.0).collect();
     add_folders(app, generation, folders);
+    let server = fetch_cached(&app.client, Source::Watching).unwrap_or_default();
+    show_shelf(app, BOOKMARKS, generation, 0, continue_cards(app, &server), true);
     for (n, id) in ids.into_iter().enumerate() {
         let cards: Vec<CardData> = app.library.folder_items(id).iter().map(|i| card(i, false)).collect();
-        show_shelf(app, BOOKMARKS, generation, n, cards, done);
+        show_shelf(app, BOOKMARKS, generation, n + 1, cards, done);
     }
 }
 
@@ -376,16 +396,10 @@ fn add_folders(app: &Rc<App>, generation: u64, folders: Vec<(i64, String)>) {
     p.folders = ids;
     p.cards.clear();
     shelves.set_vec(vec![]);
-    if folders.is_empty() {
-        p.error = "Закладок пока нет: добавьте их на kino.pub".into();
-        drop(m);
-        if let Some(ui) = app.ui.upgrade()
-            && ui.get_tab() == BOOKMARKS as i32
-        {
-            ui.set_home_error("Закладок пока нет: добавьте их на kino.pub".into());
-        }
-        return;
-    }
+    // What is being watched comes first.
+    let watching = Rc::new(VecModel::<Card>::default());
+    p.cards.push(watching.clone());
+    shelves.push(Shelf { title: "Смотрю".into(), wide: true, loading: true, cards: ModelRc::from(watching), style: WIDE });
     for (_, title) in folders {
         let cards = Rc::new(VecModel::<Card>::default());
         p.cards.push(cards.clone());

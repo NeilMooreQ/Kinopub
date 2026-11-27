@@ -143,6 +143,8 @@ impl Library {
              CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY, title TEXT NOT NULL, pos INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS folder_items(folder INTEGER NOT NULL, item INTEGER NOT NULL, pos INTEGER NOT NULL,
                  PRIMARY KEY(folder, item));
+             CREATE TABLE IF NOT EXISTS item_tags(kind INTEGER NOT NULL, tag TEXT NOT NULL, item INTEGER NOT NULL,
+                 PRIMARY KEY(kind, tag, item)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS posters(imdb INTEGER PRIMARY KEY, url TEXT NOT NULL, fetched INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);",
         )
@@ -179,6 +181,13 @@ impl Library {
                 ],
             )
             .map_err(db_err)?;
+            // Genres (0) and countries (1), for quick filters.
+            tx.execute("DELETE FROM item_tags WHERE item = ?1 AND kind IN (0, 1)", params![id]).map_err(db_err)?;
+            for (kind, key) in [(0, "genres"), (1, "countries")] {
+                for t in v[key].as_array().into_iter().flatten().filter_map(|g| g["title"].as_str()).filter(|t| !t.is_empty()) {
+                    tx.execute("INSERT OR IGNORE INTO item_tags(kind, tag, item) VALUES (?1, ?2, ?3)", params![kind, t, id]).map_err(db_err)?;
+                }
+            }
             tx.execute("DELETE FROM items_fts WHERE rowid = ?1", params![id]).map_err(db_err)?;
             tx.execute("INSERT INTO items_fts(rowid, title, people) VALUES (?1, ?2, ?3)", params![id, title, people])
                 .map_err(db_err)?;
@@ -244,11 +253,11 @@ impl Library {
         }
         if !f.genre.is_empty() {
             let m = arg(f.genre.clone().into(), &mut args);
-            wh.push(format!("EXISTS (SELECT 1 FROM json_each(items.json, '$.genres') WHERE json_extract(value, '$.title') = {m})"));
+            wh.push(format!("items.id IN (SELECT item FROM item_tags WHERE kind = 0 AND tag = {m})"));
         }
         if !f.country.is_empty() {
             let m = arg(f.country.clone().into(), &mut args);
-            wh.push(format!("EXISTS (SELECT 1 FROM json_each(items.json, '$.countries') WHERE json_extract(value, '$.title') = {m})"));
+            wh.push(format!("items.id IN (SELECT item FROM item_tags WHERE kind = 1 AND tag = {m})"));
         }
         if f.year_from > 0 {
             let m = arg(i64::from(f.year_from).into(), &mut args);
@@ -314,15 +323,33 @@ impl Library {
     /// The genres and the countries in the catalog, the most common first.
     pub fn facets(&self) -> (Vec<String>, Vec<String>) {
         let db = self.db.lock().unwrap();
-        let list = |key: &str| -> Vec<String> {
-            let sql = format!(
-                "SELECT json_extract(value, '$.title') AS t, count(*) AS n FROM items, json_each(items.json, '$.{key}')
-                 WHERE t IS NOT NULL AND t != '' GROUP BY t ORDER BY n DESC LIMIT 80"
-            );
-            let Ok(mut st) = db.prepare(&sql) else { return vec![] };
-            st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        let list = |kind: i64| -> Vec<String> {
+            let Ok(mut st) = db.prepare("SELECT tag FROM item_tags WHERE kind = ?1 GROUP BY tag ORDER BY count(*) DESC LIMIT 80") else {
+                return vec![];
+            };
+            st.query_map(params![kind], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
         };
-        (list("genres"), list("countries"))
+        (list(0), list(1))
+    }
+
+    /// Genres and countries of a catalog kept before they had their own
+    /// table: filled once (a few seconds; in the background).
+    pub fn fill_tags(&self) {
+        let db = self.db.lock().unwrap();
+        let empty: bool = db.query_row("SELECT NOT EXISTS (SELECT 1 FROM item_tags)", [], |r| r.get(0)).unwrap_or(false);
+        if !empty {
+            return;
+        }
+        let _ = db.execute_batch(
+            "BEGIN;
+             INSERT OR IGNORE INTO item_tags(kind, tag, item)
+                 SELECT 0, json_extract(value, '$.title'), items.id FROM items, json_each(items.json, '$.genres')
+                 WHERE json_extract(value, '$.title') IS NOT NULL AND json_extract(value, '$.title') != '';
+             INSERT OR IGNORE INTO item_tags(kind, tag, item)
+                 SELECT 1, json_extract(value, '$.title'), items.id FROM items, json_each(items.json, '$.countries')
+                 WHERE json_extract(value, '$.title') IS NOT NULL AND json_extract(value, '$.title') != '';
+             COMMIT;",
+        );
     }
 
     /// The newest of a kind (by kino.pub's update time).

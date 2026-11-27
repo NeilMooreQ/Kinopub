@@ -35,6 +35,8 @@ export struct Detail {
     play-note: string,
     /// In a bookmark folder.
     saved: bool,
+    /// A film: watched (all of it).
+    watched: bool,
     /// The name as a logo picture (from Cinemeta), over the title text.
     logo: image,
     has-logo: bool,
@@ -78,6 +80,10 @@ export struct Fact {
 component EpisodeCard inherits Rectangle {
     in property <Episode> ep;
     callback clicked();
+    /// From its menu (right click): this episode, or its whole season,
+    /// watched or not.
+    callback mark(bool);
+    callback mark-season(bool);
     property <bool> hot: ta.has-hover;
     width: 300px;
     height: 169px + 74px;
@@ -176,6 +182,23 @@ component EpisodeCard inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+    // Right click (over the card's own area: it takes the left button only).
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: root.ep.watched ? "Снять отметку «просмотрено»" : "Отметить просмотренной";
+                activated => { root.mark(!root.ep.watched); }
+            }
+            MenuItem {
+                title: "Отметить весь сезон просмотренным";
+                activated => { root.mark-season(true); }
+            }
+            MenuItem {
+                title: "Снять отметки с сезона";
+                activated => { root.mark-season(false); }
+            }
+        }
     }
     accessible-role: button;
     accessible-label: "Серия " + root.ep.number + ". " + root.ep.title;
@@ -293,6 +316,10 @@ export component DetailPage inherits Rectangle {
     callback back();
     callback play();
     callback play-episode(int, int);
+    /// Watched marks: an episode (season, number), a season, the film.
+    callback mark-episode(int, int, bool);
+    callback mark-season(int, bool);
+    callback mark-film(bool);
     callback pick-season(int);
     callback open(int);
     callback retry();
@@ -318,6 +345,8 @@ export component DetailPage inherits Rectangle {
     /// the right); `leaving`: it goes out the same way, back to home.
     in property <int> nav;
     in property <bool> leaving;
+    in property <int> episode-focus;
+    in property <int> episode-focus-tick;
     /// The window's buttons in the top right; the page's top drags the window.
     in property <length> caption-room;
     callback drag();
@@ -510,6 +539,30 @@ export component DetailPage inherits Rectangle {
                                 accessible-role: button;
                                 accessible-label: root.detail.saved ? "В закладках" : "В закладки";
                             }
+                            // A film: watched or not (an eye, crossed once seen).
+                            if !root.detail.series: Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                border-radius: self.height / 2;
+                                background: root.detail.watched ? #ffffff40 : (wa.has-hover ? Theme.glass-hover : Theme.glass);
+                                animate background { duration: 150ms; }
+                                Path {
+                                    width: 18px;
+                                    height: 18px;
+                                    viewbox-width: 18;
+                                    viewbox-height: 18;
+                                    commands: root.detail.watched ? "M 3 9.5 L 7.2 13.5 L 15 5" : "M 1.5 9 Q 9 1.5 16.5 9 Q 9 16.5 1.5 9 Z M 9 6.6 A 2.4 2.4 0 1 1 8.99 6.6 Z";
+                                    stroke: Theme.text;
+                                    stroke-width: 1.8px;
+                                    stroke-line-cap: round;
+                                }
+                                wa := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.mark-film(!root.detail.watched); }
+                                }
+                                accessible-role: button;
+                                accessible-label: root.detail.watched ? "Просмотрено: снять отметку" : "Отметить просмотренным";
+                            }
                         }
                         if root.detail.play-label != "" && root.detail.play-note != "": Through {
                             progress: root.detail.play-progress;
@@ -598,6 +651,11 @@ export component DetailPage inherits Rectangle {
                     }
                     Rectangle {
                         property <length> step: 300px + 18px;
+                        // A new season shown: the next episode in sight.
+                        property <int> tick: root.episode-focus-tick;
+                        changed tick => {
+                            eps.content-x = max(min(0, eps.width - eps.content-width), min(0, -root.episode-focus * self.step));
+                        }
                         property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
                         height: 169px + 74px + 24px;
                         eh := TouchArea {}
@@ -635,6 +693,8 @@ export component DetailPage inherits Rectangle {
                                         for e in root.episodes: EpisodeCard {
                                             ep: e;
                                             clicked => { root.play-episode(e.season, e.number); }
+                                        mark(w) => { root.mark-episode(e.season, e.number, w); }
+                                        mark-season(w) => { root.mark-season(e.season, w); }
                                         }
                                     }
                                 }
@@ -904,8 +964,25 @@ export component DetailPage inherits Rectangle {
         }
     }
     // Back, over everything.
+    // The page sinks into its own colour under the bar once scrolled; at
+    // the top of a picture only a light shade (the bar reads on it).
+    Rectangle {
+        y: 0;
+        height: 116px;
+        opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 1 : 0;
+        animate opacity { duration: 220ms; }
+        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, #1c1c1e00 100%);
+    }
+    Rectangle {
+        y: 0;
+        height: 110px;
+        opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 0 : 1;
+        animate opacity { duration: 220ms; }
+        background: @linear-gradient(180deg, #00000070 0%, #00000000 100%);
+    }
     // The top drags the window (not while the player's controls are there).
     if !root.playing || page.content-y < -(root.grow - 72px): TouchArea {
+        x: 0;
         y: 0;
         height: 56px;
         width: root.width - root.caption-room;
@@ -919,15 +996,14 @@ export component DetailPage inherits Rectangle {
     Rectangle {
         height: 72px;
         y: 0;
-        background: page.content-y < -((root.playing ? root.grow : root.head-height) - 72px) ? #0b0b0fe0 : #0b0b0f00;
-        animate background { duration: 250ms; }
+        background: transparent;
     }
     // While playing, the player's own controls are at the top: this one
     // shows once they scroll away (and closes the player).
     Rectangle {
         visible: !root.playing || page.content-y < -(root.grow - 72px);
-        x: Theme.side - 8px;
-        y: 16px;
+        x: 16px;
+        y: 14px;
         width: 40px;
         height: 40px;
         border-radius: self.height / 2;

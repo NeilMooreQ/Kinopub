@@ -18,6 +18,8 @@ pub struct State {
     similar: Option<Rc<VecModel<crate::Card>>>,
     /// Play asked for before the fresh item came.
     want: Option<Want>,
+    /// The viewer picked a season (a refresh keeps it).
+    season_picked: bool,
 }
 
 /// What a play button asked for.
@@ -39,8 +41,10 @@ pub fn open(app: &Rc<App>, id: i64) {
         s.fresh = false;
         s.want = None;
         s.episodes = None;
+        s.season_picked = false;
         s.generation
     };
+    crate::nav::visit(app, crate::nav::Place::Title(id));
     ui.set_detail(Detail::default());
     ui.set_detail_loading(true);
     ui.set_detail_error("".into());
@@ -61,6 +65,53 @@ pub fn open(app: &Rc<App>, id: i64) {
 }
 
 /// The title again from the network, the page as it is (after playing).
+/// Watched marks set by the viewer: on this computer at once; to kino.pub
+/// (unless anonymous) as toggles where its mark differs.
+pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bool) {
+    let Some(item) = app.detail.borrow().item.clone() else { return };
+    let mut targets: Vec<(i32, &Video)> = Vec::new();
+    match season {
+        Some(s) => {
+            for x in item.seasons.iter().filter(|x| x.number == s) {
+                for e in x.episodes.iter().filter(|e| number.is_none_or(|n| n == e.number)) {
+                    targets.push((s, e));
+                }
+            }
+        }
+        None => targets.extend(item.videos.iter().map(|v| (0, v))),
+    }
+    let now = kinopub_core::library::now();
+    for (s, v) in targets {
+        if self::watched(v) == watched {
+            continue;
+        }
+        app.library.put_progress(&kinopub_core::library::Progress {
+            item: item.id,
+            season: s,
+            video: v.number,
+            // Unwatched: from the start; watched: where it was.
+            time: if watched { v.watching.time } else { 0 },
+            duration: v.duration,
+            watched,
+            changed: now,
+        });
+        if !crate::settings::anonymous() {
+            let mut q = vec![("id", item.id.to_string()), ("video", v.number.to_string())];
+            if s > 0 {
+                q.push(("season", s.to_string()));
+            }
+            app.library.queue("watching/toggle", &q);
+        }
+    }
+    if !crate::settings::anonymous() {
+        crate::library_sync::outbox();
+    }
+    // The page again from the item kept, with the marks over it.
+    let generation = app.detail.borrow().generation;
+    show(app, generation, item, true);
+    crate::home::progress_changed(app);
+}
+
 pub fn refresh(app: &Rc<App>) {
     let (generation, id) = {
         let mut s = app.detail.borrow_mut();
@@ -165,6 +216,7 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
         play_label: next.as_ref().map(|n| n.label.clone()).unwrap_or_default().into(),
         play_note: next.as_ref().map(|n| n.note.clone()).unwrap_or_default().into(),
         saved: !app.library.folders_of(item.id).is_empty(),
+        watched: !item.is_series() && !item.videos.is_empty() && item.videos.iter().all(watched),
         logo: if again { old.logo.clone() } else { Default::default() },
         has_logo: again && old.has_logo,
     });
@@ -198,13 +250,15 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
         ui.set_seasons(ModelRc::from(Rc::new(VecModel::from(labels))));
         // Open on the season of the episode to watch next; a refresh keeps
         // the one the viewer picked.
-        let start = if again {
+        let picked = app.detail.borrow().season_picked;
+        let next_ep = next.as_ref().and_then(|n| n.season.map(|s| (s, n.number)));
+        let start = if again && picked {
             ui.get_season().max(0) as usize
         } else {
-            next.and_then(|n| n.season).and_then(|s| item.seasons.iter().position(|x| x.number == s)).unwrap_or(0)
+            next_ep.and_then(|(s, _)| item.seasons.iter().position(|x| x.number == s)).unwrap_or(0)
         };
         set_item(app, item, fresh);
-        pick_season(app, start as i32);
+        show_season(app, start as i32, next_ep);
     } else {
         set_item(app, item, fresh);
     }
@@ -217,7 +271,15 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     }
 }
 
+/// The viewer picked a season.
 pub fn pick_season(app: &Rc<App>, index: i32) {
+    app.detail.borrow_mut().season_picked = true;
+    show_season(app, index, None);
+}
+
+/// Season `index`'s episodes, the row scrolled to `focus` (season, number)
+/// if it is in it.
+fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
     let Some(ui) = app.ui.upgrade() else { return };
     let (generation, season) = {
         let s = app.detail.borrow();
@@ -243,6 +305,12 @@ pub fn pick_season(app: &Rc<App>, index: i32) {
     ));
     ui.set_episodes(ModelRc::from(model.clone()));
     app.detail.borrow_mut().episodes = Some(model);
+    let at = focus
+        .filter(|(s, _)| *s == season.number)
+        .and_then(|(_, n)| season.episodes.iter().position(|e| e.number == n))
+        .unwrap_or(0);
+    ui.set_episode_focus(at as i32);
+    ui.set_episode_focus_tick(ui.get_episode_focus_tick().wrapping_add(1));
     for (i, e) in season.episodes.iter().enumerate() {
         let weak = app.ui.clone();
         app.images.load(&e.thumbnail, 576, move |px| {
@@ -387,7 +455,7 @@ pub fn resume_of(item: &Item, season: i32, number: i32) -> i64 {
         .iter()
         .find(|s| s.number == season)
         .and_then(|s| s.episodes.iter().find(|e| e.number == number))
-        .filter(|e| started(e))
+        .filter(|e| e.watching.time > 5 && (e.duration <= 0 || e.watching.time < e.duration - 20))
         .map_or(0, |e| e.watching.time)
 }
 

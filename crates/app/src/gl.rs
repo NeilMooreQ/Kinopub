@@ -166,3 +166,19 @@ pub fn bars(gl: &Gl, frame: &Frame) -> (u32, u32) {
     let bottom = (0..h).rev().take_while(|&y| dark(y)).count();
     (top as u32, bottom as u32)
 }
+
+/// The whole frame's pixels, RGBA, rows from the texture's first (the
+/// picture's top as the UI shows it).
+pub fn read_rgba(gl: &Gl, frame: &Frame) -> Vec<u8> {
+    let mut px = vec![0u8; (frame.w * frame.h * 4) as usize];
+    unsafe {
+        let mut old = 0;
+        (gl.get_integer)(FRAMEBUFFER_BINDING, &mut old);
+        (gl.bind_framebuffer)(FRAMEBUFFER, frame.fbo);
+        (gl.pixel_store)(0x0D05, 1);
+        (gl.read_pixels)(0, 0, frame.w as i32, frame.h as i32, RGBA, UNSIGNED_BYTE, px.as_mut_ptr().cast());
+        (gl.pixel_store)(0x0D05, 4);
+        (gl.bind_framebuffer)(FRAMEBUFFER, old as u32);
+    }
+    px
+}

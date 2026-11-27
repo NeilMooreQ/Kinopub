@@ -120,7 +120,10 @@ export component SettingsSheet inherits Rectangle {
     }
     sheet := Rectangle {
         width: min(680px, root.width - 48px);
-        height: min(root.height - 48px, col.preferred-height + 40px);
+        height: round(min(root.height - 48px, col.preferred-height + 40px) / 1px) * 1px;
+        // Whole pixels: text on a half pixel comes out blurred.
+        x: round((root.width - self.width) / 2 / 1px) * 1px;
+        y: round((root.height - self.height) / 2 / 1px) * 1px;
         border-radius: 20px;
         background: Theme.bg;
         drop-shadow-blur: 40px;

@@ -11,6 +11,7 @@ mod images;
 mod library_sync;
 mod login;
 mod mpv;
+mod nav;
 mod pip;
 mod player;
 mod search;
@@ -32,6 +33,7 @@ pub struct App {
     pub detail: RefCell<detail::State>,
     pub player: player::State,
     pub pip: pip::State,
+    pub nav: nav::State,
     pub search: RefCell<search::State>,
 }
 
@@ -57,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
     let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
     let ui = AppWindow::new()?;
-    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), search: Default::default() });
+    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
         let app = app.clone();
@@ -73,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let app = app.clone();
-        ui.on_detail_back(move || detail::back(&app));
+        ui.on_detail_back(move || nav::back(&app));
     }
     {
         let app = app.clone();
@@ -82,6 +84,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let app = app.clone();
         ui.on_pick_season(move |i| detail::pick_season(&app, i));
+    }
+    {
+        let app = app.clone();
+        ui.on_mark_episode(move |s, e, w| detail::mark(&app, Some(s), Some(e), w));
+    }
+    {
+        let app = app.clone();
+        ui.on_mark_season(move |s, w| detail::mark(&app, Some(s), None, w));
+    }
+    {
+        let app = app.clone();
+        ui.on_mark_film(move |w| detail::mark(&app, None, None, w));
     }
     {
         let app = app.clone();
@@ -127,6 +141,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_next, player::next);
     wire!(on_player_toggle_fullscreen, player::toggle_fullscreen);
     wire!(on_pip_toggle, pip::toggle);
+    wire!(on_nav_back, nav::back);
+    wire!(on_nav_forward, nav::forward);
     wire!(on_search_filter, search::filtered);
     {
         let app = app.clone();

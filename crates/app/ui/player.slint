@@ -5,101 +5,135 @@
 // pointer rests. mpv draws the picture under it.
 import { Theme } from "theme.slint";
 
-/// A vector glyph by name (16×16 box), in the text colour.
+/// A vector glyph by name (16×16 box), in the text colour: soft, round
+/// ends and corners, one stroke weight.
 component Glyph inherits Rectangle {
     in property <string> name;
-    in property <length> size: 18px;
+    in property <length> size: 16px;
     width: self.size;
     height: self.size;
+    property <length> w: 1.7px * root.size / 16px;
     if root.name == "play": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 3 1 L 15 8 L 3 15 Z";
+        commands: "M 4.6 2.1 Q 3.4 1.4 3.4 2.8 L 3.4 13.2 Q 3.4 14.6 4.6 13.9 L 13.5 8.7 Q 14.6 8 13.5 7.3 Z";
         fill: Theme.text;
     }
-    if root.name == "pause": Path {
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: "M 3 1 L 6.5 1 L 6.5 15 L 3 15 Z M 9.5 1 L 13 1 L 13 15 L 9.5 15 Z";
-        fill: Theme.text;
+    if root.name == "pause": Rectangle {
+        x: root.size * 0.22;
+        y: root.size * 0.12;
+        width: root.size * 0.2;
+        height: root.size * 0.76;
+        border-radius: self.width / 2;
+        background: Theme.text;
+    }
+    if root.name == "pause": Rectangle {
+        x: root.size * 0.58;
+        y: root.size * 0.12;
+        width: root.size * 0.2;
+        height: root.size * 0.76;
+        border-radius: self.width / 2;
+        background: Theme.text;
     }
     if root.name == "back": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 11 1 L 4 8 L 11 15";
+        commands: "M 10 2.5 L 4.5 8 L 10 13.5";
         stroke: Theme.text;
-        stroke-width: 2px;
+        stroke-width: root.w * 1.1;
+        stroke-line-cap: round;
     }
     if root.name == "full": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
+        commands: "M 2 6 L 2 4 Q 2 2 4 2 L 6 2 M 10 2 L 12 2 Q 14 2 14 4 L 14 6 M 14 10 L 14 12 Q 14 14 12 14 L 10 14 M 6 14 L 4 14 Q 2 14 2 12 L 2 10";
         stroke: Theme.text;
-        stroke-width: 1.8px;
+        stroke-width: root.w;
+        stroke-line-cap: round;
     }
     if root.name == "window": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 6 1 L 6 6 L 1 6 M 10 1 L 10 6 L 15 6 M 15 10 L 10 10 L 10 15 M 1 10 L 6 10 L 6 15";
+        commands: "M 6 2 L 6 4 Q 6 6 4 6 L 2 6 M 10 2 L 10 4 Q 10 6 12 6 L 14 6 M 14 10 L 12 10 Q 10 10 10 12 L 10 14 M 2 10 L 4 10 Q 6 10 6 12 L 6 14";
         stroke: Theme.text;
-        stroke-width: 1.8px;
+        stroke-width: root.w;
+        stroke-line-cap: round;
     }
     // Picture in picture: a small screen in the corner of a big one.
     if root.name == "pip": Path {
-        width: 16px;
-        height: 16px;
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 1 2.5 L 15 2.5 L 15 13.5 L 1 13.5 Z M 8 8 L 13 8 L 13 11.5 L 8 11.5 Z";
+        commands: "M 4 2.5 L 12 2.5 Q 14.5 2.5 14.5 5 L 14.5 11 Q 14.5 13.5 12 13.5 L 4 13.5 Q 1.5 13.5 1.5 11 L 1.5 5 Q 1.5 2.5 4 2.5 Z";
         stroke: Theme.text;
-        stroke-width: 1.5px;
+        stroke-width: root.w;
+    }
+    if root.name == "pip": Rectangle {
+        x: root.size * 0.5;
+        y: root.size * 0.5;
+        width: root.size * 0.3;
+        height: root.size * 0.22;
+        border-radius: root.size * 0.06;
+        background: Theme.text;
     }
     if root.name == "volume" || root.name == "muted": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z";
+        commands: "M 1.8 6.3 Q 1.8 5.3 2.8 5.3 L 4.6 5.3 L 7.5 2.8 Q 8.6 2 8.6 3.3 L 8.6 12.7 Q 8.6 14 7.5 13.2 L 4.6 10.7 L 2.8 10.7 Q 1.8 10.7 1.8 9.7 Z";
         fill: Theme.text;
     }
     if root.name == "volume": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
+        commands: "M 10.8 5.8 Q 12 8 10.8 10.2 M 12.8 3.8 Q 15.4 8 12.8 12.2";
         stroke: Theme.text;
-        stroke-width: 1.4px;
+        stroke-width: root.w * 0.9;
+        stroke-line-cap: round;
     }
     if root.name == "muted": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5";
+        commands: "M 11 6 L 15 10 M 15 6 L 11 10";
         stroke: Theme.text;
-        stroke-width: 1.5px;
+        stroke-width: root.w * 0.9;
+        stroke-line-cap: round;
     }
     if root.name == "subs": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 1.5 2 L 14.5 2 L 14.5 11 L 6.5 11 L 3.5 14 L 3.5 11 L 1.5 11 Z M 4.5 5.5 L 11.5 5.5 M 4.5 8 L 9.5 8";
+        commands: "M 4 2.5 L 12 2.5 Q 14.5 2.5 14.5 5 L 14.5 9 Q 14.5 11.5 12 11.5 L 7.5 11.5 L 4.5 14 L 4.5 11.5 L 4 11.5 Q 1.5 11.5 1.5 9 L 1.5 5 Q 1.5 2.5 4 2.5 Z M 4.8 5.8 L 11.2 5.8 M 4.8 8.3 L 9 8.3";
         stroke: Theme.text;
-        stroke-width: 1.4px;
+        stroke-width: root.w * 0.9;
+        stroke-line-cap: round;
     }
     if root.name == "audio": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 1.5 6.5 L 1.5 9.5 M 4.5 4 L 4.5 12 M 7.5 1.5 L 7.5 14.5 M 10.5 4.5 L 10.5 11.5 M 13.5 6 L 13.5 10";
+        commands: "M 2 6.5 L 2 9.5 M 5 4 L 5 12 M 8 2 L 8 14 M 11 4.5 L 11 11.5 M 14 6.5 L 14 9.5";
         stroke: Theme.text;
-        stroke-width: 1.6px;
+        stroke-width: root.w;
+        stroke-line-cap: round;
     }
     if root.name == "speed": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 2.5 12.5 A 6.5 6.5 0 1 1 13.5 12.5 M 8 9 L 11 5.5";
+        commands: "M 2.8 12.5 A 6.3 6.3 0 1 1 13.2 12.5 M 8 9.2 L 10.8 6";
         stroke: Theme.text;
-        stroke-width: 1.5px;
+        stroke-width: root.w * 0.95;
+        stroke-line-cap: round;
     }
     if root.name == "next": Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        commands: "M 2 2 L 10 8 L 2 14 Z M 12 2 L 14.5 2 L 14.5 14 L 12 14 Z";
+        commands: "M 3.1 2.6 Q 2 1.9 2 3.2 L 2 12.8 Q 2 14.1 3.1 13.4 L 10.4 8.7 Q 11.5 8 10.4 7.3 Z";
         fill: Theme.text;
+    }
+    if root.name == "next": Rectangle {
+        x: root.size * 0.78;
+        y: root.size * 0.14;
+        width: root.size * 0.14;
+        height: root.size * 0.72;
+        border-radius: self.width / 2;
+        background: Theme.text;
     }
 }
 
@@ -112,14 +146,14 @@ component PillButton inherits Rectangle {
     /// The pointer moved over it.
     callback hovered();
     callback clicked();
-    width: root.text != "" ? t.preferred-width + 20px : 36px;
+    width: root.text != "" ? t.preferred-width + 20px : 32px;
     height: 32px;
     border-radius: 16px;
     background: root.on ? #ffffff40 : (ta.has-hover ? #ffffff24 : #ffffff00);
     animate background { duration: 120ms; }
     if root.glyph != "": Glyph {
         name: root.glyph;
-        size: 17px;
+        size: 16px;
     }
     t := Text {
         visible: root.text != "";
@@ -140,7 +174,7 @@ component PillButton inherits Rectangle {
 
 /// A round button over the picture: ⟲10, ▶, ⟳10.
 component Circle inherits Rectangle {
-    in property <length> size: 64px;
+    in property <length> size: 50px;
     in property <string> glyph;
     /// ⟲ / ⟳ with «10» inside, instead of a glyph.
     in property <int> skip;
@@ -155,7 +189,7 @@ component Circle inherits Rectangle {
     animate background { duration: 120ms; }
     if root.skip == 0: Glyph {
         name: root.glyph;
-        size: root.size * 0.38;
+        size: root.size * 0.36;
         x: (parent.width - self.width) / 2 + (root.glyph == "play" ? root.size * 0.03 : 0px);
     }
     if root.skip != 0: Path {
@@ -200,6 +234,9 @@ global Clock {
 
 export component PlayerPage inherits Rectangle {
     in property <string> title;
+    /// Under the title: the episode's name; then, grey and small, «Сезон 1,
+    /// серия 1» (or the year).
+    in property <string> episode;
     in property <string> subtitle;
     in property <float> time;
     in property <float> duration;
@@ -246,14 +283,36 @@ export component PlayerPage inherits Rectangle {
     property <bool> shown: root.paused || root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed || vol.pressed;
     /// Where a drag on the bar would seek to, 0..1.
     property <float> drag: 0;
-    /// The picture (mpv's frame).
+    /// The picture (mpv's frame); before the first, where it was last time.
     in property <image> video;
+    in property <image> still;
+    in property <bool> has-frame;
+    /// The still is the title's art (no frame kept): darkened.
+    in property <bool> still-dim;
+    /// The title as a logo (if any), over the text.
+    in property <image> logo;
+    in property <bool> has-logo;
+    /// Pressed and moved on the picture: the window follows (not small,
+    /// not full screen: there it drags itself).
+    callback window-drag();
     background: #000000;
+    Image {
+        source: root.still;
+        width: parent.width;
+        height: parent.height;
+        image-fit: root.still-dim ? cover : contain;
+        opacity: root.has-frame ? 0 : 1;
+        animate opacity { duration: 350ms; }
+    }
+    if root.still-dim && !root.has-frame: Rectangle { background: #00000088; }
     Image {
         source: root.video;
         width: parent.width;
         height: parent.height;
         image-fit: contain;
+        // Only once it plays: mpv's black first frames would cover the
+        // loading picture.
+        opacity: root.has-frame ? 1 : 0;
     }
     Timer {
         interval: 1s;
@@ -274,13 +333,15 @@ export component PlayerPage inherits Rectangle {
             }
         }
         moved => {
-            if root.compact && self.pressed {
-                if abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px {
-                    root.dragged = true;
+            if self.pressed && !root.dragged && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
+                root.dragged = true;
+                if !root.compact && !root.fullscreen {
+                    // Windows moves it from here on (the press is its).
+                    root.window-drag();
                 }
-                if root.dragged {
-                    root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
-                }
+            }
+            if root.compact && self.pressed && root.dragged {
+                root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
             }
         }
         clicked => {
@@ -347,7 +408,7 @@ export component PlayerPage inherits Rectangle {
             y: root.compact ? 10px : 22px;
             width: tl.preferred-width + 8px;
             height: 40px;
-            border-radius: 20px;
+            border-radius: self.height / 2;
             background: #2a2a2cc8;
             tl := HorizontalLayout {
                 padding: 4px;
@@ -377,7 +438,7 @@ export component PlayerPage inherits Rectangle {
             visible: !root.compact;
             x: parent.width - self.width - 24px;
             y: 22px + root.top-room;
-            width: 190px;
+            width: 180px;
             height: 40px;
             border-radius: 20px;
             background: #2a2a2cc8;
@@ -426,7 +487,7 @@ export component PlayerPage inherits Rectangle {
         // The middle: ⟲10 ▶ ⟳10.
         HorizontalLayout {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - 96px) / 2;
+            y: (parent.height - 72px) / 2;
             width: self.preferred-width;
             height: 96px;
             spacing: 56px;
@@ -442,7 +503,7 @@ export component PlayerPage inherits Rectangle {
             }
             Circle {
                 hovered => { root.idle = 0; }
-                size: 96px;
+                size: 72px;
                 glyph: root.paused ? "play" : "pause";
                 label: root.paused ? "Играть" : "Пауза";
                 clicked => { root.toggle-pause(); }
@@ -464,21 +525,40 @@ export component PlayerPage inherits Rectangle {
             width: parent.width * 0.5;
             height: self.preferred-height;
             spacing: 2px;
-            Text {
-                text: root.subtitle;
-                color: Theme.text;
-                font-size: 14px;
-                font-weight: 700;
-                overflow: elide;
+            if root.has-logo: HorizontalLayout {
+                alignment: start;
+                Image {
+                    source: root.logo;
+                    height: min(72px, 300px * self.source.height / max(1, self.source.width));
+                    width: self.height * self.source.width / max(1, self.source.height);
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: root.title;
+                }
             }
-            Text {
+            if !root.has-logo: Text {
                 text: root.title;
                 color: Theme.text;
                 font-size: 26px;
                 font-weight: 800;
                 overflow: elide;
             }
+            if root.episode != "": Text {
+                text: root.episode;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.subtitle;
+                color: #c0c0c8;
+                font-size: 12px;
+                font-weight: 500;
+                overflow: elide;
+            }
         }
+
         // Bottom right: next, subtitles, voices, quality, speed.
         Rectangle {
             visible: !root.compact;
@@ -491,12 +571,6 @@ export component PlayerPage inherits Rectangle {
             br := HorizontalLayout {
                 padding: 4px;
                 spacing: 2px;
-                if root.has-next: PillButton {
-                    hovered => { root.idle = 0; }
-                    glyph: "next";
-                    label: "Следующая серия";
-                    clicked => { root.next(); }
-                }
                 if root.subs.length > 1: PillButton {
                     hovered => { root.idle = 0; }
                     glyph: "subs";
@@ -549,8 +623,29 @@ export component PlayerPage inherits Rectangle {
             border-radius: 20px;
             background: #2a2a2cc8;
             property <float> at: bar.pressed ? root.drag : (root.duration > 0 ? root.time / root.duration : 0);
+            // Pause and the next episode at the bar's start.
+            property <length> lead: 4px + 34px + (root.has-next ? 34px : 0) + 6px;
+            HorizontalLayout {
+                x: 4px;
+                y: 4px;
+                width: self.preferred-width;
+                height: 32px;
+                spacing: 2px;
+                PillButton {
+                    hovered => { root.idle = 0; }
+                    glyph: root.paused ? "play" : "pause";
+                    label: root.paused ? "Продолжить" : "Пауза";
+                    clicked => { root.toggle-pause(); }
+                }
+                if root.has-next: PillButton {
+                    hovered => { root.idle = 0; }
+                    glyph: "next";
+                    label: "Следующая серия";
+                    clicked => { root.next(); }
+                }
+            }
             Text {
-                x: 16px;
+                x: parent.lead + 4px;
                 width: 56px;
                 text: Clock.text(bar.pressed ? root.drag * root.duration : root.time);
                 color: #d8d8de;
@@ -569,8 +664,8 @@ export component PlayerPage inherits Rectangle {
                 vertical-alignment: center;
             }
             bar := TouchArea {
-                x: 80px;
-                width: parent.width - 168px;
+                x: parent.lead + 64px;
+                width: parent.width - parent.lead - 152px;
                 mouse-cursor: pointer;
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down {

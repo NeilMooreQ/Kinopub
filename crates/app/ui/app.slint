@@ -1,3 +1,5 @@
+// Inter (OFL): the app's face, close to Apple's own; built into the exe.
+import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
 import { Card, Shelf, Hero, Held } from "parts.slint";
 import { HomePage } from "home.slint";
@@ -31,7 +33,7 @@ export component AppWindow inherits Window {
     callback pip-dropped();
     // Black under the video: mpv draws it before the UI.
     background: root.screen == 3 ? #000000 : Theme.bg;
-    default-font-family: "Segoe UI Variable Display";
+    default-font-family: "Inter Variable";
     /// 0 login, 1 home, 2 a title (home stays under it, scrolled as it was),
     /// 3 the player (the title's page stays under it).
     in property <int> screen;
@@ -61,6 +63,8 @@ export component AppWindow inherits Window {
     callback hero-shown(int);
     /// mpv's current frame (a texture), wherever the video shows.
     in property <image> video-frame;
+    /// Bumped with each frame drawn.
+    in property <int> video-tick;
     /// Black bars baked into a trailer, texture px: cut off where it shows.
     in property <int> video-crop-top;
     in property <int> video-crop-bottom;
@@ -128,9 +132,18 @@ export component AppWindow inherits Window {
     in property <[Episode]> episodes;
     in-out property <length> detail-scroll;
     callback detail-back();
+    /// Back and forward through the places seen (Alt+← / Alt+→).
+    callback nav-back();
+    callback nav-forward();
     callback detail-play();
     callback play-episode(int, int);
     callback pick-season(int);
+    callback mark-episode(int, int, bool);
+    callback mark-season(int, bool);
+    callback mark-film(bool);
+    /// The episode to show first in the row (bumped `tick`: scroll to it).
+    in property <int> episode-focus;
+    in property <int> episode-focus-tick;
     callback detail-retry();
     callback detail-save();
     in property <[Card]> similar;
@@ -150,6 +163,11 @@ export component AppWindow inherits Window {
     in property <bool> player-buffering;
     in property <string> player-error;
     in property <bool> player-has-next;
+    /// The video's last frame from before, shown until its first comes.
+    in property <image> player-still;
+    in property <string> player-episode;
+    in property <bool> player-still-dim;
+    in property <bool> player-has-frame;
     in property <bool> player-fullscreen;
     in property <[string]> player-audios;
     in property <int> player-audio;
@@ -198,6 +216,14 @@ export component AppWindow inherits Window {
                 Held.shift = true;
                 return reject;
             }
+            if e.modifiers.alt && e.text == Key.LeftArrow {
+                root.nav-back();
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.RightArrow {
+                root.nav-forward();
+                return accept;
+            }
             if root.screen == 3 {
                 if e.text == " " { root.player-toggle-pause(); return accept; }
                 if e.text == Key.LeftArrow { root.player-step(-10); return accept; }
@@ -225,22 +251,6 @@ export component AppWindow inherits Window {
             reject
         }
     }
-    if root.screen == 0: LoginPage {
-        code: root.login-code;
-        url: root.login-url;
-        status: root.login-status;
-        failed: root.login-failed;
-        retry => { root.login-retry(); }
-    }
-    if root.screen == 0: TouchArea {
-        height: 48px;
-        y: 0;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                root.bar-pressed();
-            }
-        }
-    }
     /// Page transitions: a title page coming in (bumped by Rust) or going
     /// back; home shows under it meanwhile (not after: lighter).
     in property <int> detail-nav;
@@ -258,181 +268,209 @@ export component AppWindow inherits Window {
             self.running = false;
         }
     }
-    if root.screen >= 1: HomePage {
-        visible: root.screen == 1 || root.home-peek || root.detail-leaving;
-        heroes: root.heroes;
-        shelves: root.shelves;
-        user: root.user;
-        error: root.home-error;
-        hero-index <=> root.hero-index;
-        scroll <=> root.home-scroll;
-        tab: root.tab;
-        results: root.results;
-        search-status: root.search-status;
-        library-status: root.library-status;
-        query <=> root.query;
-        pick-tab(i) => { root.pick-tab(i); }
-        settings => { root.open-settings(); }
-        trailer: root.trailer;
-        video: root.video-frame;
-        crop-top: root.video-crop-top;
-        crop-bottom: root.video-crop-bottom;
-        trailer-muted: root.trailer-muted;
-        trailer-mute => { root.trailer-mute(); }
-        card-trailer: root.card-trailer;
-        card-hover(id, on) => { root.card-hover(id, on); }
-        caption-room: root.caption-room;
-        drag => { root.bar-pressed(); }
-        tall-shown(n, on) => { root.tall-shown(n, on); }
-        search-kind <=> root.search-kind;
-        search-genre <=> root.search-genre;
-        search-country <=> root.search-country;
-        search-years <=> root.search-years;
-        search-rating <=> root.search-rating;
-        search-sort <=> root.search-sort;
-        search-genres: root.search-genres;
-        search-countries: root.search-countries;
-        search-filter => { root.search-filter(); }
-
-        search(t) => { root.search(t); }
-        open(id) => { root.open-item(id); }
-        play(id) => { root.play-item(id); }
-        retry => { root.home-retry(); }
-    }
     /// The title page's head while playing: grows to the window, and back.
     property <length> player-grow: root.screen == 3 ? root.height : root.detail-hero-height;
     animate player-grow { duration: 450ms; easing: ease-in-out; }
-    if root.screen >= 2: DetailPage {
-        visible: root.screen >= 2;
-        playing: root.screen == 3;
-        caption-room: root.caption-room;
-        drag => { root.bar-pressed(); }
-        nav: root.detail-nav;
-        leaving: root.detail-leaving;
-        grow: root.player-grow;
-        detail: root.detail;
-        loading: root.detail-loading;
-        error: root.detail-error;
-        seasons: root.seasons;
-        season <=> root.season;
-        episodes: root.episodes;
-        scroll <=> root.detail-scroll;
-        back => {
-            if root.screen == 3 { root.player-close(); } else { root.detail-back(); }
+    // (The pages, under the window's buttons.)
+    frame := Rectangle {
+        if root.screen == 0: LoginPage {
+            code: root.login-code;
+            url: root.login-url;
+            status: root.login-status;
+            failed: root.login-failed;
+            retry => { root.login-retry(); }
         }
-        play => { root.detail-play(); }
-        play-episode(s, e) => { root.play-episode(s, e); }
-        pick-season(i) => { root.pick-season(i); }
-        retry => { root.detail-retry(); }
-        save => { root.detail-save(); }
-        trailer: root.trailer && root.screen == 2;
-        video: root.video-frame;
-        crop-top: root.video-crop-top;
-        crop-bottom: root.video-crop-bottom;
-        trailer-muted: root.trailer-muted;
-        trailer-mute => { root.trailer-mute(); }
-        similar: root.similar;
-        people: root.people;
-        facts: root.facts;
-        languages: root.languages;
-        quality: root.quality-facts;
-        open(id) => { root.open-item(id); }
-        save-in(i) => { root.detail-save-in(i); }
-        save-folders: root.save-folders;
-        save-open <=> root.save-open;
-        if root.screen == 3: PlayerPage {
+        if root.screen == 0: TouchArea {
+            height: 48px;
+            y: 0;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.bar-pressed();
+                }
+            }
+        }
+        if root.screen >= 1: HomePage {
+            visible: root.screen == 1 || root.home-peek || root.detail-leaving;
+            heroes: root.heroes;
+            shelves: root.shelves;
+            user: root.user;
+            error: root.home-error;
+            hero-index <=> root.hero-index;
+            scroll <=> root.home-scroll;
+            tab: root.tab;
+            results: root.results;
+            search-status: root.search-status;
+            library-status: root.library-status;
+            query <=> root.query;
+            pick-tab(i) => { root.pick-tab(i); }
+            settings => { root.open-settings(); }
+            trailer: root.trailer;
             video: root.video-frame;
-            title: root.player-title;
-            subtitle: root.player-subtitle;
-            time: root.player-time;
-            duration: root.player-duration;
-            paused: root.player-paused;
-            buffering: root.player-buffering;
-            error: root.player-error;
-            has-next: root.player-has-next;
-            fullscreen: root.player-fullscreen;
-            audios: root.player-audios;
-            audio: root.player-audio;
-            subs: root.player-subs;
-            sub: root.player-sub;
-            qualities: root.player-qualities;
-            quality: root.player-quality;
-            volume: root.player-level;
-            muted: root.player-muted;
-            speed: root.player-speed;
-            set-volume(v) => { root.player-set-volume(v); }
-            toggle-mute => { root.player-toggle-mute(); }
-            pick-speed(i) => { root.player-pick-speed(i); }
-            toggle-pause => { root.player-toggle-pause(); }
-            seek(t) => { root.player-seek(t); }
-            step(d) => { root.player-step(d); }
-            close => { root.player-close(); }
-            next => { root.player-next(); }
-            pick-audio(i) => { root.player-pick-audio(i); }
-            pick-sub(i) => { root.player-pick-sub(i); }
-            pick-quality(i) => { root.player-pick-quality(i); }
-            toggle-fullscreen => { root.player-toggle-fullscreen(); }
-            compact: root.pip;
-            top-room: root.caption-room > 0 ? 32px : 0;
-            pip => { root.pip-toggle(); }
-            drag-by(dx, dy) => { root.pip-drag(dx, dy); }
-            dropped => { root.pip-dropped(); }
+            crop-top: root.video-crop-top;
+            crop-bottom: root.video-crop-bottom;
+            trailer-muted: root.trailer-muted;
+            trailer-mute => { root.trailer-mute(); }
+            card-trailer: root.card-trailer;
+            video-tick: root.video-tick;
+            card-hover(id, on) => { root.card-hover(id, on); }
+            caption-room: root.caption-room;
+            drag => { root.bar-pressed(); }
+            tall-shown(n, on) => { root.tall-shown(n, on); }
+            search-kind <=> root.search-kind;
+            search-genre <=> root.search-genre;
+            search-country <=> root.search-country;
+            search-years <=> root.search-years;
+            search-rating <=> root.search-rating;
+            search-sort <=> root.search-sort;
+            search-genres: root.search-genres;
+            search-countries: root.search-countries;
+            search-filter => { root.search-filter(); }
+
+            search(t) => { root.search(t); }
+            open(id) => { root.open-item(id); }
+            play(id) => { root.play-item(id); }
+            retry => { root.home-retry(); }
         }
-    }
-    if root.settings-open: SettingsSheet {
-        anonymous <=> root.set-anonymous;
-        extras <=> root.set-extras;
-        trailers <=> root.set-trailers;
-        preload <=> root.set-preload;
-        preload-dir <=> root.set-preload-dir;
-        preload-gb <=> root.set-preload-gb;
-        library: root.set-library;
-        user: root.user;
-        note: root.set-note;
-        close => { root.settings-close(); }
-        flag(n, v) => { root.settings-flag(n, v); }
-        set-preload-gb(g) => { root.settings-preload-gb(g); }
-        set-preload-dir(d) => { root.settings-preload-dir(d); }
-        clear => { root.settings-clear(); }
-        sync => { root.settings-sync(); }
-        logout => { root.settings-logout(); }
-    }
-    // Dark fades at the window's top and bottom (the bar and the buttons
-    // read over any picture; the page sinks into the edge).
-    if (root.screen == 1 || root.screen == 2) && !root.settings-open: Rectangle {
-        y: 0;
-        height: 120px;
-        background: @linear-gradient(180deg, #000000a8 0%, #00000060 45%, #00000000 100%);
-    }
-    if (root.screen == 1 || root.screen == 2) && !root.settings-open: Rectangle {
-        y: root.height - self.height;
-        height: 72px;
-        background: @linear-gradient(0deg, #00000099 0%, #00000000 100%);
-    }
-    // The window's buttons (drawn; Windows handles them).
-    if root.caption-room > 0: HorizontalLayout {
-        x: root.width - self.width;
-        y: 0;
-        width: root.caption-room;
-        height: 32px;
-        for b[i] in [1, 2, 3]: Rectangle {
-            width: 46px;
-            background: root.caption-hot != b ? transparent
-                : b == 3 ? (root.caption-pressed ? #c42b1ccc : #c42b1c)
-                : (root.caption-pressed ? #ffffff10 : #ffffff1c);
-            animate background { duration: 90ms; }
-            Path {
-                width: 10px;
-                height: 10px;
-                viewbox-width: 10;
-                viewbox-height: 10;
-                commands: b == 1 ? "M 0 5 L 10 5"
-                    : b == 3 ? "M 0 0 L 10 10 M 10 0 L 0 10"
-                    : root.maximized ? "M 0 2.5 L 7.5 2.5 L 7.5 10 L 0 10 Z M 2.5 2.5 L 2.5 0 L 10 0 L 10 7.5 L 7.5 7.5"
-                    : "M 0 0 L 10 0 L 10 10 L 0 10 Z";
-                stroke: Theme.text;
-                stroke-width: 1px;
-                // Over a bright picture the glyphs keep a soft shadow.
+        if root.screen >= 2: DetailPage {
+            visible: root.screen >= 2;
+            playing: root.screen == 3;
+            episode-focus: root.episode-focus;
+            episode-focus-tick: root.episode-focus-tick;
+            caption-room: root.caption-room;
+            drag => { root.bar-pressed(); }
+            nav: root.detail-nav;
+            leaving: root.detail-leaving;
+            grow: root.player-grow;
+            detail: root.detail;
+            loading: root.detail-loading;
+            error: root.detail-error;
+            seasons: root.seasons;
+            season <=> root.season;
+            episodes: root.episodes;
+            scroll <=> root.detail-scroll;
+            back => {
+                if root.screen == 3 { root.player-close(); } else { root.detail-back(); }
+            }
+            play => { root.detail-play(); }
+            play-episode(s, e) => { root.play-episode(s, e); }
+            mark-episode(s, e, w) => { root.mark-episode(s, e, w); }
+            mark-season(s, w) => { root.mark-season(s, w); }
+            mark-film(w) => { root.mark-film(w); }
+            pick-season(i) => { root.pick-season(i); }
+            retry => { root.detail-retry(); }
+            save => { root.detail-save(); }
+            trailer: root.trailer && root.screen == 2;
+            video: root.video-frame;
+            crop-top: root.video-crop-top;
+            crop-bottom: root.video-crop-bottom;
+            trailer-muted: root.trailer-muted;
+            trailer-mute => { root.trailer-mute(); }
+            similar: root.similar;
+            people: root.people;
+            facts: root.facts;
+            languages: root.languages;
+            quality: root.quality-facts;
+            open(id) => { root.open-item(id); }
+            save-in(i) => { root.detail-save-in(i); }
+            save-folders: root.save-folders;
+            save-open <=> root.save-open;
+            if root.screen == 3: PlayerPage {
+                video: root.video-frame;
+                title: root.player-title;
+                subtitle: root.player-subtitle;
+                episode: root.player-episode;
+                time: root.player-time;
+                duration: root.player-duration;
+                paused: root.player-paused;
+                buffering: root.player-buffering;
+                error: root.player-error;
+                has-next: root.player-has-next;
+                fullscreen: root.player-fullscreen;
+                audios: root.player-audios;
+                audio: root.player-audio;
+                subs: root.player-subs;
+                sub: root.player-sub;
+                qualities: root.player-qualities;
+                quality: root.player-quality;
+                volume: root.player-level;
+                muted: root.player-muted;
+                speed: root.player-speed;
+                set-volume(v) => { root.player-set-volume(v); }
+                toggle-mute => { root.player-toggle-mute(); }
+                pick-speed(i) => { root.player-pick-speed(i); }
+                toggle-pause => { root.player-toggle-pause(); }
+                seek(t) => { root.player-seek(t); }
+                step(d) => { root.player-step(d); }
+                close => { root.player-close(); }
+                next => { root.player-next(); }
+                pick-audio(i) => { root.player-pick-audio(i); }
+                pick-sub(i) => { root.player-pick-sub(i); }
+                pick-quality(i) => { root.player-pick-quality(i); }
+                toggle-fullscreen => { root.player-toggle-fullscreen(); }
+                compact: root.pip;
+                still: root.player-still;
+                has-frame: root.player-has-frame;
+                still-dim: root.player-still-dim;
+                logo: root.detail.logo;
+                has-logo: root.detail.has-logo;
+                window-drag => { root.bar-pressed(); }
+                top-room: root.caption-room > 0 ? 32px : 0;
+                pip => { root.pip-toggle(); }
+                drag-by(dx, dy) => { root.pip-drag(dx, dy); }
+                dropped => { root.pip-dropped(); }
+            }
+        }
+        if root.settings-open: SettingsSheet {
+            anonymous <=> root.set-anonymous;
+            extras <=> root.set-extras;
+            trailers <=> root.set-trailers;
+            preload <=> root.set-preload;
+            preload-dir <=> root.set-preload-dir;
+            preload-gb <=> root.set-preload-gb;
+            library: root.set-library;
+            user: root.user;
+            note: root.set-note;
+            close => { root.settings-close(); }
+            flag(n, v) => { root.settings-flag(n, v); }
+            set-preload-gb(g) => { root.settings-preload-gb(g); }
+            set-preload-dir(d) => { root.settings-preload-dir(d); }
+            clear => { root.settings-clear(); }
+            sync => { root.settings-sync(); }
+            logout => { root.settings-logout(); }
+        }
+        // The page sinks into its own colour at the window's edges (as Unify's
+        // content): under the tabs once scrolled, and always at the bottom. At
+        // the top of a picture, a light dark shade only (the bar reads on it).
+        if root.screen == 1 || root.screen == 2: Rectangle {
+            y: root.height - self.height;
+            height: 64px;
+            background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1e00 100%);
+        }
+        // The window's buttons (drawn; Windows handles them).
+        if root.caption-room > 0: HorizontalLayout {
+            x: root.width - self.width;
+            y: 0;
+            width: root.caption-room;
+            height: 32px;
+            for b[i] in [1, 2, 3]: Rectangle {
+                width: 46px;
+                background: root.caption-hot != b ? transparent
+                    : b == 3 ? (root.caption-pressed ? #c42b1ccc : #c42b1c)
+                    : (root.caption-pressed ? #ffffff10 : #ffffff1c);
+                animate background { duration: 90ms; }
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    commands: b == 1 ? "M 0 5 L 10 5"
+                        : b == 3 ? "M 0 0 L 10 10 M 10 0 L 0 10"
+                        : root.maximized ? "M 0 2.5 L 7.5 2.5 L 7.5 10 L 0 10 Z M 2.5 2.5 L 2.5 0 L 10 0 L 10 7.5 L 7.5 7.5"
+                        : "M 0 0 L 10 0 L 10 10 L 0 10 Z";
+                    stroke: Theme.text;
+                    stroke-width: 1px;
+                    // Over a bright picture the glyphs keep a soft shadow.
+                }
             }
         }
     }

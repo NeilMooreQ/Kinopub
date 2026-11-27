@@ -36,6 +36,11 @@ pub struct State {
     frame: RefCell<Option<crate::gl::Frame>>,
     /// A frame was drawn this round (mpv is told it went on screen).
     drawn: Cell<bool>,
+    /// The player closed: its last frame to keep (as this video's still),
+    /// then the texture to drop (a new video starts black, not with the
+    /// old one's last frame).
+    still_key: RefCell<Option<String>>,
+    clear_frame: Cell<bool>,
     /// A trailer's black bars as last looked at (top, bottom; the latest
     /// three), and when.
     bars: RefCell<std::collections::VecDeque<(u32, u32)>>,
@@ -257,10 +262,11 @@ pub fn attach(ui: &AppWindow) {
         with_app(|app| match state {
             RenderingState::BeforeRendering => {
                 let Some(ui) = weak.upgrade() else { return };
+                let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
+                keep_and_clear(app, &ui);
                 if ui.get_screen() != 3 && !app.player.trailer.get() {
                     return;
                 }
-                let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
                 let mut gl = app.player.gl.borrow_mut();
                 if gl.is_none() {
                     *gl = crate::gl::Gl::load(get_proc_address);
@@ -298,6 +304,7 @@ pub fn attach(ui: &AppWindow) {
                     let t0 = std::time::Instant::now();
                     crate::gl::around(gl, || r.draw(f.fbo, w as i32, h as i32));
                     fps_note(t0.elapsed());
+                    ui.set_video_tick(ui.get_video_tick().wrapping_add(1));
                     app.player.drawn.set(true);
                     if new {
                         app.player.bars.borrow_mut().clear();
@@ -370,6 +377,76 @@ pub fn attach(ui: &AppWindow) {
     if let Err(e) = r {
         eprintln!("player: no OpenGL rendering notifier: {e:?}");
     }
+}
+
+/// After the player closed (or before a new video): the last frame saved as
+/// the video's still, the texture dropped.
+fn keep_and_clear(app: &Rc<App>, ui: &AppWindow) {
+    let key = app.player.still_key.borrow_mut().take();
+    if key.is_none() && !app.player.clear_frame.get() {
+        return;
+    }
+    let gl = app.player.gl.borrow();
+    let Some(gl) = gl.as_ref() else {
+        app.player.clear_frame.set(false);
+        return;
+    };
+    if let Some(key) = key
+        && let Some(f) = app.player.frame.borrow().as_ref()
+    {
+        let (px, w, h) = (crate::gl::read_rgba(gl, f), f.w, f.h);
+        std::thread::spawn(move || save_still(&key, px, w, h));
+    }
+    if app.player.clear_frame.replace(false) {
+        if let Some(f) = app.player.frame.borrow_mut().take() {
+            f.delete(gl);
+        }
+        ui.set_video_frame(Default::default());
+        app.player.video_w.set(0.);
+        app.player.video_h.set(0.);
+    }
+}
+
+fn stills_dir() -> std::path::PathBuf {
+    crate::data_dir().join("frames")
+}
+
+/// A video's still: title, season, episode.
+fn still_key(n: &Now) -> String {
+    format!("{}-{}-{}", n.item.id, n.season.unwrap_or(0), n.video.number)
+}
+
+/// The still saved (960 px wide), the oldest gone past 300.
+fn save_still(key: &str, px: Vec<u8>, w: u32, h: u32) {
+    let Some(img) = image::RgbaImage::from_raw(w, h, px) else { return };
+    // A black frame (nothing shown yet) is no still.
+    if img.pixels().step_by(97).all(|p| p[0] < 12 && p[1] < 12 && p[2] < 12) {
+        return;
+    }
+    let img = if w > 960 { image::imageops::resize(&img, 960, h * 960 / w, image::imageops::FilterType::Triangle) } else { img };
+    let dir = stills_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = image::DynamicImage::ImageRgba8(img).to_rgb8().save(dir.join(format!("{key}.jpg")));
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if files.len() > 300 {
+        files.sort();
+        for (_, p) in files.iter().take(files.len() - 300) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// The still kept for a video (shown while it opens), if any.
+fn load_still(key: &str) -> Option<slint::Image> {
+    let img = image::open(stills_dir().join(format!("{key}.jpg"))).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(img.as_raw(), w, h);
+    Some(slint::Image::from_rgba8(buf))
 }
 
 /// KINOPUB_FPS: once a second, the UI's frames and the slowest video draw.
@@ -592,8 +669,12 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     save_position(app);
     let (title, _) = split(&item.title);
     ui.set_player_title(title.into());
+    ui.set_player_episode(match season {
+        Some(_) if !video.title.trim().is_empty() => video.title.as_str().into(),
+        _ => "".into(),
+    });
     ui.set_player_subtitle(match season {
-        Some(s) => format!("Сезон {s}, серия {} · {}", video.number, video.title).into(),
+        Some(s) => format!("Сезон {s}, серия {}", video.number).into(),
         None => item.year.to_string().into(),
     });
     ui.set_player_time(resume as f32);
@@ -619,6 +700,20 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     app.player.watched_sent.set(video.watched == 1);
     app.player.voice_tracks.borrow_mut().clear();
     app.player.queued.set(None);
+    // Where it was, until its first frame comes; no other video's frame.
+    // (No frame kept: the page's art, darkened.)
+    match load_still(&still_key(&now)) {
+        Some(img) => {
+            ui.set_player_still(img);
+            ui.set_player_still_dim(false);
+        }
+        None => {
+            ui.set_player_still(ui.get_detail().art);
+            ui.set_player_still_dim(true);
+        }
+    }
+    ui.set_player_has_frame(false);
+    app.player.clear_frame.set(true);
     *app.player.now.borrow_mut() = Some(now);
     Some(url)
 }
@@ -740,6 +835,7 @@ fn event(app: &Rc<App>, ev: Ev) {
         Ev::Restarted => {
             WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
             ui.set_player_buffering(false);
+            ui.set_player_has_frame(true);
         }
         Ev::Failed => show_error(&ui, "поток не открылся"),
         // The end of a file shows through `eof-reached` (and the next episode).
@@ -1059,6 +1155,13 @@ pub fn toggle_fullscreen(app: &Rc<App>) {
 pub fn close(app: &Rc<App>) {
     crate::pip::leave(app);
     save_position(app);
+    if let Some(n) = app.player.now.borrow().as_ref() {
+        *app.player.still_key.borrow_mut() = Some(still_key(n));
+        app.player.clear_frame.set(true);
+    }
+    if let Some(ui) = app.ui.upgrade() {
+        ui.window().request_redraw();
+    }
     app.player.pending.borrow_mut().take();
     send(|mpv| {
         let _ = mpv.command(&["stop"]);

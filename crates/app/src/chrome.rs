@@ -90,6 +90,13 @@ unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> u32 {
     }
 }
 
+/// Back or forward, after this message (not inside the window's handler).
+fn go(forward: bool) {
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        crate::with_app(|app| if forward { crate::nav::forward(app) } else { crate::nav::back(app) });
+    });
+}
+
 fn is_button(h: u32) -> bool {
     matches!(h, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
 }
@@ -115,16 +122,38 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
         match msg {
             // No title bar: all client area. Maximized, the frame hangs off
             // the screen: inset all round.
+            // Maximized: exactly the monitor's usable part (the frame Windows
+            // hangs off the screen is per monitor DPI; this needs no maths).
             WM_NCCALCSIZE if w != 0 => {
                 if IsZoomed(hwnd) != 0 {
+                    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
                     let p = &mut *(l as *mut NCCALCSIZE_PARAMS);
-                    let f = frame_inset();
-                    p.rgrc[0].left += f;
-                    p.rgrc[0].right -= f;
-                    p.rgrc[0].top += f;
-                    p.rgrc[0].bottom -= f;
+                    let mut info: MONITORINFO = std::mem::zeroed();
+                    info.cbSize = size_of::<MONITORINFO>() as u32;
+                    if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
+                        p.rgrc[0] = info.rcWork;
+                    } else {
+                        let f = frame_inset();
+                        p.rgrc[0].left += f;
+                        p.rgrc[0].right -= f;
+                        p.rgrc[0].top += f;
+                        p.rgrc[0].bottom -= f;
+                    }
                 }
                 return 0;
+            }
+            // The mouse's side buttons and the keyboard's browser keys.
+            WM_XBUTTONUP => {
+                let forward = (w >> 16) & 0xffff == 2;
+                go(forward);
+                return 1;
+            }
+            WM_APPCOMMAND => {
+                match (l >> 16) & 0x0fff {
+                    1 => go(false),
+                    2 => go(true),
+                    _ => {}
+                }
             }
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
@@ -197,6 +226,9 @@ pub fn install(window: &slint::Window) -> bool {
             SetWindowLongPtrW(hwnd, GWL_STYLE, style | FRAME_STYLE as isize);
             let dark: i32 = 1;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&dark as *const i32).cast(), 4);
+            // Windows' own rounded corners and shadow (a larger radius drawn
+            // by the UI needs a see-through window: it froze the video,
+            // showed the old frame while moving and lost the shadow).
             let round: i32 = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4);
             SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
