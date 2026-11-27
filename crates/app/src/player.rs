@@ -32,6 +32,13 @@ type Job = Box<dyn FnOnce(&'static mpv::Mpv) + Send>;
 #[derive(Default)]
 pub struct State {
     render: RefCell<Option<mpv::Render>>,
+    gl: RefCell<Option<crate::gl::Gl>>,
+    frame: RefCell<Option<crate::gl::Frame>>,
+    /// A frame was drawn this round (mpv is told it went on screen).
+    drawn: Cell<bool>,
+    /// The picture's size as shown (mpv's dwidth × dheight), for its shape.
+    video_w: Cell<f32>,
+    video_h: Cell<f32>,
     /// A file to load once the render context exists (mpv's video output
     /// needs it from the start).
     pending: RefCell<Option<String>>,
@@ -147,6 +154,8 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
             (7, "volume", mpv::FORMAT_DOUBLE),
             (8, "mute", mpv::FORMAT_FLAG),
             (9, "playlist-pos", mpv::FORMAT_DOUBLE),
+            (10, "dwidth", mpv::FORMAT_DOUBLE),
+            (11, "dheight", mpv::FORMAT_DOUBLE),
         ] {
             mpv.observe(id, name, format);
         }
@@ -198,7 +207,13 @@ fn send(f: impl FnOnce(&'static mpv::Mpv) + Send + 'static) {
     }
 }
 
-/// Hooks mpv's drawing into the window; call once before `run`.
+/// Waiting for a file's first frame: until then the window keeps drawing
+/// (mpv's core may wait on a render call while it sets the video up).
+static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Hooks mpv's drawing into the window; call once before `run`. mpv draws
+/// each new frame into a texture of its own, which the UI shows as an image
+/// wherever the video goes (the player, a banner, a card).
 pub fn attach(ui: &AppWindow) {
     let _ = WINDOW.set(ui.as_weak());
     let weak = ui.as_weak();
@@ -210,9 +225,15 @@ pub fn attach(ui: &AppWindow) {
                 if ui.get_screen() != 3 && !app.player.trailer.get() {
                     return;
                 }
+                let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
+                let mut gl = app.player.gl.borrow_mut();
+                if gl.is_none() {
+                    *gl = crate::gl::Gl::load(get_proc_address);
+                }
+                let Some(gl) = gl.as_ref() else { return };
                 let mut render = app.player.render.borrow_mut();
                 if render.is_none()
-                    && let (Ok(mpv), GraphicsAPI::NativeOpenGL { get_proc_address }) = (mpv_get(), api)
+                    && let Ok(mpv) = mpv_get()
                 {
                     match mpv.render_context(get_proc_address) {
                         Ok(r) => {
@@ -222,30 +243,46 @@ pub fn attach(ui: &AppWindow) {
                         Err(e) => ui.set_player_error(e.into()),
                     }
                 }
-                if let Some(r) = render.as_ref() {
-                    if let Some(url) = app.player.pending.borrow_mut().take() {
-                        load(url);
+                let Some(r) = render.as_ref() else { return };
+                if let Some(url) = app.player.pending.borrow_mut().take() {
+                    load(url);
+                }
+                // The texture as big as where the video shows, in pixels.
+                let (w, h) = video_size(&ui, app);
+                let mut frame = app.player.frame.borrow_mut();
+                let new = frame.as_ref().is_none_or(|f| f.w != w || f.h != h);
+                if new {
+                    if let Some(f) = frame.take() {
+                        f.delete(gl);
                     }
-                    if let GraphicsAPI::NativeOpenGL { get_proc_address } = api {
-                        clean_gl(get_proc_address);
-                    }
-                    let size = ui.window().size();
-                    r.draw(size.width as i32, size.height as i32);
+                    *frame = Some(crate::gl::Frame::new(gl, w, h));
+                }
+                let Some(f) = frame.as_ref() else { return };
+                // Only a new frame is drawn (the UI redraws for itself too).
+                if new || r.update() & 1 != 0 {
+                    crate::gl::around(gl, || r.draw(f.fbo, w as i32, h as i32));
+                    app.player.drawn.set(true);
+                }
+                if new && let Some(tex) = std::num::NonZeroU32::new(f.tex) {
+                    // SAFETY: the texture lives in this window's context until replaced.
+                    let image = unsafe { slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(tex, (w, h).into()) }.build();
+                    ui.set_video_frame(image);
                 }
             }
             RenderingState::AfterRendering => {
-                if let Some(r) = app.player.render.borrow().as_ref() {
+                if app.player.drawn.replace(false)
+                    && let Some(r) = app.player.render.borrow().as_ref()
+                {
                     r.swapped();
-                    // mpv's core may wait for frames (while it sets up the
-                    // video, say): keep drawing while the player shows.
-                    if weak.upgrade().is_some_and(|ui| ui.get_screen() == 3) || app.player.trailer.get() {
-                        let w = weak.clone();
-                        slint::Timer::single_shot(std::time::Duration::from_millis(2), move || {
-                            if let Some(ui) = w.upgrade() {
-                                ui.window().request_redraw();
-                            }
-                        });
-                    }
+                }
+                let active = weak.upgrade().is_some_and(|ui| ui.get_screen() == 3) || app.player.trailer.get();
+                if active && WAITING.load(std::sync::atomic::Ordering::Relaxed) {
+                    let w = weak.clone();
+                    slint::Timer::single_shot(std::time::Duration::from_millis(8), move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.window().request_redraw();
+                        }
+                    });
                 }
                 if let (Some(path), GraphicsAPI::NativeOpenGL { get_proc_address }, Some(ui)) =
                     (GL_SHOT.lock().unwrap().take(), api, weak.upgrade())
@@ -259,7 +296,11 @@ pub fn attach(ui: &AppWindow) {
                 }
             }
             RenderingState::RenderingTeardown => {
+                if let (Some(gl), Some(f)) = (app.player.gl.borrow().as_ref(), app.player.frame.borrow_mut().take()) {
+                    f.delete(gl);
+                }
                 app.player.render.borrow_mut().take();
+                app.player.gl.borrow_mut().take();
             }
             _ => {}
         })
@@ -269,33 +310,21 @@ pub fn attach(ui: &AppWindow) {
     }
 }
 
-/// The OpenGL state mpv expects: femtovg leaves pixel-store settings and
-/// buffer bindings from its own uploads (posters), and mpv's frame uploads
-/// then come out garbled.
-fn clean_gl(gpa: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void) {
-    type PixelStorei = unsafe extern "system" fn(u32, i32);
-    type BindBuffer = unsafe extern "system" fn(u32, u32);
-    type Disable = unsafe extern "system" fn(u32);
-    let (store, bind, disable) = (gpa(c"glPixelStorei"), gpa(c"glBindBuffer"), gpa(c"glDisable"));
-    if store.is_null() || bind.is_null() || disable.is_null() {
-        return;
-    }
-    // SAFETY: the OpenGL functions' signatures; the context is current.
-    unsafe {
-        let store: PixelStorei = std::mem::transmute(store);
-        let bind: BindBuffer = std::mem::transmute(bind);
-        let disable: Disable = std::mem::transmute(disable);
-        for name in [0x0CF2, 0x0CF3, 0x0CF4, 0x806D, 0x806E, 0x0D02, 0x0D03, 0x0D04] {
-            // UNPACK_ROW_LENGTH, SKIP_ROWS, SKIP_PIXELS, SKIP_IMAGES,
-            // IMAGE_HEIGHT; PACK_ROW_LENGTH, SKIP_ROWS, SKIP_PIXELS.
-            store(name, 0);
-        }
-        store(0x0CF5, 4); // UNPACK_ALIGNMENT
-        store(0x0D05, 4); // PACK_ALIGNMENT
-        bind(0x88EC, 0); // PIXEL_UNPACK_BUFFER
-        bind(0x88EB, 0); // PIXEL_PACK_BUFFER
-        disable(0x0C11); // SCISSOR_TEST
-    }
+/// The video's texture size, px, in the picture's own shape: fitted into
+/// the window for the player; as wide as the window for a trailer (the
+/// banner crops it to fill). Never past 1920 wide: lighter.
+fn video_size(ui: &AppWindow, app: &Rc<App>) -> (u32, u32) {
+    let win = ui.window().size();
+    let (vw, vh) = (app.player.video_w.get(), app.player.video_h.get());
+    let aspect = if vw > 0. && vh > 0. { vw / vh } else { 16. / 9. };
+    let (ww, wh) = (win.width.max(1) as f32, win.height.max(1) as f32);
+    let (w, h) = if ui.get_screen() == 3 && !app.player.trailer.get() {
+        if ww / wh > aspect { (wh * aspect, wh) } else { (ww, ww / aspect) }
+    } else {
+        (ww, ww / aspect)
+    };
+    let k = (1920. / w).min(1.);
+    (((w * k) as u32).max(16), ((h * k) as u32).max(16))
 }
 
 /// A picture of the next frame as drawn (video and UI), for checks: Slint's
@@ -390,17 +419,15 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
     }
     let Some(url) = begin(app, item, season, number, resume) else { return };
     let start_at = if resume > 5 { (resume - 3).to_string() } else { "none".into() };
-    let was_trailer = app.player.trailer.replace(false);
+    app.player.trailer.set(false);
     app.player.trailer_wait.stop();
     ui.set_trailer(false);
     let settings = crate::settings::get();
-    // After a trailer (silent): the sound as the viewer last had it.
-    let muted = ui.get_player_muted();
+    // The viewer's own sound (a trailer may have left mpv muted);
+    // KINOPUB_MUTE keeps checks silent.
+    let muted = ui.get_player_muted() || std::env::var_os("KINOPUB_MUTE").is_some();
     send(move |mpv| {
-        if was_trailer {
-            whole_window(mpv);
-            mpv.set("mute", if muted { "yes" } else { "no" });
-        }
+        mpv.set("mute", if muted { "yes" } else { "no" });
         cache(mpv, &settings);
         mpv.set("pause", "no");
         mpv.set("start", &start_at);
@@ -496,6 +523,7 @@ static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 
 fn load(url: String) {
     LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    WAITING.store(true, std::sync::atomic::Ordering::Relaxed);
     send(move |mpv| {
         if let Err(e) = mpv.command(&["loadfile", &url, "replace"]) {
             if let Some(w) = WINDOW.get() {
@@ -513,10 +541,24 @@ fn show_error(ui: &AppWindow, e: &str) {
 
 fn event(app: &Rc<App>, ev: Ev) {
     let Some(ui) = app.ui.upgrade() else { return };
+    // The picture's shape: the texture follows it.
+    if let Ev::Prop(name, v) = &ev
+        && (name == "dwidth" || name == "dheight")
+    {
+        if v.is_finite() && *v > 0. {
+            let cell = if name == "dwidth" { &app.player.video_w } else { &app.player.video_h };
+            cell.set(*v as f32);
+            ui.window().request_redraw();
+        }
+        return;
+    }
     if app.player.trailer.get() {
         // The banner's trailer: shown once it plays, gone when it ends.
         match ev {
-            Ev::Restarted => ui.set_trailer(true),
+            Ev::Restarted => {
+                WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
+                ui.set_trailer(true);
+            }
             Ev::Prop(name, v) if name == "eof-reached" && v > 0.5 => stop_trailer(app),
             Ev::Prop(name, v) if name == "mute" => ui.set_trailer_muted(v > 0.5),
             Ev::Failed => stop_trailer(app),
@@ -525,6 +567,12 @@ fn event(app: &Rc<App>, ev: Ev) {
         return;
     }
     if ui.get_screen() != 3 {
+        // A video opened after the viewer left (a late load): not heard.
+        if matches!(ev, Ev::Loaded | Ev::Restarted) {
+            send(|mpv| {
+                let _ = mpv.command(&["stop"]);
+            });
+        }
         return;
     }
     match ev {
@@ -565,7 +613,10 @@ fn event(app: &Rc<App>, ev: Ev) {
                 }
             });
         }
-        Ev::Restarted => ui.set_player_buffering(false),
+        Ev::Restarted => {
+            WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
+            ui.set_player_buffering(false);
+        }
         Ev::Failed => show_error(&ui, "поток не открылся"),
     }
 }
@@ -996,14 +1047,6 @@ fn send_mark(app: &Rc<App>, t: f64) {
     crate::library_sync::outbox();
 }
 
-/// The picture over the whole window again (after a trailer).
-fn whole_window(mpv: &mpv::Mpv) {
-    for side in ["left", "right", "top", "bottom"] {
-        mpv.set(&format!("video-margin-ratio-{side}"), "0");
-    }
-    mpv.set("panscan", "0");
-}
-
 /// The banner shows title `id`: its trailer plays after a moment on it
 /// (silent unless the viewer turned the sound on), in the banner.
 pub fn hero_shown(app: &Rc<App>, id: i32) {
@@ -1061,14 +1104,10 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     }
     app.player.trailer.set(true);
     let muted = ui.get_trailer_muted();
-    let bottom = banner_margin(&ui);
     send(move |mpv| {
         mpv.set("mute", if muted { "yes" } else { "no" });
         mpv.set("start", "none");
         mpv.set("pause", "no");
-        mpv.set("video-margin-ratio-bottom", &format!("{bottom:.4}"));
-        // Cropped to fill the banner, as the art.
-        mpv.set("panscan", "1.0");
     });
     if app.player.render.borrow().is_some() {
         load(url);
@@ -1078,30 +1117,12 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     ui.window().request_redraw();
 }
 
-/// The window below the banner (or the page's head), as a share of its height.
-fn banner_margin(ui: &AppWindow) -> f32 {
-    let h = ui.window().size().height as f32 / ui.window().scale_factor();
-    let hero = if ui.get_screen() == 2 { ui.get_detail_hero_height() } else { ui.get_hero_height() };
-    if h > 0. { (1. - hero / h).clamp(0., 0.95) } else { 0. }
-}
-
-/// The window was resized: the trailer keeps to the banner.
-pub fn fit_trailer(app: &Rc<App>) {
-    if !app.player.trailer.get() {
-        return;
-    }
-    let Some(ui) = app.ui.upgrade() else { return };
-    let bottom = banner_margin(&ui);
-    send(move |mpv| mpv.set("video-margin-ratio-bottom", &format!("{bottom:.4}")));
-}
-
 /// No trailer (another page, a title opened, the player).
 pub fn stop_trailer(app: &Rc<App>) {
     app.player.trailer_wait.stop();
     if app.player.trailer.replace(false) {
         send(|mpv| {
             let _ = mpv.command(&["stop"]);
-            whole_window(mpv);
         });
     }
     if let Some(ui) = app.ui.upgrade() {

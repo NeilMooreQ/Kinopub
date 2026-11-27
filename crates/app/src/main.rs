@@ -3,6 +3,7 @@
 
 mod detail;
 mod extras;
+mod gl;
 mod home;
 mod images;
 mod library_sync;
@@ -125,7 +126,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_toggle_mute, player::toggle_mute);
     wire!(on_trailer_mute, player::trailer_mute);
     wire!(on_hero_shown, player::hero_shown, id);
-    wire!(on_trailer_fit, player::fit_trailer);
     settings::wire(&ui, &app);
     player::attach(&ui);
     if app.client.logged_in() {

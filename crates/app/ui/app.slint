@@ -44,7 +44,8 @@ export component AppWindow inherits Window {
     in property <bool> trailer-muted: true;
     callback trailer-mute();
     callback hero-shown(int);
-    callback trailer-fit();
+    /// mpv's current frame (a texture), wherever the video shows.
+    in property <image> video-frame;
     // «Настройки».
     in-out property <bool> settings-open;
     in-out property <bool> set-anonymous;
@@ -63,11 +64,9 @@ export component AppWindow inherits Window {
     callback settings-clear();
     callback settings-sync();
     callback settings-logout();
-    changed hero-height => { root.trailer-fit(); }
     /// The banner's height and the window's, for the trailer's place.
     out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
     out property <length> detail-hero-height: clamp(root.width * 0.52, 480px, 760px);
-    changed detail-hero-height => { root.trailer-fit(); }
     changed hero-index => {
         if root.heroes.length > root.hero-index {
             root.hero-shown(root.heroes[root.hero-index].id);
@@ -197,6 +196,7 @@ export component AppWindow inherits Window {
         pick-tab(i) => { root.pick-tab(i); }
         settings => { root.open-settings(); }
         trailer: root.trailer;
+        video: root.video-frame;
         trailer-muted: root.trailer-muted;
         trailer-mute => { root.trailer-mute(); }
 
@@ -221,6 +221,7 @@ export component AppWindow inherits Window {
         retry => { root.detail-retry(); }
         save => { root.detail-save(); }
         trailer: root.trailer && root.screen == 2;
+        video: root.video-frame;
         trailer-muted: root.trailer-muted;
         trailer-mute => { root.trailer-mute(); }
         similar: root.similar;
@@ -234,6 +235,7 @@ export component AppWindow inherits Window {
         save-open <=> root.save-open;
     }
     if root.screen == 3: PlayerPage {
+        video: root.video-frame;
         title: root.player-title;
         subtitle: root.player-subtitle;
         time: root.player-time;

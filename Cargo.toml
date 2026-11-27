@@ -23,3 +23,8 @@ windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Secur
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The UI's generated code lives in the app crate: unoptimized it scrolls
+# at a low frame rate even in checks.
+[profile.dev.package.kinopub]
+opt-level = 2

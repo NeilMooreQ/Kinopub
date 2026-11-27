@@ -264,13 +264,18 @@ impl Render {
         unsafe { (self.api.render_set_update_callback)(self.ctx, Some(cb), f as *mut c_void) };
     }
 
-    /// Draws the current frame into the default framebuffer, `w`×`h` px.
-    pub fn draw(&self, w: i32, h: i32) {
-        unsafe { (self.api.render_update)(self.ctx) };
-        let mut fbo = mpv_opengl_fbo { fbo: 0, w, h, internal_format: 0 };
-        let mut flip: c_int = 1;
+    /// What changed since the last draw (bit 0: a new frame is due).
+    pub fn update(&self) -> u64 {
+        unsafe { (self.api.render_update)(self.ctx) }
+    }
+
+    /// Draws the current frame into framebuffer `fbo`, `w`×`h` px (OpenGL's
+    /// own orientation: bottom row first).
+    pub fn draw(&self, fbo: u32, w: i32, h: i32) {
+        let mut target = mpv_opengl_fbo { fbo: fbo as c_int, w, h, internal_format: 0 };
+        let mut flip: c_int = 0;
         let mut params = [
-            mpv_render_param { kind: RENDER_OPENGL_FBO, data: (&mut fbo as *mut mpv_opengl_fbo).cast() },
+            mpv_render_param { kind: RENDER_OPENGL_FBO, data: (&mut target as *mut mpv_opengl_fbo).cast() },
             mpv_render_param { kind: RENDER_FLIP_Y, data: (&mut flip as *mut c_int).cast() },
             mpv_render_param { kind: 0, data: std::ptr::null_mut() },
         ];

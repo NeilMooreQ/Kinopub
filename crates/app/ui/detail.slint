@@ -289,11 +289,12 @@ export component DetailPage inherits Rectangle {
     property <bool> plot-open;
     /// A trailer plays behind the head (mpv draws it under the UI).
     in property <bool> trailer;
+    in property <image> video;
     in property <bool> trailer-muted;
     callback trailer-mute();
     property <length> head-height: clamp(root.width * 0.52, 480px, 760px);
     property <bool> trailer-shown: root.trailer && page.content-y > -6px;
-    background: root.trailer-shown ? transparent : Theme.bg;
+    background: Theme.bg;
     page := Flickable {
         interactive: false;
         content-height: col.preferred-height;
@@ -316,15 +317,23 @@ export component DetailPage inherits Rectangle {
                 // over its bottom.
                 Rectangle {
                     height: root.head-height;
-                    background: root.trailer-shown ? transparent : #000000;
+                    background: #000000;
                     clip: true;
                     Image {
                         source: root.detail.art;
                         width: parent.width;
                         height: parent.height;
                         image-fit: cover;
-                        opacity: root.detail.loaded && !root.trailer-shown ? 1 : 0;
-                        animate opacity { duration: 700ms; }
+                        opacity: root.detail.loaded ? 1 : 0;
+                        animate opacity { duration: 500ms; }
+                    }
+                    Image {
+                        source: root.video;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                        opacity: root.trailer-shown ? 1 : 0;
+                        animate opacity { duration: 600ms; }
                     }
                     if root.trailer-shown: Rectangle {
                         x: parent.width - Theme.side - self.width;
@@ -590,7 +599,10 @@ export component DetailPage inherits Rectangle {
                         property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
                         height: Theme.poster-h + 50px + 24px;
                         sh := TouchArea {}
+                        // Room above for a lifted card's shadow (the list clips).
                         sim := Flickable {
+                            y: -18px;
+                            height: parent.height + 18px;
                             interactive: false;
                             content-width: srow.preferred-width;
                             animate content-x { duration: 300ms; easing: ease-out; }
@@ -603,7 +615,7 @@ export component DetailPage inherits Rectangle {
                                 srow := HorizontalLayout {
                                     padding-left: Theme.side;
                                     padding-right: Theme.side;
-                                    padding-top: 12px;
+                                    padding-top: 30px;
                                     spacing: 18px;
                                     alignment: start;
                                     for c in root.similar: PosterCard {
@@ -633,66 +645,83 @@ export component DetailPage inherits Rectangle {
                         x: Theme.side;
                         text: "Актёры и съёмочная группа";
                     }
-                    ppl := Flickable {
-                        height: 92px + 44px;
-                        interactive: false;
-                        content-width: prow.preferred-width;
-                        animate content-x { duration: 300ms; easing: ease-out; }
-                        Wheel {
-                            width: prow.preferred-width;
-                            height: ppl.height;
-                            sideways: true;
-                            offset <=> ppl.content-x;
-                            room: ppl.content-width - ppl.width;
-                            prow := HorizontalLayout {
-                                padding-left: Theme.side;
-                                padding-right: Theme.side;
-                                spacing: 22px;
-                                alignment: start;
-                                for p in root.people: VerticalLayout {
-                                    width: 104px;
-                                    spacing: 6px;
-                                    HorizontalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            width: 92px;
-                                            height: 92px;
-                                            border-radius: self.height / 2;
-                                            clip: true;
-                                            background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
-                                            Text {
-                                                text: p.initials;
-                                                color: #e8e8ee;
-                                                font-size: 28px;
-                                                font-weight: 600;
-                                            }
-                                            Image {
-                                                source: p.photo;
-                                                width: parent.width;
-                                                height: parent.height;
-                                                image-fit: cover;
-                                                opacity: p.has-photo ? 1 : 0;
-                                                animate opacity { duration: 300ms; }
+                    // A row as wide as the page (never wider), arrows on hover.
+                    Rectangle {
+                        property <length> step: 104px + 22px;
+                        property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
+                        height: 92px + 50px;
+                        ph := TouchArea {}
+                        ppl := Flickable {
+                            interactive: false;
+                            content-width: prow.preferred-width;
+                            animate content-x { duration: 300ms; easing: ease-out; }
+                            Wheel {
+                                width: prow.preferred-width;
+                                height: ppl.height;
+                                sideways: true;
+                                offset <=> ppl.content-x;
+                                room: ppl.content-width - ppl.width;
+                                prow := HorizontalLayout {
+                                    padding-left: Theme.side;
+                                    padding-right: Theme.side;
+                                    spacing: 22px;
+                                    alignment: start;
+                                    for p in root.people: VerticalLayout {
+                                        width: 104px;
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 92px;
+                                                height: 92px;
+                                                border-radius: self.height / 2;
+                                                clip: true;
+                                                background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
+                                                Text {
+                                                    text: p.initials;
+                                                    color: #e8e8ee;
+                                                    font-size: 28px;
+                                                    font-weight: 600;
+                                                }
+                                                Image {
+                                                    source: p.photo;
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                    image-fit: cover;
+                                                    opacity: p.has-photo ? 1 : 0;
+                                                    animate opacity { duration: 300ms; }
+                                                }
                                             }
                                         }
-                                    }
-                                    Text {
-                                        text: p.name;
-                                        color: Theme.text;
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        overflow: elide;
-                                    }
-                                    Text {
-                                        text: p.role;
-                                        color: Theme.muted;
-                                        font-size: 11px;
-                                        horizontal-alignment: center;
-                                        overflow: elide;
+                                        Text {
+                                            text: p.name;
+                                            color: Theme.text;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: p.role;
+                                            color: Theme.muted;
+                                            font-size: 11px;
+                                            horizontal-alignment: center;
+                                            overflow: elide;
+                                        }
                                     }
                                 }
                             }
+                        }
+                        if ph.has-hover && ppl.content-x < 0: Arrow {
+                            left: true;
+                            x: 8px;
+                            y: 46px - 20px;
+                            clicked => { ppl.content-x = min(0, ppl.content-x + parent.page-w); }
+                        }
+                        if ph.has-hover && ppl.content-x > ppl.width - ppl.content-width: Arrow {
+                            x: parent.width - self.width - 8px;
+                            y: 46px - 20px;
+                            clicked => { ppl.content-x = max(ppl.width - ppl.content-width, ppl.content-x - parent.page-w); }
                         }
                     }
                 }

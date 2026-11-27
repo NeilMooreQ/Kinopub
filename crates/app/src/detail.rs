@@ -600,11 +600,10 @@ fn extras(app: &Rc<App>, generation: u64, item: &Item) {
     if !crate::settings::get().extras || item.imdb <= 0 {
         return;
     }
-    let (imdb, series, billing, directors) = (item.imdb, item.is_series(), item.cast.clone(), item.director.clone());
+    let (imdb, series, directors) = (item.imdb, item.is_series(), item.director.clone());
     let weak = app.ui.clone();
     std::thread::spawn(move || {
-        let Some(mut e) = crate::extras::get(imdb, series) else { return };
-        crate::extras::order(&mut e.cast, &billing);
+        let Some(e) = crate::extras::get(imdb, series) else { return };
         on_ui(&weak, move |_| with_app(|app| show_extras(app, generation, e, &directors)));
     });
 }
@@ -634,13 +633,22 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
             ui.set_detail(d);
         }));
     }
-    // The cast with photos, then kino.pub's directors.
+    // The cast with photos, then the directors (IMDb's, or kino.pub's).
     if !e.cast.is_empty() {
+        let mut crew = e.directors.clone();
+        if crew.is_empty() {
+            crew = directors
+                .split(',')
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .take(3)
+                .map(|n| crate::extras::Actor { name: n.into(), role: "Режиссёр".into(), photo: String::new() })
+                .collect();
+        }
+        let everyone: Vec<&crate::extras::Actor> = e.cast.iter().take(20).chain(crew.iter().take(3)).collect();
         let initials = |n: &str| n.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
-        let mut people: Vec<crate::Person> = e
-            .cast
+        let people: Vec<crate::Person> = everyone
             .iter()
-            .take(20)
             .map(|a| crate::Person {
                 initials: initials(&a.name).into(),
                 name: a.name.as_str().into(),
@@ -649,16 +657,9 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
                 has_photo: false,
             })
             .collect();
-        people.extend(directors.split(',').map(str::trim).filter(|n| !n.is_empty()).take(3).map(|n| crate::Person {
-            initials: initials(n).into(),
-            name: n.into(),
-            role: "Режиссёр".into(),
-            photo: Default::default(),
-            has_photo: false,
-        }));
         let model = Rc::new(VecModel::from(people));
         ui.set_people(ModelRc::from(model.clone()));
-        for (i, a) in e.cast.iter().take(20).enumerate() {
+        for (i, a) in everyone.iter().enumerate() {
             if a.photo.is_empty() {
                 continue;
             }

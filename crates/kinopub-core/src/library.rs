@@ -100,6 +100,7 @@ impl Library {
              CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY, title TEXT NOT NULL, pos INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS folder_items(folder INTEGER NOT NULL, item INTEGER NOT NULL, pos INTEGER NOT NULL,
                  PRIMARY KEY(folder, item));
+             CREATE TABLE IF NOT EXISTS posters(imdb INTEGER PRIMARY KEY, url TEXT NOT NULL, fetched INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);",
         )
         .map_err(db_err)?;
@@ -209,6 +210,34 @@ impl Library {
             "INSERT INTO details(id, json, fetched) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = ?2, fetched = ?3",
             params![id, json.to_string(), now()],
         );
+    }
+
+    // ---- posters ----
+
+    /// IMDb's posters known for these titles (by IMDb number); an empty url
+    /// means IMDb has none.
+    pub fn posters(&self, imdb: &[i64]) -> std::collections::HashMap<i64, String> {
+        let db = self.db.lock().unwrap();
+        let mut out = std::collections::HashMap::new();
+        let Ok(mut q) = db.prepare_cached("SELECT url FROM posters WHERE imdb = ?1") else { return out };
+        for &id in imdb {
+            if let Ok(Some(url)) = q.query_row(params![id], |r| r.get::<_, String>(0)).optional() {
+                out.insert(id, url);
+            }
+        }
+        out
+    }
+
+    pub fn put_posters(&self, posters: &[(i64, String)]) {
+        let mut db = self.db.lock().unwrap();
+        let Ok(tx) = db.transaction() else { return };
+        for (id, url) in posters {
+            let _ = tx.execute(
+                "INSERT INTO posters(imdb, url, fetched) VALUES (?1, ?2, ?3) ON CONFLICT(imdb) DO UPDATE SET url = ?2, fetched = ?3",
+                params![id, url, now()],
+            );
+        }
+        let _ = tx.commit();
     }
 
     // ---- sync ----

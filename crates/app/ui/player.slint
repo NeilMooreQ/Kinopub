@@ -227,7 +227,15 @@ export component PlayerPage inherits Rectangle {
     property <bool> shown: root.paused || root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed || vol.pressed;
     /// Where a drag on the bar would seek to, 0..1.
     property <float> drag: 0;
-    background: transparent;
+    /// The picture (mpv's frame).
+    in property <image> video;
+    background: #000000;
+    Image {
+        source: root.video;
+        width: parent.width;
+        height: parent.height;
+        image-fit: contain;
+    }
     Timer {
         interval: 1s;
         running: true;

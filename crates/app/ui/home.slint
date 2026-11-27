@@ -34,9 +34,11 @@ component ShelfRow inherits Rectangle {
             }
         }
     }
+    // Room around the cards for a lifted card's shadow (the list clips):
+    // over the title above, into the next shelf's gap below.
     fl := Flickable {
-        y: 34px;
-        height: root.art-h + 40px;
+        y: 34px + 14px - 30px;
+        height: 30px + root.art-h + 56px;
         content-width: row.preferred-width;
         interactive: false;
         animate content-x { duration: 300ms; easing: ease-out; }
@@ -49,7 +51,7 @@ component ShelfRow inherits Rectangle {
             row := HorizontalLayout {
                 padding-left: Theme.side;
                 padding-right: Theme.side;
-                padding-top: 14px;
+                padding-top: 30px;
                 spacing: 18px;
                 alignment: start;
                 if root.shelf.loading && root.shelf.cards.length == 0: Rectangle {
@@ -111,12 +113,13 @@ component HeroBanner inherits Rectangle {
     in-out property <int> current;
     /// The trailer plays here (and shows: the page is at its top).
     in property <bool> trailer;
+    in property <image> video;
     in property <bool> muted;
     callback open(int);
     callback play(int);
     callback mute();
     clip: true;
-    background: root.trailer ? transparent : #000000;
+    background: #000000;
     for h[i] in root.heroes: Rectangle {
         opacity: i == root.current && !root.trailer ? 1 : 0;
         animate opacity { duration: 900ms; easing: ease-in-out; }
@@ -128,6 +131,15 @@ component HeroBanner inherits Rectangle {
             opacity: h.loaded ? 1 : 0;
             animate opacity { duration: 500ms; }
         }
+    }
+    // The trailer, over the art, cropped to fill.
+    Image {
+        source: root.video;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+        opacity: root.trailer ? 1 : 0;
+        animate opacity { duration: 600ms; }
     }
     // Shades: the text reads on the left, the page flows on at the bottom.
     Rectangle { background: @linear-gradient(90deg, #000000b0 0%, #00000050 30%, #00000000 55%); }
@@ -392,15 +404,15 @@ export component HomePage inherits Rectangle {
     callback pick-tab(int);
     callback search(string);
     callback settings();
-    /// A trailer plays under the banner; its sound.
+    /// A trailer plays in the banner (`video`); its sound.
     in property <bool> trailer;
+    in property <image> video;
     in property <bool> trailer-muted;
     callback trailer-mute();
     /// The banner's height (Rust fits the trailer to it).
     out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
     property <bool> trailer-shown: root.trailer && root.tab != 4 && page.content-y > -6px;
-    // Under a trailer the page lets the video through the banner only.
-    background: root.trailer-shown ? transparent : Theme.bg;
+    background: Theme.bg;
     changed tab => {
         if self.tab == 4 {
             search.focus-field();
@@ -416,13 +428,6 @@ export component HomePage inherits Rectangle {
             height: col.preferred-height;
             offset <=> page.content-y;
             room: page.content-height - page.height;
-            // The page's own background below the banner (the banner may be
-            // see-through for the trailer).
-            Rectangle {
-                y: root.heroes.length > 0 ? root.hero-height : 0;
-                height: max(col.preferred-height, page.height) - self.y;
-                background: Theme.bg;
-            }
             col := VerticalLayout {
                 spacing: 26px;
                 padding-bottom: 48px;
@@ -431,6 +436,7 @@ export component HomePage inherits Rectangle {
                 if root.heroes.length > 0: HeroBanner {
                     height: root.hero-height;
                     trailer: root.trailer-shown;
+                    video: root.video;
                     muted: root.trailer-muted;
                     mute => { root.trailer-mute(); }
                     heroes: root.heroes;

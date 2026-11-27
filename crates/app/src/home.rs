@@ -107,6 +107,8 @@ pub struct CardData {
     meta: String,
     /// 0..1 through (the app's own «continue»).
     progress: f32,
+    /// The title's IMDb number (its poster from IMDb), 0 if unknown.
+    imdb: i64,
 }
 
 struct HeroData {
@@ -503,9 +505,16 @@ impl Target {
     }
 }
 
-/// Cards into `model`, then their art as it comes.
+/// Cards into `model`, then their art as it comes: posters from IMDb (larger
+/// and cleaner; asked once per title, kept in the library), kino.pub's where
+/// IMDb has none or the open databases are off in the settings.
 pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide: bool, target: Target) {
     let first = model.row_count();
+    let width = if wide { 640 } else { 340 };
+    let imdb = !wide && crate::settings::get().extras;
+    let ids: Vec<i64> = if imdb { data.iter().map(|c| c.imdb).filter(|&n| n > 0).collect() } else { Vec::new() };
+    let known = app.library.posters(&ids);
+    let mut later = Vec::new();
     for (k, c) in data.into_iter().enumerate() {
         let i = first + k;
         model.push(Card {
@@ -519,22 +528,56 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
             rank: c.rank,
             meta: c.meta.into(),
         });
-        let weak = app.ui.clone();
-        // Twice the card's width: sharp on a 150–200 % screen.
-        app.images.load(&c.art, if wide { 640 } else { 340 }, move |px| {
-            on_ui(&weak, move |_| {
-                with_app(|app| {
-                    if let Some(cards) = target.cards(app)
-                        && let Some(mut row) = cards.row_data(i)
-                    {
-                        row.art = slint::Image::from_rgba8(px);
-                        row.loaded = true;
-                        cards.set_row_data(i, row);
+        if imdb && c.imdb > 0 {
+            match known.get(&c.imdb) {
+                Some(url) if !url.is_empty() => art(app, &crate::extras::imdb_image(url, width), width, target, i),
+                Some(_) => art(app, &c.art, width, target, i),
+                None => later.push((i, c.imdb, c.art)),
+            }
+        } else {
+            art(app, &c.art, width, target, i);
+        }
+    }
+    if later.is_empty() {
+        return;
+    }
+    // Not asked yet: IMDb in one go, then the pictures.
+    let (weak, library) = (app.ui.clone(), app.library.clone());
+    std::thread::spawn(move || {
+        let ids: Vec<i64> = later.iter().map(|l| l.1).collect();
+        let got = crate::extras::posters(&ids);
+        library.put_posters(&got);
+        let got: std::collections::HashMap<i64, String> = got.into_iter().collect();
+        on_ui(&weak, move |_| {
+            with_app(|app| {
+                for (i, n, fallback) in later {
+                    match got.get(&n) {
+                        Some(url) if !url.is_empty() => art(app, &crate::extras::imdb_image(url, width), width, target, i),
+                        _ => art(app, &fallback, width, target, i),
                     }
-                })
+                }
             })
         });
-    }
+    });
+}
+
+/// A card's picture `width` px wide (twice the card: sharp on a 150–200 %
+/// screen) into card `i` of `target`.
+fn art(app: &Rc<App>, url: &str, width: u32, target: Target, i: usize) {
+    let weak = app.ui.clone();
+    app.images.load(url, width, move |px| {
+        on_ui(&weak, move |_| {
+            with_app(|app| {
+                if let Some(cards) = target.cards(app)
+                    && let Some(mut row) = cards.row_data(i)
+                {
+                    row.art = slint::Image::from_rgba8(px);
+                    row.loaded = true;
+                    cards.set_row_data(i, row);
+                }
+            })
+        })
+    });
 }
 
 /// «Дом дракона / House of the Dragon» → «Дом дракона».
@@ -559,6 +602,7 @@ pub fn card(i: &Item, wide: bool) -> CardData {
         progress: 0.,
         rank: 0,
         meta: meta(i),
+        imdb: i.imdb,
     }
 }
 
