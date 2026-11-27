@@ -49,7 +49,7 @@ pub fn check(app: &Rc<App>, nick: &str, key: &str) {
                 if v["owner"].as_bool() == Some(true) { format!("Вы — {name}, владелец") } else { format!("Вы — {name}") }
             }
             Err(Error::Status(401, _)) => "Ключ не подошёл".into(),
-            Err(Error::Status(429, _)) => "Слишком много попыток: подождите 10 минут".into(),
+            Err(Error::Status(429, _)) => "Слишком много попыток: подождите 5 минут".into(),
             Err(Error::Status(s, _)) => format!("Сервер ответил {s}"),
             Err(_) => "Сервер недоступен".into(),
         };
