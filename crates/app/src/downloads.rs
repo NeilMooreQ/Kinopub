@@ -18,6 +18,39 @@ pub type Key = String;
 struct Job {
     key: Key,
     url: String,
+    /// Asked for by hand: saved even with preload off.
+    forced: bool,
+}
+
+/// Downloads under way: segments done of all.
+static PROGRESS: Mutex<Option<std::collections::HashMap<Key, (usize, usize)>>> = Mutex::new(None);
+
+/// How much of a video is saved, 0..1 (1: whole), if any.
+pub fn progress(key: &str) -> Option<f32> {
+    if file(key, "ts").exists() {
+        return Some(1.);
+    }
+    let p = PROGRESS.lock().unwrap();
+    p.as_ref()?.get(key).map(|(d, t)| if *t > 0 { *d as f32 / *t as f32 } else { 0. })
+}
+
+/// The saved copies of a video in other qualities or voices than `keep`
+/// (`prefix`: its title, season and number) go.
+pub fn forget_others(prefix: &str, keep: &str) {
+    let keep = file(keep, "ts").file_stem().map(|s| s.to_os_string());
+    for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+        let path = e.path();
+        let stem = path.file_stem().map(|s| s.to_os_string());
+        let name = stem.as_ref().and_then(|s| s.to_str()).unwrap_or("");
+        if name.starts_with(prefix) && stem != keep && ACTIVE.lock().unwrap().as_deref() != Some(name) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Saves the video now (asked for by hand), whatever the preload setting.
+pub fn fetch_now(key: Key, url: String) {
+    queue(key, url, true);
 }
 
 static QUEUE: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
@@ -51,6 +84,10 @@ pub fn local(key: &str) -> Option<PathBuf> {
 /// Saves the video behind `url` (an HLS master or media playlist) unless
 /// it is saved or on its way. In the background, one at a time.
 pub fn fetch(key: Key, url: String) {
+    queue(key, url, false);
+}
+
+fn queue(key: Key, url: String, forced: bool) {
     if url.is_empty() || local(&key).is_some() {
         return;
     }
@@ -80,7 +117,7 @@ pub fn fetch(key: Key, url: String) {
             .expect("downloads thread");
         Mutex::new(tx)
     });
-    let _ = tx.lock().unwrap().send(Job { key, url });
+    let _ = tx.lock().unwrap().send(Job { key, url, forced });
 }
 
 fn text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
@@ -124,7 +161,7 @@ fn segments(agent: &ureq::Agent, url: &str) -> Result<Vec<String>, String> {
 }
 
 fn download(agent: &ureq::Agent, job: &Job) -> Result<(), String> {
-    if !crate::settings::get().preload {
+    if !job.forced && !crate::settings::get().preload {
         return Ok(());
     }
     let _ = std::fs::create_dir_all(dir());
@@ -144,9 +181,10 @@ fn download(agent: &ureq::Agent, job: &Job) -> Result<(), String> {
     out.set_len(bytes_done).map_err(|e| e.to_string())?;
     std::io::Seek::seek(&mut out, std::io::SeekFrom::End(0)).map_err(|e| e.to_string())?;
     while done < segs.len() {
-        if !crate::settings::get().preload {
+        if !job.forced && !crate::settings::get().preload {
             return Ok(());
         }
+        PROGRESS.lock().unwrap().get_or_insert_with(Default::default).insert(job.key.clone(), (done, segs.len()));
         if !room() {
             return Err("no room left (the settings' size)".into());
         }
@@ -169,6 +207,9 @@ fn download(agent: &ureq::Agent, job: &Job) -> Result<(), String> {
         let _ = std::fs::write(&done_file, format!("{done} {bytes_done}"));
     }
     drop(out);
+    if let Some(p) = PROGRESS.lock().unwrap().as_mut() {
+        p.remove(&job.key);
+    }
     std::fs::rename(&part, &whole).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&done_file);
     Ok(())

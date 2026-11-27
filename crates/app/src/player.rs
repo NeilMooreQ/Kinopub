@@ -45,6 +45,8 @@ pub struct State {
     /// streams answer 403 while the others play (as on the site).
     fallback: Cell<u8>,
     clear_frame: Cell<bool>,
+    /// When the saved part was last looked at (s of the video).
+    saved_at: Cell<f64>,
     /// A trailer's black bars as last looked at (top, bottom; the latest
     /// three), and when.
     bars: RefCell<std::collections::VecDeque<(u32, u32)>>,
@@ -217,6 +219,7 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
             (9, "playlist-pos", mpv::FORMAT_DOUBLE),
             (10, "dwidth", mpv::FORMAT_DOUBLE),
             (11, "dheight", mpv::FORMAT_DOUBLE),
+            (12, "demuxer-cache-time", mpv::FORMAT_DOUBLE),
         ] {
             mpv.observe(id, name, format);
         }
@@ -671,7 +674,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     };
     let video = video.cloned()?;
     // The quality and the voice chosen before, where this video has them.
-    let file = video.files.iter().position(|f| f.quality == *app.player.quality.borrow()).unwrap_or(0);
+    let file = pick_file(&video, &app.player.quality.borrow());
     let audio = video
         .audios
         .iter()
@@ -691,7 +694,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     });
     ui.set_player_subtitle(match season {
         Some(s) => format!("Сезон {s}, серия {}", video.number).into(),
-        None => item.year.to_string().into(),
+        None => [item.year.to_string(), crate::home::meta(item)].into_iter().filter(|x| !x.is_empty() && x != "0").collect::<Vec<_>>().join(" · ").into(),
     });
     ui.set_player_time(resume as f32);
     ui.set_player_duration(video.duration as f32);
@@ -739,6 +742,16 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     let (voice, file) = (now_voice, now_file);
     send(move |mpv| stream_opts(mpv, level, voice, file));
     Some(url)
+}
+
+/// The file of the quality picked; none picked: the best up to 1080p
+/// (higher only when picked by hand).
+fn pick_file(v: &Video, picked: &str) -> usize {
+    if let Some(i) = v.files.iter().position(|f| !picked.is_empty() && f.quality == picked) {
+        return i;
+    }
+    let height = |q: &str| q.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().unwrap_or(0);
+    v.files.iter().position(|f| height(&f.quality) > 0 && height(&f.quality) <= 1080).unwrap_or(0)
 }
 
 /// The saved file (one voice), as a kind of source.
@@ -839,6 +852,8 @@ fn event(app: &Rc<App>, ev: Ev) {
             "volume" if v.is_finite() => ui.set_player_level(v as f32),
             "mute" => ui.set_player_muted(v > 0.5),
             "paused-for-cache" | "seeking" => ui.set_player_buffering(v > 0.5),
+            // How far ahead it has read (the seek bar's lighter part).
+            "demuxer-cache-time" if v.is_finite() => ui.set_player_cached(v as f32),
             "eof-reached" if v > 0.5 => ended(app),
             "playlist-pos" if v >= 1. => advanced(app),
             _ => {}
@@ -978,7 +993,7 @@ fn queue_next(app: &Rc<App>) {
             None => n.item.videos.iter().find(|v| v.number == number),
         };
         let Some(video) = video.cloned() else { return };
-        let file = video.files.iter().position(|f| f.quality == *app.player.quality.borrow()).unwrap_or(0);
+        let file = pick_file(&video, &app.player.quality.borrow());
         let audio = video
             .audios
             .iter()
@@ -1059,6 +1074,31 @@ pub fn pick_sub(app: &Rc<App>, i: i32) {
     }
 }
 
+/// Saved on disk by hand (the page's menus): videos of `item` — season
+/// `season`'s episodes `numbers` (all if empty), or a film's videos — in
+/// the voice and quality it plays with.
+pub fn download(app: &Rc<App>, item: &Item, season: Option<i32>, numbers: &[i32]) -> usize {
+    let (voice_pref, quality_pref) = match app.library.pref(item.id) {
+        Some((v, q, _)) => (v, q),
+        None => (app.player.voice.borrow().clone(), app.player.quality.borrow().clone()),
+    };
+    let videos: Vec<Video> = match season {
+        Some(s) => item.seasons.iter().filter(|x| x.number == s).flat_map(|x| x.episodes.iter().cloned()).collect(),
+        None => item.videos.clone(),
+    };
+    let mut n = 0;
+    for video in videos.into_iter().filter(|v| numbers.is_empty() || numbers.contains(&v.number)) {
+        let file = pick_file(&video, &quality_pref);
+        let audio = video.audios.iter().position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == voice_pref)).unwrap_or(0);
+        let now = Now { item: item.clone(), season, video, file, audio };
+        if let Some(url) = now.url() {
+            crate::downloads::fetch_now(now.key(), url);
+            n += 1;
+        }
+    }
+    n
+}
+
 /// The voice, quality and subtitles picked for this title, kept: its
 /// episodes and the next visit start with them.
 fn remember(app: &Rc<App>) {
@@ -1085,6 +1125,9 @@ pub fn pick_quality(app: &Rc<App>, i: i32) {
     };
     *app.player.quality.borrow_mut() = quality;
     remember(app);
+    if let Some(n) = app.player.now.borrow().as_ref() {
+        crate::downloads::forget_others(&format!("{}-{}-{}-", n.item.id, n.season.unwrap_or(0), n.video.number), &n.key());
+    }
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_quality(i);
     }
@@ -1166,12 +1209,16 @@ pub fn seek(_app: &Rc<App>, to: f32) {
 
 pub fn step(_app: &Rc<App>, by: f32) {
     send(move |mpv| {
-        let _ = mpv.command(&["seek", &by.to_string(), "relative"]);
+        // Exact: a keyframe seek back snapped to the keyframe after the
+        // target (10 s apart in these streams) — back to where it was.
+        let _ = mpv.command(&["seek", &by.to_string(), "relative+exact"]);
     });
 }
 
 pub fn volume(_app: &Rc<App>, by: i32) {
     send(move |mpv| {
+        // The volume keys bring the sound back (as YouTube's).
+        mpv.set("mute", "no");
         let _ = mpv.command(&["add", "volume", &by.to_string()]);
     });
 }
@@ -1183,6 +1230,9 @@ pub fn toggle_fullscreen(app: &Rc<App>) {
         crate::chrome::set_bare(on);
         crate::chrome::set_full(on);
         ui.window().set_fullscreen(on);
+        if on {
+            crate::chrome::strip_frame();
+        }
         ui.set_player_fullscreen(on);
     }
 }
@@ -1243,6 +1293,19 @@ fn ended(app: &Rc<App>) {
 /// «continue» reads it), to kino.pub every 30 s through the outbox, and
 /// once «watched» at 90 %.
 fn progress(app: &Rc<App>, t: f64) {
+    // How much of it is saved on disk (the seek bar's faint part), now and
+    // then.
+    if (t - app.player.saved_at.get()).abs() >= 2. {
+        app.player.saved_at.set(t);
+        let saved = if app.player.fallback.get() == LOCAL {
+            1.
+        } else {
+            app.player.now.borrow().as_ref().and_then(|n| crate::downloads::progress(&n.key())).unwrap_or(0.)
+        };
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_player_saved(saved);
+        }
+    }
     if (t - app.player.kept.get()).abs() >= 5. {
         app.player.kept.set(t);
         keep(app, t, false);

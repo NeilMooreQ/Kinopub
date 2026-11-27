@@ -112,6 +112,34 @@ pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bo
     crate::home::progress_changed(app);
 }
 
+/// Saved on disk by hand: an episode, a season (`number` none), the film
+/// (`season` none), or the next episode to watch (`next`).
+pub fn download(app: &Rc<App>, season: Option<i32>, number: Option<i32>, next: bool) {
+    let Some(item) = app.detail.borrow().item.clone() else { return };
+    let (season, numbers): (Option<i32>, Vec<i32>) = if next {
+        match next_up(&item) {
+            Some(n) => (n.season, vec![n.number]),
+            None => return,
+        }
+    } else {
+        (season, number.into_iter().collect())
+    };
+    let n = crate::player::download(app, &item, season, &numbers);
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_detail_note(match n {
+            0 => "Нечего скачивать".into(),
+            1 => "Скачивается в фоне; потом играет без сети".into(),
+            n => format!("Скачивается в фоне: {n} видео").into(),
+        });
+        let weak = app.ui.clone();
+        slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_detail_note("".into());
+            }
+        });
+    }
+}
+
 pub fn refresh(app: &Rc<App>) {
     let (generation, id) = {
         let mut s = app.detail.borrow_mut();
@@ -194,8 +222,8 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     if !again {
         similar(app, generation, item.id);
         crate::player::page_shown(app, item.id);
-        extras(app, generation, &item);
     }
+    let extra_item = item.clone();
     ui.set_detail(Detail {
         id: item.id as i32,
         title: title.into(),
@@ -269,6 +297,9 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     if autoplay && fresh {
         play(app, Want::Next);
     }
+    // Last: the open databases' cast, logo and facts over kino.pub's (each
+    // time: a refresh put kino.pub's list back and the photos went).
+    extras(app, generation, &extra_item);
 }
 
 /// The viewer picked a season.

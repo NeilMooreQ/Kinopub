@@ -246,15 +246,36 @@ component HeroBanner inherits Rectangle {
                         }
                     }
                 }
-                if h.has-logo: HorizontalLayout {
-                    alignment: start;
-                    Image {
+                // The logo; under the pointer, the title in plain letters.
+                if h.has-logo: Rectangle {
+                    property <length> logo-h: min(130px, 380px * hl.source.height / max(1, hl.source.width));
+                    height: self.logo-h;
+                    hl := Image {
+                        x: 0;
                         source: h.logo;
-                        height: min(130px, 380px * self.source.height / max(1, self.source.width));
+                        height: parent.logo-h;
                         width: self.height * self.source.width / max(1, self.source.height);
                         image-fit: contain;
+                        opacity: lha.has-hover ? 0 : 1;
+                        animate opacity { duration: 220ms; }
                         accessible-role: image;
                         accessible-label: h.title;
+                    }
+                    Text {
+                        x: 0;
+                        width: parent.width;
+                        text: h.title;
+                        color: Theme.text;
+                        font-size: 34px;
+                        font-weight: 800;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        opacity: lha.has-hover ? 1 : 0;
+                        animate opacity { duration: 220ms; }
+                    }
+                    lha := TouchArea {
+                        x: 0;
+                        width: hl.width;
                     }
                 }
                 if !h.has-logo: Text {

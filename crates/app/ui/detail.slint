@@ -108,6 +108,8 @@ component EpisodeCard inherits Rectangle {
     /// watched or not.
     callback mark(bool);
     callback mark-season(bool);
+    callback download();
+    callback download-season();
     property <bool> hot: rc.has-hover;
     width: 300px;
     height: 169px + 74px;
@@ -245,6 +247,14 @@ component EpisodeCard inherits Rectangle {
                 label: "Снять отметки с сезона";
                 picked => { root.mark-season(false); }
             }
+            MenuRow {
+                label: "Скачать серию";
+                picked => { root.download(); }
+            }
+            MenuRow {
+                label: "Скачать весь сезон";
+                picked => { root.download-season(); }
+            }
         }
     }
     accessible-role: button;
@@ -367,6 +377,13 @@ export component DetailPage inherits Rectangle {
     callback mark-episode(int, int, bool);
     callback mark-season(int, bool);
     callback mark-film(bool);
+    /// Saved on disk: an episode, a season, the film, the next to watch.
+    callback download-episode(int, int);
+    callback download-season(int);
+    callback download-film();
+    callback download-next();
+    /// A word under the buttons a moment («Скачивается в фоне…»).
+    in property <string> note;
     callback pick-season(int);
     callback open(int);
     callback retry();
@@ -491,15 +508,37 @@ export component DetailPage inherits Rectangle {
                         width: min(560px, parent.width * 0.48);
                         height: self.preferred-height;
                         spacing: 9px;
-                        if root.detail.has-logo: HorizontalLayout {
-                            alignment: start;
-                            Image {
+                        // The logo; under the pointer, the title in plain letters
+                        // (a logo in another script says little).
+                        if root.detail.has-logo: Rectangle {
+                            property <length> logo-h: min(120px, 420px * dl.source.height / max(1, dl.source.width));
+                            height: self.logo-h;
+                            dl := Image {
+                                x: 0;
                                 source: root.detail.logo;
-                                height: min(120px, 420px * self.source.height / max(1, self.source.width));
+                                height: parent.logo-h;
                                 width: self.height * self.source.width / max(1, self.source.height);
                                 image-fit: contain;
+                                opacity: lh.has-hover ? 0 : 1;
+                                animate opacity { duration: 220ms; }
                                 accessible-role: image;
                                 accessible-label: root.detail.title;
+                            }
+                            Text {
+                                x: 0;
+                                width: parent.width;
+                                text: root.detail.title;
+                                color: Theme.text;
+                                font-size: 34px;
+                                font-weight: 800;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                opacity: lh.has-hover ? 1 : 0;
+                                animate opacity { duration: 220ms; }
+                            }
+                            lh := TouchArea {
+                                x: 0;
+                                width: dl.width;
                             }
                         }
                         if !root.detail.has-logo: Text {
@@ -547,20 +586,6 @@ export component DetailPage inherits Rectangle {
                                 clicked => { root.plot-open = !root.plot-open; }
                             }
                         }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            Text {
-                                text: root.detail.info;
-                                color: #c8c8ce;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                            for c in root.detail.chips: VerticalLayout {
-                                alignment: center;
-                                Chip { label: c; }
-                            }
-                        }
                         if root.detail.play-label != "": HorizontalLayout {
                             spacing: 12px;
                             alignment: start;
@@ -590,30 +615,76 @@ export component DetailPage inherits Rectangle {
                                 accessible-role: button;
                                 accessible-label: root.detail.saved ? "В закладках" : "В закладки";
                             }
-                            // A film: watched or not (an eye, crossed once seen).
-                            if !root.detail.series: Rectangle {
+                            // More: download, watched marks.
+                            Rectangle {
                                 width: 48px;
                                 height: 48px;
                                 border-radius: self.height / 2;
-                                background: root.detail.watched ? #ffffff40 : (wa.has-hover ? Theme.glass-hover : Theme.glass);
+                                background: ma2.has-hover ? Theme.glass-hover : Theme.glass;
                                 animate background { duration: 150ms; }
-                                Path {
-                                    width: 18px;
-                                    height: 18px;
-                                    viewbox-width: 18;
-                                    viewbox-height: 18;
-                                    commands: root.detail.watched ? "M 3 9.5 L 7.2 13.5 L 15 5" : "M 1.5 9 Q 9 1.5 16.5 9 Q 9 16.5 1.5 9 Z M 9 6.6 A 2.4 2.4 0 1 1 8.99 6.6 Z";
-                                    stroke: Theme.text;
-                                    stroke-width: 1.8px;
-                                    stroke-line-cap: round;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    for d in 3: VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 4px;
+                                            height: 4px;
+                                            border-radius: 2px;
+                                            background: Theme.text;
+                                        }
+                                    }
                                 }
-                                wa := TouchArea {
+                                ma2 := TouchArea {
                                     mouse-cursor: pointer;
-                                    clicked => { root.mark-film(!root.detail.watched); }
+                                    clicked => { more.show(); }
+                                }
+                                more := PopupWindow {
+                                    x: 0;
+                                    y: parent.height + 6px;
+                                    width: 270px;
+                                    height: ml2.preferred-height;
+                                    Rectangle {
+                                        border-radius: 12px;
+                                        background: #2c2c2ef8;
+                                        border-width: 1px;
+                                        border-color: #ffffff14;
+                                        drop-shadow-blur: 24px;
+                                        drop-shadow-color: #00000090;
+                                    }
+                                    ml2 := VerticalLayout {
+                                        padding: 6px;
+                                        spacing: 2px;
+                                        if !root.detail.series: MenuRow {
+                                            label: "Скачать фильм";
+                                            picked => { root.download-film(); }
+                                        }
+                                        if !root.detail.series: MenuRow {
+                                            label: root.detail.watched ? "Снять отметку «просмотрено»" : "Отметить просмотренным";
+                                            picked => { root.mark-film(!root.detail.watched); }
+                                        }
+                                        if root.detail.series: MenuRow {
+                                            label: "Скачать следующую серию";
+                                            picked => { root.download-next(); }
+                                        }
+                                        if root.detail.series && root.episodes.length > 0: MenuRow {
+                                            label: "Скачать весь сезон";
+                                            picked => { root.download-season(root.episodes[0].season); }
+                                        }
+                                        if root.detail.series && root.episodes.length > 0: MenuRow {
+                                            label: root.season-watched ? "Снять отметки с сезона" : "Отметить сезон просмотренным";
+                                            picked => { root.mark-season(root.episodes[0].season, !root.season-watched); }
+                                        }
+                                    }
                                 }
                                 accessible-role: button;
-                                accessible-label: root.detail.watched ? "Просмотрено: снять отметку" : "Отметить просмотренным";
+                                accessible-label: "Ещё";
                             }
+                        }
+                        if root.note != "": Text {
+                            text: root.note;
+                            color: #c8c8ce;
+                            font-size: 12px;
                         }
                         if root.detail.play-label != "" && root.detail.play-note != "": Through {
                             progress: root.detail.play-progress;
@@ -789,6 +860,8 @@ export component DetailPage inherits Rectangle {
                                             clicked => { root.play-episode(e.season, e.number); }
                                         mark(w) => { root.mark-episode(e.season, e.number, w); }
                                         mark-season(w) => { root.mark-season(e.season, w); }
+                                        download => { root.download-episode(e.season, e.number); }
+                                        download-season => { root.download-season(e.season); }
                                         }
                                     }
                                 }

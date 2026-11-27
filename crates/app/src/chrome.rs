@@ -163,6 +163,10 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 }
                 return 1;
             }
+            // No system title bar drawn when the window loses focus (it
+            // showed over a full screen); the frame's look stays DWM's.
+            WM_NCACTIVATE => return DefSubclassProc(hwnd, msg, w, -1),
+            WM_NCPAINT if FULL.load(Ordering::Relaxed) => return 0,
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
                 ScreenToClient(hwnd, &mut p);
@@ -280,6 +284,20 @@ pub fn centre() {
         let x = w.left + ((w.right - w.left) - ww).max(0) / 2;
         let y = w.top + ((w.bottom - w.top) - wh).max(0) / 2;
         SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/// Full screen: no caption or frame styles at all (a plain popup over the
+/// whole monitor, as Windows' own full screen apps).
+pub fn strip_frame() {
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    if h.is_null() || !FULL.load(Ordering::Relaxed) {
+        return;
+    }
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        SetWindowLongPtrW(h, GWL_STYLE, ((style & !FRAME_STYLE) | WS_POPUP) as isize);
+        SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 

@@ -141,6 +141,11 @@ export component AppWindow inherits Window {
     callback mark-episode(int, int, bool);
     callback mark-season(int, bool);
     callback mark-film(bool);
+    callback download-episode(int, int);
+    callback download-season(int);
+    callback download-film();
+    callback download-next();
+    in property <string> detail-note;
     /// The episode to show first in the row (bumped `tick`: scroll to it).
     in property <int> episode-focus;
     in property <bool> season-watched;
@@ -169,6 +174,11 @@ export component AppWindow inherits Window {
     /// The last jump by the keys (−1 / 1), bumped each time.
     in-out property <int> player-flash;
     in-out property <int> player-flash-tick;
+    /// Bumped when the volume changes by the keys (its mark in the middle).
+    in-out property <int> player-vol-tick;
+    /// How far ahead mpv has read, s; how much is saved on disk, 0..1.
+    in property <float> player-cached;
+    in property <float> player-saved;
     callback player-frame(int);
     in property <string> player-episode;
     in property <bool> player-still-dim;
@@ -232,13 +242,13 @@ export component AppWindow inherits Window {
             if root.screen == 3 {
                 if e.text == " " { root.player-toggle-pause(); return accept; }
                 if e.text == Key.LeftArrow {
-                    root.player-step(-10);
+                    root.player-step(-5);
                     root.player-flash = -1;
                     root.player-flash-tick += 1;
                     return accept;
                 }
                 if e.text == Key.RightArrow {
-                    root.player-step(10);
+                    root.player-step(5);
                     root.player-flash = 1;
                     root.player-flash-tick += 1;
                     return accept;
@@ -246,9 +256,9 @@ export component AppWindow inherits Window {
                 // A frame back or on (paused); held, the keys repeat.
                 if e.text == "," || e.text == "<" || e.text == "б" || e.text == "Б" { root.player-frame(-1); return accept; }
                 if e.text == "." || e.text == ">" || e.text == "ю" || e.text == "Ю" { root.player-frame(1); return accept; }
-                if e.text == Key.UpArrow { root.player-volume(5); return accept; }
-                if e.text == Key.DownArrow { root.player-volume(-5); return accept; }
-                if e.text == "m" || e.text == "M" || e.text == "ь" || e.text == "Ь" { root.player-toggle-mute(); return accept; }
+                if e.text == Key.UpArrow { root.player-volume(5); root.player-vol-tick += 1; return accept; }
+                if e.text == Key.DownArrow { root.player-volume(-5); root.player-vol-tick += 1; return accept; }
+                if e.text == "m" || e.text == "M" || e.text == "ь" || e.text == "Ь" { root.player-toggle-mute(); root.player-vol-tick += 1; return accept; }
                 if e.text == "f" || e.text == "F" || e.text == "а" || e.text == "А" { root.player-toggle-fullscreen(); return accept; }
                 if e.text == "p" || e.text == "P" || e.text == "з" || e.text == "З" { root.pip-toggle(); return accept; }
                 if e.text == Key.Escape {
@@ -375,6 +385,11 @@ export component AppWindow inherits Window {
             mark-episode(s, e, w) => { root.mark-episode(s, e, w); }
             mark-season(s, w) => { root.mark-season(s, w); }
             mark-film(w) => { root.mark-film(w); }
+            download-episode(s, e) => { root.download-episode(s, e); }
+            download-season(s) => { root.download-season(s); }
+            download-film => { root.download-film(); }
+            download-next => { root.download-next(); }
+            note: root.detail-note;
             pick-season(i) => { root.pick-season(i); }
             retry => { root.detail-retry(); }
             save => { root.detail-save(); }
@@ -429,6 +444,9 @@ export component AppWindow inherits Window {
                 compact: root.pip;
                 flash: root.player-flash;
                 flash-tick: root.player-flash-tick;
+                vol-tick: root.player-vol-tick;
+                cached: root.player-cached;
+                saved: root.player-saved;
                 still: root.player-still;
                 has-frame: root.player-has-frame;
                 still-dim: root.player-still-dim;

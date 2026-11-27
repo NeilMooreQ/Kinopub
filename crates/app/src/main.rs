@@ -99,6 +99,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let app = app.clone();
+        ui.on_download_episode(move |s, e| detail::download(&app, Some(s), Some(e), false));
+    }
+    {
+        let app = app.clone();
+        ui.on_download_season(move |s| detail::download(&app, Some(s), None, false));
+    }
+    {
+        let app = app.clone();
+        ui.on_download_film(move || detail::download(&app, None, None, false));
+    }
+    {
+        let app = app.clone();
+        ui.on_download_next(move || detail::download(&app, None, None, true));
+    }
+    {
+        let app = app.clone();
         ui.on_detail_save(move || detail::save(&app));
     }
     {
