@@ -1,0 +1,245 @@
+import { Theme } from "theme.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard } from "parts.slint";
+
+/// A titled row of cards that pages sideways with the arrows.
+component ShelfRow inherits Rectangle {
+    in property <Shelf> shelf;
+    callback open(int);
+    property <length> card-h: (root.shelf.wide ? Theme.wide-h : Theme.poster-h) + 50px;
+    property <length> step: (root.shelf.wide ? Theme.wide-w : Theme.poster-w) + 18px;
+    property <bool> hot: hover.has-hover;
+    height: 34px + 24px + self.card-h + 16px;
+    hover := TouchArea {}
+    Text {
+        x: Theme.side;
+        y: 0;
+        text: root.shelf.title;
+        color: Theme.text;
+        font-size: Theme.size-shelf;
+        font-weight: 700;
+    }
+    fl := Flickable {
+        y: 34px;
+        height: root.card-h + 40px;
+        content-width: row.preferred-width;
+        interactive: false;
+        animate content-x { duration: 450ms; easing: ease-in-out; }
+        row := HorizontalLayout {
+            padding-left: Theme.side;
+            padding-right: Theme.side;
+            padding-top: 14px;
+            spacing: 18px;
+            alignment: start;
+            if root.shelf.loading: Rectangle {
+                width: 4 * root.step;
+                height: root.card-h;
+                for i in 6: Rectangle {
+                    x: i * root.step;
+                    y: 0;
+                    width: root.step - 18px;
+                    height: root.shelf.wide ? Theme.wide-h : Theme.poster-h;
+                    border-radius: Theme.r-card;
+                    background: Theme.surface;
+                }
+            }
+            for c in root.shelf.cards: PosterCard {
+                card: c;
+                wide: root.shelf.wide;
+                clicked => { root.open(c.id); }
+            }
+        }
+    }
+    // Paging by about a screen, as the arrows on tvOS' web app.
+    property <length> page: max(root.step, floor((root.width - 2 * Theme.side) / root.step) * root.step);
+    if root.hot && fl.content-x < 0: Arrow {
+        left: true;
+        x: 8px;
+        y: 34px + 14px + (root.shelf.wide ? Theme.wide-h : Theme.poster-h) / 2 - self.height / 2;
+        clicked => { fl.content-x = min(0, fl.content-x + root.page); }
+    }
+    if root.hot && fl.content-x > fl.width - fl.content-width: Arrow {
+        left: false;
+        x: root.width - self.width - 8px;
+        y: 34px + 14px + (root.shelf.wide ? Theme.wide-h : Theme.poster-h) / 2 - self.height / 2;
+        clicked => { fl.content-x = max(fl.width - fl.content-width, fl.content-x - root.page); }
+    }
+}
+
+/// The banner: a few titles taking turns, art behind, text over a shade.
+component HeroBanner inherits Rectangle {
+    in property <[Hero]> heroes;
+    in-out property <int> current;
+    callback open(int);
+    callback play(int);
+    clip: true;
+    for h[i] in root.heroes: Rectangle {
+        opacity: i == root.current ? 1 : 0;
+        animate opacity { duration: 900ms; easing: ease-in-out; }
+        Image {
+            source: h.art;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+            opacity: h.loaded ? 1 : 0;
+            animate opacity { duration: 500ms; }
+        }
+    }
+    // Shades: the text reads on the left, the page flows on at the bottom.
+    Rectangle { background: @linear-gradient(90deg, #0b0b0fe6 0%, #0b0b0f99 35%, #0b0b0f00 65%); }
+    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #0b0b0f00 45%); }
+    Rectangle { background: @linear-gradient(180deg, #0b0b0fb0 0%, #0b0b0f00 22%); }
+    if root.heroes.length > 0: VerticalLayout {
+        x: Theme.side;
+        y: parent.height * 0.30;
+        width: min(560px, parent.width * 0.5);
+        height: parent.height * 0.62;
+        spacing: 14px;
+        alignment: start;
+        Text {
+            text: root.heroes[root.current].title;
+            color: Theme.text;
+            font-size: Theme.size-hero;
+            font-weight: 800;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.heroes[root.current].info;
+            color: #d0d0d8;
+            font-size: Theme.size-body;
+            font-weight: 600;
+        }
+        Text {
+            text: root.heroes[root.current].plot;
+            color: #c4c4cc;
+            font-size: Theme.size-body;
+            wrap: word-wrap;
+            overflow: elide;
+            // Three lines at most.
+            height: min(self.preferred-height, 3 * 21px);
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            padding-top: 8px;
+            Pill {
+                label: "Смотреть";
+                primary: true;
+                play: true;
+                clicked => { root.play(root.heroes[root.current].id); }
+            }
+            Pill {
+                label: "Подробнее";
+                clicked => { root.open(root.heroes[root.current].id); }
+            }
+        }
+    }
+    // Which title shows; a click on a dot picks it.
+    if root.heroes.length > 1: HorizontalLayout {
+        x: parent.width - Theme.side - self.preferred-width;
+        y: parent.height - 70px;
+        spacing: 8px;
+        for h[i] in root.heroes: Rectangle {
+            width: i == root.current ? 22px : 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: i == root.current ? Theme.text : #ffffff60;
+            animate width, background { duration: 300ms; }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.current = i; }
+            }
+        }
+    }
+    Timer {
+        interval: 9s;
+        running: root.heroes.length > 1;
+        triggered => { root.current = mod(root.current + 1, root.heroes.length); }
+    }
+}
+
+/// Главная: the banner, then the shelves; a bar on top over everything.
+export component HomePage inherits Rectangle {
+    in property <[Hero]> heroes;
+    in property <[Shelf]> shelves;
+    in property <string> user;
+    in property <string> error;
+    in-out property <int> hero-index;
+    in-out property <length> scroll <=> page.content-y;
+    callback open(int);
+    callback play(int);
+    callback retry();
+    background: Theme.bg;
+    page := Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            spacing: 26px;
+            padding-bottom: 48px;
+            HeroBanner {
+                height: clamp(root.width * 0.46, 440px, 700px);
+                heroes: root.heroes;
+                current <=> root.hero-index;
+                open(id) => { root.open(id); }
+                play(id) => { root.play(id); }
+            }
+            if root.error != "": HorizontalLayout {
+                padding-left: Theme.side;
+                spacing: 14px;
+                alignment: start;
+                Text {
+                    text: root.error;
+                    color: Theme.danger;
+                    font-size: Theme.size-body;
+                    vertical-alignment: center;
+                }
+                Pill {
+                    label: "Повторить";
+                    clicked => { root.retry(); }
+                }
+            }
+            for s in root.shelves: ShelfRow {
+                shelf: s;
+                open(id) => { root.open(id); }
+            }
+        }
+    }
+    // The bar: frosted once the page has scrolled under it.
+    Rectangle {
+        height: 64px;
+        y: 0;
+        background: page.content-y < -40px ? #0b0b0fe0 : #0b0b0f00;
+        animate background { duration: 250ms; }
+        HorizontalLayout {
+            padding-left: Theme.side;
+            padding-right: Theme.side;
+            spacing: 28px;
+            Text {
+                text: "kinopub";
+                color: Theme.text;
+                font-size: 22px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            Rectangle { width: 12px; }
+            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Поиск"]: Rectangle {
+                width: tt.preferred-width + 24px;
+                height: 34px;
+                y: (64px - 34px) / 2;
+                border-radius: 17px;
+                background: i == 0 ? Theme.glass-hover : transparent;
+                tt := Text {
+                    text: tab;
+                    color: i == 0 ? Theme.text : Theme.muted;
+                    font-size: Theme.size-body;
+                    font-weight: 600;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.user;
+                color: Theme.muted;
+                font-size: Theme.size-body;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

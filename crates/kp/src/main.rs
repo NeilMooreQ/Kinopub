@@ -3,7 +3,7 @@
 //!   kp login                     log in with a code (kino.pub/device)
 //!   kp logout
 //!   kp user                      the account and its subscription
-//!   kp fresh|hot|popular [kind]  a list (kind: movie, serial, 4k…)
+//!   kp fresh|hot|popular [kind]  a list (kind: movie by default, serial, 4k…)
 //!   kp search <text> [kind]
 //!   kp item <id>                 a title with its seasons and streams
 //!   kp watching                  series with new episodes, started movies
@@ -49,7 +49,7 @@ fn run(args: &[String]) -> Result<(), Error> {
                 "hot" => Feed::Hot,
                 _ => Feed::Popular,
             };
-            let page = client.feed(feed, kind(1), 1)?;
+            let page = client.feed(feed, kind(1).unwrap_or(ContentType::Movie), 1)?;
             for i in &page.items {
                 println!("{}", line(i));
             }

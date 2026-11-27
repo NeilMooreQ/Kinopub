@@ -279,13 +279,9 @@ impl Client {
         Ok(self.get::<R>("user", &[])?.user)
     }
 
-    /// A ready-made list, of one kind or all.
-    pub fn feed(&self, feed: Feed, kind: Option<ContentType>, page: u32) -> Result<Page<Item>> {
-        let mut q = vec![("page", page.max(1).to_string())];
-        if let Some(k) = kind {
-            q.push(("type", k.key().into()));
-        }
-        self.get(feed.path(), &q)
+    /// A ready-made list of one kind (the API wants the kind).
+    pub fn feed(&self, feed: Feed, kind: ContentType, page: u32) -> Result<Page<Item>> {
+        self.get(feed.path(), &[("type", kind.key().into()), ("page", page.max(1).to_string())])
     }
 
     /// Titles by name.

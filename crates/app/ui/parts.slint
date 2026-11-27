@@ -1,0 +1,200 @@
+import { Theme } from "theme.slint";
+
+/// A poster or a wide still on a shelf.
+export struct Card {
+    id: int,
+    title: string,
+    subtitle: string,
+    art: image,
+    loaded: bool,
+    /// 0..1 watched; 0 hides the bar.
+    progress: float,
+    /// «+3» new episodes, «4K»…
+    badge: string,
+}
+
+/// A row of the home screen.
+export struct Shelf {
+    title: string,
+    wide: bool,
+    loading: bool,
+    cards: [Card],
+}
+
+/// A title in the banner at the top.
+export struct Hero {
+    id: int,
+    title: string,
+    info: string,
+    plot: string,
+    art: image,
+    loaded: bool,
+}
+
+/// A pill button: white (primary) or glass.
+export component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    /// A play triangle before the label.
+    in property <bool> play;
+    callback clicked();
+    height: 44px;
+    min-width: t.preferred-width + 44px + (root.play ? 22px : 0px);
+    border-radius: self.height / 2;
+    background: root.primary ? (ta.has-hover ? #ffffff : Theme.primary) : (ta.has-hover ? Theme.glass-hover : Theme.glass);
+    animate background { duration: 150ms; }
+    if root.play: Path {
+        x: (parent.width - t.preferred-width - 22px) / 2;
+        y: (parent.height - 14px) / 2;
+        width: 12px;
+        height: 14px;
+        commands: "M 0 0 L 12 7 L 0 14 Z";
+        fill: root.primary ? Theme.on-primary : Theme.text;
+    }
+    t := Text {
+        x: (parent.width - self.preferred-width + (root.play ? 22px : 0px)) / 2;
+        text: root.label;
+        color: root.primary ? Theme.on-primary : Theme.text;
+        font-size: Theme.size-body;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.label;
+}
+
+/// A round arrow to page a shelf.
+export component Arrow inherits Rectangle {
+    in property <bool> left;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? #ffffffe6 : #ffffffb8;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000080;
+    Text {
+        text: root.left ? "‹" : "›";
+        color: Theme.on-primary;
+        font-size: 26px;
+        font-weight: 700;
+        y: (parent.height - self.height) / 2 - 2px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A card: the art grows a little under the pointer.
+export component PosterCard inherits Rectangle {
+    in property <Card> card;
+    in property <bool> wide;
+    callback clicked();
+    property <length> art-w: root.wide ? Theme.wide-w : Theme.poster-w;
+    property <length> art-h: root.wide ? Theme.wide-h : Theme.poster-h;
+    property <bool> hot: ta.has-hover;
+    width: self.art-w;
+    height: self.art-h + 50px;
+    // The shadow follows the art: drawn under it (a sibling, as `clip` would cut it).
+    Rectangle {
+        width: root.art-w;
+        height: root.art-h;
+        y: 0;
+        border-radius: Theme.r-card;
+        drop-shadow-blur: root.hot ? 28px : 0px;
+        drop-shadow-offset-y: root.hot ? 12px : 0px;
+        drop-shadow-color: #000000b0;
+        animate drop-shadow-blur, drop-shadow-offset-y { duration: 220ms; }
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale: art.transform-scale;
+        background: Theme.bg;
+    }
+    art := Rectangle {
+        width: root.art-w;
+        height: root.art-h;
+        y: 0;
+        border-radius: Theme.r-card;
+        clip: true;
+        background: Theme.surface;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale: root.hot ? 1.06 : 1;
+        animate transform-scale { duration: 220ms; easing: ease-out; }
+        if !root.card.loaded: Text {
+            text: root.card.title;
+            color: Theme.faint;
+            font-size: Theme.size-card;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            width: parent.width - 24px;
+        }
+        Image {
+            source: root.card.art;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+            opacity: root.card.loaded ? 1 : 0;
+            animate opacity { duration: 300ms; }
+        }
+        // A light from the top-left while hovered, as on Apple TV.
+        Rectangle {
+            background: @linear-gradient(135deg, #ffffff22 0%, #ffffff00 45%);
+            opacity: root.hot ? 1 : 0;
+            animate opacity { duration: 220ms; }
+        }
+        if root.card.progress > 0: Rectangle {
+            x: 10px;
+            y: parent.height - 12px;
+            width: parent.width - 20px;
+            height: 4px;
+            border-radius: 2px;
+            background: #ffffff40;
+            Rectangle {
+                x: 0;
+                width: parent.width * min(1, root.card.progress);
+                border-radius: 2px;
+                background: Theme.primary;
+            }
+        }
+        if root.card.badge != "": Rectangle {
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            height: 22px;
+            width: b.preferred-width + 14px;
+            border-radius: 6px;
+            background: #000000a8;
+            b := Text {
+                text: root.card.badge;
+                color: Theme.text;
+                font-size: Theme.size-small;
+                font-weight: 700;
+            }
+        }
+    }
+    Text {
+        y: root.art-h + 12px;
+        width: parent.width;
+        text: root.card.title;
+        color: root.hot ? Theme.text : #d8d8de;
+        font-size: Theme.size-card;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        y: root.art-h + 30px;
+        width: parent.width;
+        text: root.card.subtitle;
+        color: Theme.muted;
+        font-size: Theme.size-small;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.card.title;
+}

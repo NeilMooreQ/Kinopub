@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kinopub-core", "crates/kp"]
+members = ["crates/kinopub-core", "crates/kp", "crates/app"]
 
 [workspace.package]
 edition = "2024"
@@ -14,6 +14,9 @@ version = "0.1.0"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "json"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "compat-1-18"] }
+slint-build = { version = "=1.18.1", default-features = false, features = ["compat-1-18"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
 [profile.dev.package."*"]

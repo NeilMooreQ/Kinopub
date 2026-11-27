@@ -1,0 +1,59 @@
+import { Theme } from "theme.slint";
+import { Pill } from "parts.slint";
+
+/// The device login: a code to enter at kino.watch/device.
+export component LoginPage inherits Rectangle {
+    in property <string> code;
+    in property <string> url;
+    in property <string> status;
+    in property <bool> failed;
+    callback retry();
+    background: @radial-gradient(circle, #1d1d27 0%, Theme.bg 70%);
+    VerticalLayout {
+        alignment: center;
+        spacing: 18px;
+        Text {
+            text: "kinopub";
+            color: Theme.text;
+            font-size: 44px;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Откройте " + root.url + " на телефоне или компьютере и введите код";
+            color: Theme.muted;
+            font-size: 17px;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: max(320px, c.preferred-width + 80px);
+                height: 120px;
+                border-radius: 24px;
+                background: Theme.surface;
+                c := Text {
+                    text: root.code == "" ? "· · ·" : root.code;
+                    color: Theme.text;
+                    font-size: 64px;
+                    font-weight: 800;
+                    letter-spacing: 12px;
+                }
+            }
+        }
+        Text {
+            text: root.status;
+            color: root.failed ? Theme.danger : Theme.faint;
+            font-size: Theme.size-body;
+            horizontal-alignment: center;
+        }
+        if root.failed: HorizontalLayout {
+            alignment: center;
+            Pill {
+                label: "Новый код";
+                primary: true;
+                clicked => { root.retry(); }
+            }
+        }
+    }
+}

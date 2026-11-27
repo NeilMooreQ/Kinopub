@@ -1,0 +1,16 @@
+[package]
+name = "kinopub"
+description = "kino.pub for Windows, in the manner of the Apple TV app."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+kinopub-core = { path = "../kinopub-core" }
+slint.workspace = true
+image.workspace = true
+ureq.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

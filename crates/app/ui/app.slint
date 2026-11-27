@@ -1,0 +1,52 @@
+import { Theme } from "theme.slint";
+import { Card, Shelf, Hero } from "parts.slint";
+import { HomePage } from "home.slint";
+import { LoginPage } from "login.slint";
+
+export { Card, Shelf, Hero }
+
+export component AppWindow inherits Window {
+    title: "Kinopub";
+    preferred-width: 1440px;
+    preferred-height: 900px;
+    min-width: 900px;
+    min-height: 600px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI Variable Display";
+    /// 0 login, 1 home.
+    in property <int> screen;
+    // Login.
+    in property <string> login-code;
+    in property <string> login-url: "kino.watch/device";
+    in property <string> login-status;
+    in property <bool> login-failed;
+    callback login-retry();
+    // Home.
+    in property <[Hero]> heroes;
+    in property <[Shelf]> shelves;
+    in property <string> user;
+    in property <string> home-error;
+    in-out property <int> hero-index;
+    in-out property <length> home-scroll;
+    callback open-item(int);
+    callback play-item(int);
+    callback home-retry();
+    if root.screen == 0: LoginPage {
+        code: root.login-code;
+        url: root.login-url;
+        status: root.login-status;
+        failed: root.login-failed;
+        retry => { root.login-retry(); }
+    }
+    if root.screen == 1: HomePage {
+        heroes: root.heroes;
+        shelves: root.shelves;
+        user: root.user;
+        error: root.home-error;
+        hero-index <=> root.hero-index;
+        scroll <=> root.home-scroll;
+        open(id) => { root.open-item(id); }
+        play(id) => { root.play-item(id); }
+        retry => { root.home-retry(); }
+    }
+}
