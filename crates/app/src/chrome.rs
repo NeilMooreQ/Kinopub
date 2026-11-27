@@ -33,6 +33,8 @@ pub const BUTTON_H: f32 = 32.;
 static HWND_: AtomicIsize = AtomicIsize::new(0);
 /// No buttons: picture in picture, full screen.
 static BARE: AtomicBool = AtomicBool::new(false);
+/// Full screen: no frame of any kind (corners, border, styles).
+static FULL: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The button under the pointer and the one pressed (HTMINBUTTON…).
@@ -143,17 +145,23 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 return 0;
             }
             // The mouse's side buttons and the keyboard's browser keys.
+            // (Passed on too: the UI must see the button let go, or it
+            // keeps the old page's press and loses the wheel.)
             WM_XBUTTONUP => {
                 let forward = (w >> 16) & 0xffff == 2;
                 go(forward);
-                return 1;
             }
+            // The keyboard's browser keys (the mouse's come as XBUTTONUP).
             WM_APPCOMMAND => {
-                match (l >> 16) & 0x0fff {
-                    1 => go(false),
-                    2 => go(true),
-                    _ => {}
+                let from_mouse = (l >> 16) & 0xf000 == 0x8000;
+                if !from_mouse {
+                    match (l >> 16) & 0x0fff {
+                        1 => go(false),
+                        2 => go(true),
+                        _ => {}
+                    }
                 }
+                return 1;
             }
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
@@ -200,7 +208,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 return 0;
             }
             // winit recomputes styles (maximize, focus): keep the frame's.
-            WM_STYLECHANGING if w as i32 == GWL_STYLE => {
+            WM_STYLECHANGING if w as i32 == GWL_STYLE && !FULL.load(Ordering::Relaxed) => {
                 let s = &mut *(l as *mut STYLESTRUCT);
                 s.styleNew |= FRAME_STYLE;
             }
@@ -235,6 +243,22 @@ pub fn install(window: &slint::Window) -> bool {
         }
     });
     HWND_.load(Ordering::Relaxed) != 0
+}
+
+/// Full screen (or back): square corners, no border line, the frame's
+/// styles not kept (Windows' own full screen popup).
+pub fn set_full(full: bool) {
+    FULL.store(full, Ordering::Relaxed);
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    if h.is_null() {
+        return;
+    }
+    let corner: i32 = if full { 1 } else { 2 }; // DONOTROUND / ROUND
+    let border: u32 = if full { 0xFFFF_FFFE } else { 0xFFFF_FFFF }; // none / default
+    unsafe {
+        DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&corner as *const i32).cast(), 4);
+        DwmSetWindowAttribute(h, 34 /* DWMWA_BORDER_COLOR */, (&border as *const u32).cast(), 4);
+    }
 }
 
 /// No buttons (picture in picture, full screen), or back.

@@ -302,7 +302,7 @@ export component PlayerPage inherits Rectangle {
         height: parent.height;
         image-fit: root.still-dim ? cover : contain;
         opacity: root.has-frame ? 0 : 1;
-        animate opacity { duration: 350ms; }
+        animate opacity { duration: 320ms; easing: ease-in; }
     }
     if root.still-dim && !root.has-frame: Rectangle { background: #00000088; }
     Image {
@@ -310,9 +310,10 @@ export component PlayerPage inherits Rectangle {
         width: parent.width;
         height: parent.height;
         image-fit: contain;
-        // Only once it plays: mpv's black first frames would cover the
-        // loading picture.
+        // Only once it plays (mpv's black first frames would cover the
+        // loading picture): after the picture has gone to dark, from dark.
         opacity: root.has-frame ? 1 : 0;
+        animate opacity { duration: 420ms; delay: root.has-frame ? 300ms : 0ms; easing: ease-out; }
     }
     Timer {
         interval: 1s;
@@ -328,7 +329,8 @@ export component PlayerPage inherits Rectangle {
             if e.kind == PointerEventKind.down {
                 root.dragged = false;
             }
-            if e.kind == PointerEventKind.up && root.dragged {
+            // (Picture in picture only: it settles into a corner.)
+            if e.kind == PointerEventKind.up && root.dragged && root.compact {
                 root.dropped();
             }
         }

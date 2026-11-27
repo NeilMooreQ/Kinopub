@@ -143,6 +143,7 @@ export component AppWindow inherits Window {
     callback mark-film(bool);
     /// The episode to show first in the row (bumped `tick`: scroll to it).
     in property <int> episode-focus;
+    in property <bool> season-watched;
     in property <int> episode-focus-tick;
     callback detail-retry();
     callback detail-save();
@@ -335,6 +336,7 @@ export component AppWindow inherits Window {
             visible: root.screen >= 2;
             playing: root.screen == 3;
             episode-focus: root.episode-focus;
+            season-watched: root.season-watched;
             episode-focus-tick: root.episode-focus-tick;
             caption-room: root.caption-room;
             drag => { root.bar-pressed(); }

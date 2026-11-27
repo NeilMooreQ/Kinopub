@@ -27,6 +27,7 @@ pub fn toggle(app: &Rc<App>) {
 fn enter(app: &Rc<App>, ui: &AppWindow) {
     let w = ui.window();
     if ui.get_player_fullscreen() {
+        crate::chrome::set_full(false);
         w.set_fullscreen(false);
         ui.set_player_fullscreen(false);
     }

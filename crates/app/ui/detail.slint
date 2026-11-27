@@ -77,6 +77,30 @@ export struct Fact {
 
 /// An episode: the still on top, «СЕРИЯ 3», its name and length below, all
 /// in one card.
+/// A row of a small menu (the episode's): a label, hover highlight.
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    callback picked();
+    height: 34px;
+    border-radius: 8px;
+    background: mra.has-hover ? #ffffff18 : transparent;
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.label;
+        color: Theme.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    mra := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.label;
+}
+
 component EpisodeCard inherits Rectangle {
     in property <Episode> ep;
     callback clicked();
@@ -84,7 +108,7 @@ component EpisodeCard inherits Rectangle {
     /// watched or not.
     callback mark(bool);
     callback mark-season(bool);
-    property <bool> hot: ta.has-hover;
+    property <bool> hot: rc.has-hover;
     width: 300px;
     height: 169px + 74px;
     border-radius: 14px;
@@ -179,24 +203,47 @@ component EpisodeCard inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    // Right click: its menu, where the pointer is.
+    property <length> menu-x;
+    property <length> menu-y;
+    rc := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.menu-x = min(self.mouse-x, root.width - 250px);
+                root.menu-y = self.mouse-y;
+                menu.show();
+            }
+        }
         clicked => { root.clicked(); }
+        mouse-cursor: pointer;
     }
-    // Right click (over the card's own area: it takes the left button only).
-    ContextMenuArea {
-        Menu {
-            MenuItem {
-                title: root.ep.watched ? "Снять отметку «просмотрено»" : "Отметить просмотренной";
-                activated => { root.mark(!root.ep.watched); }
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        width: 250px;
+        height: ml.preferred-height;
+        Rectangle {
+            border-radius: 12px;
+            background: #2c2c2ef8;
+            border-width: 1px;
+            border-color: #ffffff14;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000090;
+        }
+        ml := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            MenuRow {
+                label: root.ep.watched ? "Снять отметку «просмотрено»" : "Отметить просмотренной";
+                picked => { root.mark(!root.ep.watched); }
             }
-            MenuItem {
-                title: "Отметить весь сезон просмотренным";
-                activated => { root.mark-season(true); }
+            MenuRow {
+                label: "Отметить сезон просмотренным";
+                picked => { root.mark-season(true); }
             }
-            MenuItem {
-                title: "Снять отметки с сезона";
-                activated => { root.mark-season(false); }
+            MenuRow {
+                label: "Снять отметки с сезона";
+                picked => { root.mark-season(false); }
             }
         }
     }
@@ -346,6 +393,8 @@ export component DetailPage inherits Rectangle {
     in property <int> nav;
     in property <bool> leaving;
     in property <int> episode-focus;
+    /// Every episode of the season shown is watched.
+    in property <bool> season-watched;
     in property <int> episode-focus-tick;
     /// The window's buttons in the top right; the page's top drags the window.
     in property <length> caption-room;
@@ -388,7 +437,9 @@ export component DetailPage inherits Rectangle {
                 // over its bottom.
                 Rectangle {
                     height: root.playing ? root.grow : max(root.head-height, root.grow);
-                    background: #000000;
+                    // The page's colour (not black): its last row, half
+                    // covered while scrolling, showed as a dark line.
+                    background: Theme.bg;
                     clip: true;
                     Image {
                         source: root.detail.art;
@@ -619,6 +670,7 @@ export component DetailPage inherits Rectangle {
                     HorizontalLayout {
                         padding-left: Theme.side;
                         alignment: start;
+                        spacing: 12px;
                         Rectangle {
                             width: sl.preferred-width + 30px;
                             height: 32px;
@@ -647,6 +699,48 @@ export component DetailPage inherits Rectangle {
                             }
                             accessible-role: button;
                             accessible-label: "Сезон";
+                        }
+                        // The whole season watched, or not.
+                        if root.episodes.length > 0: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 30px;
+                                width: swr.preferred-width + 24px;
+                                border-radius: self.height / 2;
+                                background: swa.has-hover ? Theme.glass-hover : Theme.glass;
+                                animate background { duration: 150ms; }
+                                swr := HorizontalLayout {
+                                    x: 12px;
+                                    width: self.preferred-width;
+                                    spacing: 7px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Path {
+                                            width: 12px;
+                                            height: 12px;
+                                            viewbox-width: 12;
+                                            viewbox-height: 12;
+                                            commands: root.season-watched ? "M 2 2 L 10 10 M 10 2 L 2 10" : "M 1.5 6.5 L 4.8 9.5 L 10.5 2.5";
+                                            stroke: Theme.text;
+                                            stroke-width: 1.7px;
+                                            stroke-line-cap: round;
+                                        }
+                                    }
+                                    Text {
+                                        text: root.season-watched ? "Снять отметки с сезона" : "Отметить сезон просмотренным";
+                                        color: Theme.text;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                swa := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.mark-season(root.episodes[0].season, !root.season-watched); }
+                                }
+                                accessible-role: button;
+                                accessible-label: root.season-watched ? "Снять отметки с сезона" : "Отметить сезон просмотренным";
+                            }
                         }
                     }
                     Rectangle {

@@ -310,6 +310,7 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
         .and_then(|(_, n)| season.episodes.iter().position(|e| e.number == n))
         .unwrap_or(0);
     ui.set_episode_focus(at as i32);
+    ui.set_season_watched(!season.episodes.is_empty() && season.episodes.iter().all(watched));
     ui.set_episode_focus_tick(ui.get_episode_focus_tick().wrapping_add(1));
     for (i, e) in season.episodes.iter().enumerate() {
         let weak = app.ui.clone();
