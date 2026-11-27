@@ -142,6 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_toggle_fullscreen, player::toggle_fullscreen);
     wire!(on_pip_toggle, pip::toggle);
     wire!(on_nav_back, nav::back);
+    wire!(on_player_frame, player::frame, d);
     wire!(on_nav_forward, nav::forward);
     wire!(on_search_filter, search::filtered);
     {
@@ -207,6 +208,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && chrome::install(ui.window())
             {
                 timer.stop();
+                // In the middle of the screen (unless a check placed it).
+                if std::env::var_os("KINOPUB_SIZE").is_none() {
+                    chrome::centre();
+                }
             }
         });
         // A press drags; a second one within 400 ms maximizes (or back).

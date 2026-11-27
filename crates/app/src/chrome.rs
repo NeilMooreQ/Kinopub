@@ -261,6 +261,28 @@ pub fn set_full(full: bool) {
     }
 }
 
+/// The window in the middle of its screen's usable part.
+pub fn centre() {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    if h.is_null() {
+        return;
+    }
+    unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let mut r: RECT = std::mem::zeroed();
+        if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) == 0 || GetWindowRect(h, &mut r) == 0 {
+            return;
+        }
+        let w = info.rcWork;
+        let (ww, wh) = (r.right - r.left, r.bottom - r.top);
+        let x = w.left + ((w.right - w.left) - ww).max(0) / 2;
+        let y = w.top + ((w.bottom - w.top) - wh).max(0) / 2;
+        SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 /// No buttons (picture in picture, full screen), or back.
 pub fn set_bare(bare: bool) {
     BARE.store(bare, Ordering::Relaxed);

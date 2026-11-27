@@ -665,6 +665,17 @@ fn trailer_cache(mpv: &mpv::Mpv) {
 /// and voice as chosen before; the stream to load.
 fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i64) -> Option<String> {
     app.player.fallback.set(0);
+    // What was picked for this title before (else the last picked anywhere).
+    let mut sub_name = None;
+    if let Some((voice, quality, sub)) = app.library.pref(item.id) {
+        if !voice.is_empty() {
+            *app.player.voice.borrow_mut() = voice;
+        }
+        if !quality.is_empty() {
+            *app.player.quality.borrow_mut() = quality;
+        }
+        sub_name = Some(sub);
+    }
     let ui = app.ui.upgrade()?;
     let video = match season {
         Some(s) => item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
@@ -708,8 +719,11 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     let mut subs = vec!["Выключены".to_string()];
     subs.extend(subtitles(&video).into_iter().map(|s| s.1));
     ui.set_player_subs(model(subs));
-    ui.set_player_sub(0);
-    app.player.sub.set(0);
+    // The subtitles by name, as picked for this title.
+    let subs = subtitles(&video);
+    let sub = sub_name.filter(|n| !n.is_empty()).and_then(|n| subs.iter().position(|s| s.1 == n)).map_or(0, |i| i as i32 + 1);
+    ui.set_player_sub(sub);
+    app.player.sub.set(sub);
     app.player.sub_ids.borrow_mut().clear();
     ui.set_screen(3);
     app.player.marked.set(resume as f64);
@@ -898,12 +912,16 @@ pub fn pick_audio(app: &Rc<App>, i: i32) {
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_audio(i);
     }
-    // Joined already: switched in place, no pause.
+    remember(app);
+    // Joined already: switched in place (and back in step with the picture).
     if let Some(id) = app.player.voice_tracks.borrow().get(&index).copied() {
-        send(move |mpv| mpv.set("aid", &id.to_string()));
+        send(move |mpv| {
+            mpv.set("aid", &id.to_string());
+            let _ = mpv.command(&["seek", "0", "relative+exact"]);
+        });
         return;
     }
-    reload(app);
+    join_voice(app, index);
 }
 
 /// The video again from the next kind of stream (where it was), the voice
@@ -931,7 +949,8 @@ fn fall_back(app: &Rc<App>) -> bool {
 /// playlists of this quality), so a voice switches at once. On a slow
 /// thread: each voice's playlist is a request.
 fn join_voices(app: &Rc<App>) {
-    // The last file's tracks are gone with it.
+    // The last file's tracks are gone with it. Voices join when picked
+    // (adding them all at once held mpv's core: pause and seek waited).
     app.player.voice_tracks.borrow_mut().clear();
     // A fallback stream has every voice already: track N is voice N.
     if app.player.fallback.get() > 0 {
@@ -939,15 +958,40 @@ fn join_voices(app: &Rc<App>) {
         app.player.voice_tracks.borrow_mut().extend((1..=n).map(|i| (i, i64::from(i))));
         return;
     }
-    let Some((hls4, height, current, own)) = app.player.now.borrow().as_ref().and_then(|n| {
+    // The stream's own voice is its first audio track.
+    let current = app.player.now.borrow().as_ref().map_or(1, |n| n.voice());
+    let load = LOADS.load(std::sync::atomic::Ordering::SeqCst);
+    send(move |mpv| {
+        let id = first_audio_track(mpv);
+        if let (Some(id), Some(w)) = (id, WINDOW.get())
+            && LOADS.load(std::sync::atomic::Ordering::SeqCst) == load
+        {
+            on_ui(w, move |_| with_app(|app| {
+                app.player.voice_tracks.borrow_mut().insert(current, id);
+            }));
+        }
+    });
+}
+
+fn first_audio_track(mpv: &mpv::Mpv) -> Option<i64> {
+    let n: i64 = mpv.get("track-list/count").and_then(|s| s.parse().ok()).unwrap_or(0);
+    (0..n).find_map(|i| {
+        let get = |k: &str| mpv.get(&format!("track-list/{i}/{k}")).unwrap_or_default();
+        (get("type") == "audio" && get("external") != "yes").then(|| get("id").parse().ok()).flatten()
+    })
+}
+
+/// Voice `index` joined as a track from the full master (one request and
+/// one track, now), selected, the sound brought back in step.
+fn join_voice(app: &Rc<App>, index: i32) {
+    let Some((hls4, height)) = app.player.now.borrow().as_ref().and_then(|n| {
         let f = n.video.files.get(n.file).or(n.video.files.first())?;
-        let a = n.video.audios.get(n.audio);
-        let current = a.map_or(1, |a| if a.index > 0 { a.index } else { n.audio as i32 + 1 });
-        Some((f.url.hls4.clone(), f.h, current, n.video.audios.len()))
+        Some((f.url.hls4.clone(), f.h))
     }) else {
         return;
     };
-    if hls4.is_empty() || own < 2 {
+    if hls4.is_empty() {
+        reload(app);
         return;
     }
     let load = LOADS.load(std::sync::atomic::Ordering::SeqCst);
@@ -956,39 +1000,18 @@ fn join_voices(app: &Rc<App>) {
         let Ok(text) = ureq::get(&hls4).header("User-Agent", agent_ua).call().and_then(|mut r| r.body_mut().read_to_string()) else {
             return;
         };
-        let voices = master_voices(&text, height);
-        let mut tracks = std::collections::HashMap::new();
-        for (index, name, lang, uri) in &voices {
-            if LOADS.load(std::sync::atomic::Ordering::SeqCst) != load {
-                return;
-            }
-            if *index != current {
-                let _ = mpv.command(&["audio-add", uri, "auto", name, lang]);
-            }
+        let Some((_, name, lang, uri)) = master_voices(&text, height).into_iter().find(|v| v.0 == index) else { return };
+        if LOADS.load(std::sync::atomic::Ordering::SeqCst) != load {
+            return;
         }
-        // Tracks by title; the stream's own voice is its first audio track.
-        let n: i64 = mpv.get("track-list/count").and_then(|s| s.parse().ok()).unwrap_or(0);
-        for i in 0..n {
-            let get = |k: &str| mpv.get(&format!("track-list/{i}/{k}")).unwrap_or_default();
-            if get("type") != "audio" {
-                continue;
-            }
-            let Ok(id) = get("id").parse::<i64>() else { continue };
-            let title = get("title");
-            match voices.iter().find(|v| v.1 == title) {
-                Some(v) if get("external") == "yes" => {
-                    tracks.insert(v.0, id);
-                }
-                _ if get("external") != "yes" => {
-                    tracks.entry(current).or_insert(id);
-                }
-                _ => {}
-            }
-        }
-        if LOADS.load(std::sync::atomic::Ordering::SeqCst) == load
-            && let Some(w) = WINDOW.get()
-        {
-            on_ui(w, move |_| with_app(|app| *app.player.voice_tracks.borrow_mut() = tracks));
+        let _ = mpv.command(&["audio-add", &uri, "select", &name, &lang]);
+        // In step with the picture again.
+        let _ = mpv.command(&["seek", "0", "relative+exact"]);
+        let id: Option<i64> = mpv.get("aid").and_then(|s| s.parse().ok());
+        if let (Some(id), Some(w)) = (id, WINDOW.get()) {
+            on_ui(w, move |_| with_app(|app| {
+                app.player.voice_tracks.borrow_mut().insert(index, id);
+            }));
         }
     });
 }
@@ -1111,10 +1134,25 @@ pub fn pick_sub(app: &Rc<App>, i: i32) {
         return;
     }
     app.player.sub.set(i.max(0));
+    remember(app);
     send(move |mpv| mpv.set("sid", &id.map_or("no".into(), |x| x.to_string())));
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_sub(i.max(0));
     }
+}
+
+/// The voice, quality and subtitles picked for this title, kept: its
+/// episodes and the next visit start with them.
+fn remember(app: &Rc<App>) {
+    let now = app.player.now.borrow();
+    let Some(n) = now.as_ref() else { return };
+    let voice = n.video.audios.get(n.audio).and_then(|a| a.author.as_ref()).map(|a| a.title.clone()).unwrap_or_default();
+    let quality = n.video.files.get(n.file).map(|f| f.quality.clone()).unwrap_or_default();
+    let sub = match app.player.sub.get() {
+        0 => String::new(),
+        i => subtitles(&n.video).get(i as usize - 1).map(|s| s.1.clone()).unwrap_or_default(),
+    };
+    app.library.put_pref(n.item.id, &voice, &quality, &sub);
 }
 
 /// Another quality: the same place, reloaded.
@@ -1128,6 +1166,7 @@ pub fn pick_quality(app: &Rc<App>, i: i32) {
         q
     };
     *app.player.quality.borrow_mut() = quality;
+    remember(app);
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_quality(i);
     }
@@ -1182,6 +1221,13 @@ pub fn toggle_mute(_app: &Rc<App>) {
 pub fn toggle_pause(_app: &Rc<App>) {
     send(|mpv| {
         let _ = mpv.command(&["cycle", "pause"]);
+    });
+}
+
+/// A frame back (−1) or on (1): paused there.
+pub fn frame(_app: &Rc<App>, d: i32) {
+    send(move |mpv| {
+        let _ = mpv.command(&[if d < 0 { "frame-back-step" } else { "frame-step" }]);
     });
 }
 

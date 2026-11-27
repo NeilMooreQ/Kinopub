@@ -271,6 +271,24 @@ export component PlayerPage inherits Rectangle {
     /// Small (picture in picture): the picture, play and the way back; the
     /// picture drags the window.
     in property <bool> compact;
+    /// A jump by the keys (−1 back, 1 on), shown a moment on its side when
+    /// the controls are hidden; bumped `flash-tick` each time.
+    in property <int> flash;
+    in property <int> flash-tick;
+    property <bool> flashing;
+    changed flash-tick => {
+        root.flashing = true;
+        flash-off.running = false;
+        flash-off.running = true;
+    }
+    flash-off := Timer {
+        interval: 650ms;
+        running: false;
+        triggered => {
+            root.flashing = false;
+            self.running = false;
+        }
+    }
     /// Room at the top right for the window's buttons.
     in property <length> top-room;
     callback pip();
@@ -399,6 +417,33 @@ export component PlayerPage inherits Rectangle {
         font-size: 17px;
         horizontal-alignment: center;
         wrap: word-wrap;
+    }
+    // The jump, where the ⟲ / ⟳ would be.
+    Rectangle {
+        x: root.flash < 0 ? parent.width * 0.25 - 36px : parent.width * 0.75 - 36px;
+        y: (parent.height - 72px) / 2;
+        width: 72px;
+        height: 72px;
+        border-radius: self.height / 2;
+        background: #00000070;
+        opacity: root.flashing && !root.shown ? 1 : 0;
+        animate opacity { duration: 180ms; }
+        Path {
+            width: 36px;
+            height: 36px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.flash < 0 ? "M 9 3.6 A 9 9 0 1 0 12 3 L 12 3 M 12 3 L 8 0.5 M 12 3 L 8 6" : "M 15 3.6 A 9 9 0 1 1 12 3 L 12 3 M 12 3 L 16 0.5 M 12 3 L 16 6";
+            stroke: Theme.text;
+            stroke-width: 1.8px;
+            stroke-line-cap: round;
+        }
+        Text {
+            text: "10";
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 700;
+        }
     }
     // Everything else fades together.
     Rectangle {

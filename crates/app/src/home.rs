@@ -143,6 +143,7 @@ pub struct CardData {
 }
 
 struct HeroData {
+    rank: i32,
     id: i64,
     title: String,
     info: String,
@@ -478,6 +479,7 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
             info: h.info.into(),
             badge: h.badge.into(),
             note: h.note.into(),
+            rank: h.rank,
             plot: h.plot.into(),
             art: Default::default(),
             loaded: false,
@@ -829,6 +831,7 @@ fn hero(i: &Item, place: usize) -> HeroData {
     };
     let what = if i.is_series() { "сериал" } else { "фильм" };
     HeroData {
+        rank: place as i32 + 1,
         id: i.id,
         title: local_title(&i.title).to_string(),
         info,

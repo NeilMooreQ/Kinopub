@@ -145,6 +145,7 @@ impl Library {
                  PRIMARY KEY(folder, item));
              CREATE TABLE IF NOT EXISTS item_tags(kind INTEGER NOT NULL, tag TEXT NOT NULL, item INTEGER NOT NULL,
                  PRIMARY KEY(kind, tag, item)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS prefs(item INTEGER PRIMARY KEY, voice TEXT NOT NULL, quality TEXT NOT NULL, sub TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS posters(imdb INTEGER PRIMARY KEY, url TEXT NOT NULL, fetched INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);",
         )
@@ -377,6 +378,26 @@ impl Library {
         let _ = db.execute(
             "INSERT INTO details(id, json, fetched) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = ?2, fetched = ?3",
             params![id, json.to_string(), now()],
+        );
+    }
+
+    // ---- what the viewer picks per title ----
+
+    /// The voice (studio), quality and subtitles picked for a title.
+    pub fn pref(&self, item: i64) -> Option<(String, String, String)> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT voice, quality, sub FROM prefs WHERE item = ?1", params![item], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn put_pref(&self, item: i64, voice: &str, quality: &str, sub: &str) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO prefs(item, voice, quality, sub) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(item) DO UPDATE SET voice = ?2, quality = ?3, sub = ?4",
+            params![item, voice, quality, sub],
         );
     }
 

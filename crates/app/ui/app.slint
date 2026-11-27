@@ -166,6 +166,10 @@ export component AppWindow inherits Window {
     in property <bool> player-has-next;
     /// The video's last frame from before, shown until its first comes.
     in property <image> player-still;
+    /// The last jump by the keys (−1 / 1), bumped each time.
+    in-out property <int> player-flash;
+    in-out property <int> player-flash-tick;
+    callback player-frame(int);
     in property <string> player-episode;
     in property <bool> player-still-dim;
     in property <bool> player-has-frame;
@@ -227,8 +231,21 @@ export component AppWindow inherits Window {
             }
             if root.screen == 3 {
                 if e.text == " " { root.player-toggle-pause(); return accept; }
-                if e.text == Key.LeftArrow { root.player-step(-10); return accept; }
-                if e.text == Key.RightArrow { root.player-step(10); return accept; }
+                if e.text == Key.LeftArrow {
+                    root.player-step(-10);
+                    root.player-flash = -1;
+                    root.player-flash-tick += 1;
+                    return accept;
+                }
+                if e.text == Key.RightArrow {
+                    root.player-step(10);
+                    root.player-flash = 1;
+                    root.player-flash-tick += 1;
+                    return accept;
+                }
+                // A frame back or on (paused); held, the keys repeat.
+                if e.text == "," || e.text == "<" || e.text == "б" || e.text == "Б" { root.player-frame(-1); return accept; }
+                if e.text == "." || e.text == ">" || e.text == "ю" || e.text == "Ю" { root.player-frame(1); return accept; }
                 if e.text == Key.UpArrow { root.player-volume(5); return accept; }
                 if e.text == Key.DownArrow { root.player-volume(-5); return accept; }
                 if e.text == "m" || e.text == "M" || e.text == "ь" || e.text == "Ь" { root.player-toggle-mute(); return accept; }
@@ -410,6 +427,8 @@ export component AppWindow inherits Window {
                 pick-quality(i) => { root.player-pick-quality(i); }
                 toggle-fullscreen => { root.player-toggle-fullscreen(); }
                 compact: root.pip;
+                flash: root.player-flash;
+                flash-tick: root.player-flash-tick;
                 still: root.player-still;
                 has-frame: root.player-has-frame;
                 still-dim: root.player-still-dim;
