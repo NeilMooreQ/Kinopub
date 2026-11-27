@@ -7,6 +7,7 @@ mod images;
 mod login;
 mod mpv;
 mod player;
+mod search;
 
 use kinopub_core::{Client, store::CredentialStore};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -21,6 +22,7 @@ pub struct App {
     pub home: RefCell<home::Models>,
     pub detail: RefCell<detail::State>,
     pub player: player::State,
+    pub search: RefCell<search::State>,
 }
 
 thread_local! {
@@ -37,7 +39,7 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?);
     let ui = AppWindow::new()?;
-    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default() });
+    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
         let app = app.clone();
@@ -95,6 +97,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.$set(move |$arg| $f(&app, $arg));
         }};
     }
+    {
+        let app = app.clone();
+        ui.on_pick_tab(move |i| home::pick_tab(&app, i.max(0) as usize));
+    }
+    {
+        let app = app.clone();
+        ui.on_search(move |t| search::edited(&app, &t));
+    }
     wire!(on_player_toggle_pause, player::toggle_pause);
     wire!(on_player_close, player::close);
     wire!(on_player_next, player::next);
@@ -108,6 +118,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     player::attach(&ui);
     if app.client.logged_in() {
         home::load(&app);
+        // KINOPUB_TAB=<n>, KINOPUB_QUERY=<text>: a tab, a search (checks).
+        if let Some(tab) = std::env::var("KINOPUB_TAB").ok().and_then(|s| s.parse::<usize>().ok()) {
+            home::pick_tab(&app, tab);
+        }
+        if let Ok(q) = std::env::var("KINOPUB_QUERY") {
+            home::pick_tab(&app, home::SEARCH);
+            ui.set_query(q.as_str().into());
+            search::edited(&app, &q);
+        }
         // KINOPUB_OPEN=<id>: straight to a title (for checks).
         if let Some(id) = std::env::var("KINOPUB_OPEN").ok().and_then(|s| s.parse().ok()) {
             detail::open(&app, id);

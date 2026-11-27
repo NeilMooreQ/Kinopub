@@ -157,7 +157,81 @@ component HeroBanner inherits Rectangle {
     }
 }
 
-/// Главная: the banner, then the shelves; a bar on top over everything.
+/// «Поиск»: a field, then what was found as a grid of posters.
+component SearchView inherits Rectangle {
+    in property <[Card]> results;
+    in property <string> status;
+    in-out property <string> query;
+    callback edited(string);
+    callback open(int);
+    property <length> step-x: Theme.poster-w + 18px;
+    property <length> step-y: Theme.poster-h + 50px + 22px;
+    property <int> cols: max(1, floor((root.width - 2 * Theme.side + 18px) / self.step-x));
+    public function focus-field() {
+        field.focus();
+    }
+    // The field.
+    Rectangle {
+        x: Theme.side;
+        y: 84px;
+        width: min(720px, parent.width - 2 * Theme.side);
+        height: 52px;
+        border-radius: 14px;
+        background: field.has-focus ? Theme.surface-hover : Theme.surface;
+        border-width: 1px;
+        border-color: field.has-focus ? #ffffff40 : #ffffff14;
+        animate background, border-color { duration: 150ms; }
+        // A magnifier.
+        Path {
+            x: 18px;
+            width: 18px;
+            height: 18px;
+            commands: "M 7.5 1 A 6.5 6.5 0 1 1 7.49 1 Z M 12.5 12.5 L 17 17";
+            stroke: Theme.muted;
+            stroke-width: 2px;
+        }
+        if root.query == "": Text {
+            x: 50px;
+            text: "Фильмы и сериалы";
+            color: Theme.faint;
+            font-size: 17px;
+            vertical-alignment: center;
+            height: parent.height;
+        }
+        field := TextInput {
+            x: 50px;
+            width: parent.width - 66px;
+            height: parent.height;
+            text <=> root.query;
+            color: Theme.text;
+            font-size: 17px;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.edited(self.text); }
+        }
+    }
+    Text {
+        x: Theme.side;
+        y: 150px;
+        text: root.status;
+        color: Theme.muted;
+        font-size: Theme.size-body;
+    }
+    Flickable {
+        y: 180px;
+        height: parent.height - 180px;
+        content-height: ceil(root.results.length / root.cols) * root.step-y + 40px;
+        for c[i] in root.results: PosterCard {
+            x: Theme.side + mod(i, root.cols) * root.step-x;
+            y: 14px + floor(i / root.cols) * root.step-y;
+            card: c;
+            clicked => { root.open(c.id); }
+        }
+    }
+}
+
+/// The app's pages under one bar: Главная, Фильмы, Сериалы, Закладки (a
+/// banner, then shelves) and Поиск.
 export component HomePage inherits Rectangle {
     in property <[Hero]> heroes;
     in property <[Shelf]> shelves;
@@ -165,16 +239,31 @@ export component HomePage inherits Rectangle {
     in property <string> error;
     in-out property <int> hero-index;
     in-out property <length> scroll <=> page.content-y;
+    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Закладки, 4 Поиск.
+    in property <int> tab;
+    in property <[Card]> results;
+    in property <string> search-status;
+    in-out property <string> query;
     callback open(int);
     callback play(int);
     callback retry();
+    callback pick-tab(int);
+    callback search(string);
     background: Theme.bg;
+    changed tab => {
+        if self.tab == 4 {
+            search.focus-field();
+        }
+    }
     page := Flickable {
+        visible: root.tab != 4;
         content-height: col.preferred-height;
         col := VerticalLayout {
             spacing: 26px;
             padding-bottom: 48px;
-            HeroBanner {
+            // No banner (bookmarks): room for the bar.
+            if root.heroes.length == 0: Rectangle { height: 60px; }
+            if root.heroes.length > 0: HeroBanner {
                 height: clamp(root.width * 0.46, 440px, 700px);
                 heroes: root.heroes;
                 current <=> root.hero-index;
@@ -202,16 +291,24 @@ export component HomePage inherits Rectangle {
             }
         }
     }
+    search := SearchView {
+        visible: root.tab == 4;
+        results: root.results;
+        status: root.search-status;
+        query <=> root.query;
+        edited(t) => { root.search(t); }
+        open(id) => { root.open(id); }
+    }
     // The bar: frosted once the page has scrolled under it.
     Rectangle {
         height: 64px;
         y: 0;
-        background: page.content-y < -40px ? #0b0b0fe0 : #0b0b0f00;
+        background: root.tab == 4 || page.content-y < -40px ? #0b0b0fe0 : #0b0b0f00;
         animate background { duration: 250ms; }
         HorizontalLayout {
             padding-left: Theme.side;
             padding-right: Theme.side;
-            spacing: 28px;
+            spacing: 22px;
             Text {
                 text: "kinopub";
                 color: Theme.text;
@@ -220,18 +317,25 @@ export component HomePage inherits Rectangle {
                 vertical-alignment: center;
             }
             Rectangle { width: 12px; }
-            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Поиск"]: Rectangle {
+            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Закладки", "Поиск"]: Rectangle {
                 width: tt.preferred-width + 24px;
                 height: 34px;
                 y: (64px - 34px) / 2;
                 border-radius: 17px;
-                background: i == 0 ? Theme.glass-hover : transparent;
+                background: i == root.tab ? Theme.glass-hover : (ta.has-hover ? Theme.glass : transparent);
+                animate background { duration: 150ms; }
                 tt := Text {
                     text: tab;
-                    color: i == 0 ? Theme.text : Theme.muted;
+                    color: i == root.tab || ta.has-hover ? Theme.text : Theme.muted;
                     font-size: Theme.size-body;
                     font-weight: 600;
                 }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.pick-tab(i); }
+                }
+                accessible-role: AccessibleRole.tab;
+                accessible-label: tab;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {

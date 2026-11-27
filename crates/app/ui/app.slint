@@ -32,6 +32,12 @@ export component AppWindow inherits Window {
     in property <string> home-error;
     in-out property <int> hero-index;
     in-out property <length> home-scroll;
+    in property <int> tab;
+    in property <[Card]> results;
+    in property <string> search-status;
+    in-out property <string> query;
+    callback pick-tab(int);
+    callback search(string);
     callback open-item(int);
     callback play-item(int);
     callback home-retry();
@@ -112,6 +118,12 @@ export component AppWindow inherits Window {
         error: root.home-error;
         hero-index <=> root.hero-index;
         scroll <=> root.home-scroll;
+        tab: root.tab;
+        results: root.results;
+        search-status: root.search-status;
+        query <=> root.query;
+        pick-tab(i) => { root.pick-tab(i); }
+        search(t) => { root.search(t); }
         open(id) => { root.open-item(id); }
         play(id) => { root.play-item(id); }
         retry => { root.home-retry(); }
