@@ -234,6 +234,8 @@ export component PlayerPage inherits Rectangle {
     /// Small (picture in picture): the picture, play and the way back; the
     /// picture drags the window.
     in property <bool> compact;
+    /// Room at the top right for the window's buttons.
+    in property <length> top-room;
     callback pip();
     callback drag-by(length, length);
     callback dropped();
@@ -374,7 +376,7 @@ export component PlayerPage inherits Rectangle {
         volume-box := Rectangle {
             visible: !root.compact;
             x: parent.width - self.width - 24px;
-            y: 22px;
+            y: 22px + root.top-room;
             width: 190px;
             height: 40px;
             border-radius: 20px;

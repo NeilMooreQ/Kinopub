@@ -35,22 +35,51 @@ pub fn imdb_id(n: i64) -> String {
 
 const UA: &str = "KinopubDesktop/0.1 (personal app)";
 
-/// The extras of a title (blocking): kept ones, or fetched and kept.
-pub fn get(imdb: i64, series: bool) -> Option<Extras> {
+/// Titles' extras seen this run (pages opened again show them at once).
+static MEMORY: std::sync::Mutex<Option<std::collections::HashMap<i64, Extras>>> = std::sync::Mutex::new(None);
+
+fn file_of(imdb: i64) -> std::path::PathBuf {
+    crate::data_dir().join("extras").join(format!("{}.v2.json", imdb_id(imdb)))
+}
+
+/// The extras known without asking anyone: this run's, or on disk (a month).
+pub fn kept(imdb: i64) -> Option<Extras> {
     if imdb <= 0 {
         return None;
     }
-    let id = imdb_id(imdb);
-    // v2: IMDb's credits (older files had Wikidata's).
-    let file = crate::data_dir().join("extras").join(format!("{id}.v2.json"));
+    if let Some(e) = MEMORY.lock().unwrap().as_ref().and_then(|m| m.get(&imdb)) {
+        return Some(e.clone());
+    }
+    let file = file_of(imdb);
     let fresh = std::fs::metadata(&file)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age < Duration::from_secs(30 * 24 * 3600));
-    if fresh && let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+    let e: Extras = fresh.then(|| std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok())).flatten()?;
+    remember(imdb, &e);
+    Some(e)
+}
+
+fn remember(imdb: i64, e: &Extras) {
+    let mut m = MEMORY.lock().unwrap();
+    let m = m.get_or_insert_with(Default::default);
+    if m.len() > 300 {
+        m.clear();
+    }
+    m.insert(imdb, e.clone());
+}
+
+/// The extras of a title (blocking): kept ones, or fetched and kept.
+pub fn get(imdb: i64, series: bool) -> Option<Extras> {
+    if imdb <= 0 {
+        return None;
+    }
+    if let Some(e) = kept(imdb) {
         return Some(e);
     }
+    let id = imdb_id(imdb);
+    let file = file_of(imdb);
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into();
     let mut e = Extras::default();
     // Cinemeta: the logo, the background, awards, writers.
@@ -75,6 +104,7 @@ pub fn get(imdb: i64, series: bool) -> Option<Extras> {
             kinopub_core::cache::write_whole(&file, &json);
         }
     }
+    remember(imdb, &e);
     Some(e)
 }
 

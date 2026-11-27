@@ -318,6 +318,9 @@ export component DetailPage inherits Rectangle {
     /// the right); `leaving`: it goes out the same way, back to home.
     in property <int> nav;
     in property <bool> leaving;
+    /// The window's buttons in the top right; the page's top drags the window.
+    in property <length> caption-room;
+    callback drag();
     property <bool> entered;
     property <bool> on: root.entered && !root.leaving;
     changed nav => { root.entered = false; }
@@ -378,7 +381,7 @@ export component DetailPage inherits Rectangle {
                     }
                     if root.trailer-shown: Rectangle {
                         x: parent.width - Theme.side - self.width;
-                        y: 18px;
+                        y: 46px;
                         width: 36px;
                         height: 36px;
                         border-radius: self.height / 2;
@@ -399,7 +402,7 @@ export component DetailPage inherits Rectangle {
                         accessible-role: button;
                         accessible-label: root.trailer-muted ? "Включить звук" : "Выключить звук";
                     }
-                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1ed0 18%, #1c1c1e00 52%); }
+                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1ed0 20%, #1c1c1e00 52%); }
                     Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
                     head := VerticalLayout {
                         x: Theme.side;
@@ -846,6 +849,17 @@ export component DetailPage inherits Rectangle {
         }
     }
     // Back, over everything.
+    // The top drags the window (not while the player's controls are there).
+    if !root.playing || page.content-y < -(root.grow - 72px): TouchArea {
+        y: 0;
+        height: 56px;
+        width: root.width - root.caption-room;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag();
+            }
+        }
+    }
     // A strip under the back button once the head has scrolled away.
     Rectangle {
         height: 72px;

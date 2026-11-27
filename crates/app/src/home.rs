@@ -119,6 +119,8 @@ struct HeroData {
     note: String,
     plot: String,
     art: String,
+    imdb: i64,
+    series: bool,
 }
 
 /// The top bar's tab: a page (loaded the first time), or search.
@@ -127,6 +129,7 @@ pub fn pick_tab(app: &Rc<App>, tab: usize) {
     crate::player::stop_trailer(app);
     ui.set_tab(tab as i32);
     if tab == SEARCH {
+        crate::search::load_facets(app);
         return;
     }
     app.home.borrow_mut().tab = tab;
@@ -419,7 +422,10 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
             plot: h.plot.into(),
             art: Default::default(),
             loaded: false,
+            logo: Default::default(),
+            has_logo: false,
         });
+        hero_logo(app, tab, generation, i, h.imdb, h.series);
         let weak = app.ui.clone();
         app.images.load(&h.art, 1920, move |px| {
             on_ui(&weak, move |_| {
@@ -440,6 +446,50 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
             })
         });
     }
+}
+
+/// The banner's title as its logo, when the open databases have one.
+fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, imdb: i64, series: bool) {
+    if imdb <= 0 || !crate::settings::get().extras {
+        return;
+    }
+    let put = move |logo: String| {
+        with_app(|app| {
+            let weak = app.ui.clone();
+            app.images.load(&logo, 900, move |px| {
+                on_ui(&weak, move |_| {
+                    with_app(|app| {
+                        let m = app.home.borrow();
+                        let p = &m.pages[tab];
+                        if p.generation != generation {
+                            return;
+                        }
+                        if let Some(model) = &p.heroes
+                            && let Some(mut row) = model.row_data(i)
+                        {
+                            row.logo = slint::Image::from_rgba8(px);
+                            row.has_logo = true;
+                            model.set_row_data(i, row);
+                        }
+                    })
+                })
+            });
+        })
+    };
+    // Known: at once; else asked in the background.
+    if let Some(e) = crate::extras::kept(imdb) {
+        if !e.logo.is_empty() {
+            put(e.logo);
+        }
+        return;
+    }
+    let weak = app.ui.clone();
+    std::thread::spawn(move || {
+        let Some(e) = crate::extras::get(imdb, series) else { return };
+        if !e.logo.is_empty() {
+            on_ui(&weak, move |_| put(e.logo));
+        }
+    });
 }
 
 /// A shelf's cards: kept ones first (`done` false), then fresh ones, which
@@ -670,6 +720,8 @@ fn hero(i: &Item, place: usize) -> HeroData {
         info,
         plot: i.plot.clone(),
         art: i.posters.wide.clone(),
+        imdb: i.imdb,
+        series: i.is_series(),
         badge: badge.into(),
         note: format!("№{} {what} сейчас на kino.pub", place + 1),
     }

@@ -67,12 +67,55 @@ pub fn trim(v: &serde_json::Value) -> serde_json::Value {
 }
 
 impl Library {
+    /// The library at `path`; a damaged one is set aside (renamed
+    /// `*.broken-<time>`) and what can be read of it moves into a new one:
+    /// the viewer's own (progress, folders, the outbox, title pages, posters)
+    /// — the catalog comes again from kino.pub.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let db = Connection::open(path).map_err(db_err)?;
+        if !Self::sound(&db) {
+            drop(db);
+            return Self::rebuild(path);
+        }
         Self::init(db)
+    }
+
+    /// The file reads through (a quick look at every page; ~1 s for the
+    /// whole catalog).
+    fn sound(db: &Connection) -> bool {
+        db.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)).map_or(true, |s| s == "ok")
+    }
+
+    fn rebuild(path: &Path) -> Result<Self> {
+        let stamp = now();
+        let aside = |ext: &str| {
+            let from = path.with_extension(ext);
+            let to = path.with_extension(format!("broken-{stamp}.{ext}"));
+            if from.exists() {
+                let _ = std::fs::rename(&from, &to);
+            }
+            to
+        };
+        let old = aside("db");
+        aside("db-wal");
+        aside("db-shm");
+        eprintln!("library: damaged, set aside as {}; rebuilding", old.display());
+        let fresh = Self::init(Connection::open(path).map_err(db_err)?)?;
+        {
+            let db = fresh.db.lock().unwrap();
+            if db.execute("ATTACH DATABASE ?1 AS old", params![old.to_string_lossy()]).is_ok() {
+                for t in ["progress", "folders", "folder_items", "outbox", "details", "posters"] {
+                    if let Err(e) = db.execute(&format!("INSERT OR IGNORE INTO main.{t} SELECT * FROM old.{t}"), []) {
+                        eprintln!("library: {t} not saved: {e}");
+                    }
+                }
+                let _ = db.execute("DETACH DATABASE old", []);
+            }
+        }
+        Ok(fresh)
     }
 
     /// A library in memory (tests).
@@ -182,6 +225,104 @@ impl Library {
             }
         }
         out
+    }
+
+    /// Titles by name (optional) and by what they are: kinds, a genre, a
+    /// country, years, the least IMDb rating; in `sort`'s order (by name:
+    /// title matches first, then the people's).
+    pub fn find(&self, text: &str, f: &Filter, limit: usize) -> Vec<Item> {
+        let query = fts_query(text);
+        let mut wh: Vec<String> = Vec::new();
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        let arg = |v: rusqlite::types::Value, args: &mut Vec<rusqlite::types::Value>| {
+            args.push(v);
+            format!("?{}", args.len())
+        };
+        if !f.kinds.is_empty() {
+            let marks: Vec<String> = f.kinds.iter().map(|k| arg(k.clone().into(), &mut args)).collect();
+            wh.push(format!("items.kind IN ({})", marks.join(", ")));
+        }
+        if !f.genre.is_empty() {
+            let m = arg(f.genre.clone().into(), &mut args);
+            wh.push(format!("EXISTS (SELECT 1 FROM json_each(items.json, '$.genres') WHERE json_extract(value, '$.title') = {m})"));
+        }
+        if !f.country.is_empty() {
+            let m = arg(f.country.clone().into(), &mut args);
+            wh.push(format!("EXISTS (SELECT 1 FROM json_each(items.json, '$.countries') WHERE json_extract(value, '$.title') = {m})"));
+        }
+        if f.year_from > 0 {
+            let m = arg(i64::from(f.year_from).into(), &mut args);
+            wh.push(format!("items.year >= {m}"));
+        }
+        if f.year_to > 0 {
+            let m = arg(i64::from(f.year_to).into(), &mut args);
+            wh.push(format!("items.year <= {m}"));
+        }
+        if f.min_rating > 0. {
+            let m = arg(f64::from(f.min_rating).into(), &mut args);
+            wh.push(format!("items.rating >= {m}"));
+        }
+        let order = match f.sort {
+            Sort::Rating => "items.rating DESC NULLS LAST, items.views DESC",
+            Sort::Year => "items.year DESC NULLS LAST, items.views DESC",
+            Sort::Updated => "items.updated DESC",
+            Sort::Popular | Sort::Relevance => "items.views DESC NULLS LAST",
+        };
+        let db = self.db.lock().unwrap();
+        let mut out = vec![];
+        let mut seen = std::collections::HashSet::new();
+        let mut run = |sql: String, args: &[rusqlite::types::Value], out: &mut Vec<Item>| {
+            let Ok(mut st) = db.prepare(&sql) else { return };
+            let Ok(rows) = st.query_map(rusqlite::params_from_iter(args.iter()), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else {
+                return;
+            };
+            for (id, json) in rows.flatten() {
+                if out.len() < limit
+                    && seen.insert(id)
+                    && let Ok(item) = serde_json::from_str(&json)
+                {
+                    out.push(item);
+                }
+            }
+        };
+        let limit_sql = format!(" LIMIT {limit}");
+        if query.is_empty() {
+            let cond = if wh.is_empty() { String::new() } else { format!(" WHERE {}", wh.join(" AND ")) };
+            run(format!("SELECT items.id, items.json FROM items{cond} ORDER BY {order}{limit_sql}"), &args, &mut out);
+            return out;
+        }
+        // By name: the name's matches first (with relevance), then anyone's.
+        let phases = if f.sort == Sort::Relevance { vec![format!("title : ({query})"), query] } else { vec![query] };
+        for q in phases {
+            let mut a = args.clone();
+            a.push(q.into());
+            let m = format!("?{}", a.len());
+            let mut cond = wh.clone();
+            cond.push(format!("items_fts MATCH {m}"));
+            run(
+                format!(
+                    "SELECT items.id, items.json FROM items_fts JOIN items ON items.id = items_fts.rowid WHERE {} ORDER BY {order}{limit_sql}",
+                    cond.join(" AND ")
+                ),
+                &a,
+                &mut out,
+            );
+        }
+        out
+    }
+
+    /// The genres and the countries in the catalog, the most common first.
+    pub fn facets(&self) -> (Vec<String>, Vec<String>) {
+        let db = self.db.lock().unwrap();
+        let list = |key: &str| -> Vec<String> {
+            let sql = format!(
+                "SELECT json_extract(value, '$.title') AS t, count(*) AS n FROM items, json_each(items.json, '$.{key}')
+                 WHERE t IS NOT NULL AND t != '' GROUP BY t ORDER BY n DESC LIMIT 80"
+            );
+            let Ok(mut st) = db.prepare(&sql) else { return vec![] };
+            st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        };
+        (list("genres"), list("countries"))
     }
 
     /// The newest of a kind (by kino.pub's update time).
@@ -421,6 +562,50 @@ fn like_prefix(query: &[(&str, String)]) -> String {
 }
 
 /// Words as FTS5 prefixes, quoted (no operators from the text).
+/// What a search keeps (`Library::find`; `accepts` for kino.pub's own
+/// answers).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Filter {
+    /// kino.pub's types («movie», «serial», …); empty: all.
+    pub kinds: Vec<String>,
+    pub genre: String,
+    pub country: String,
+    /// Years, inclusive; 0: open.
+    pub year_from: i32,
+    pub year_to: i32,
+    /// The least IMDb rating; 0: any.
+    pub min_rating: f32,
+    pub sort: Sort,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    /// By name: the name's matches first; without a name: the popular.
+    #[default]
+    Relevance,
+    Popular,
+    Rating,
+    Year,
+    /// Recently added or updated on kino.pub.
+    Updated,
+}
+
+impl Filter {
+    /// Nothing but a name (or nothing at all).
+    pub fn is_open(&self) -> bool {
+        *self == Filter { sort: self.sort, ..Default::default() }
+    }
+
+    pub fn accepts(&self, i: &Item) -> bool {
+        (self.kinds.is_empty() || self.kinds.iter().any(|k| *k == i.kind))
+            && (self.genre.is_empty() || i.genres.iter().any(|g| g.title == self.genre))
+            && (self.country.is_empty() || i.countries.iter().any(|c| c.title == self.country))
+            && (self.year_from == 0 || i.year >= self.year_from)
+            && (self.year_to == 0 || i.year <= self.year_to)
+            && (self.min_rating <= 0. || i.imdb_rating.is_some_and(|r| r >= self.min_rating))
+    }
+}
+
 fn fts_query(text: &str) -> String {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

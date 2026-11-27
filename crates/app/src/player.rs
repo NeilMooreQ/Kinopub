@@ -388,6 +388,16 @@ fn fps_note(draw: std::time::Duration) {
     }
 }
 
+impl State {
+    /// The picture's shown size (0 until known).
+    pub fn video_w(&self) -> f32 {
+        self.video_w.get()
+    }
+    pub fn video_h(&self) -> f32 {
+        self.video_h.get()
+    }
+}
+
 /// The video's texture size, px, in the picture's own shape: fitted into
 /// the window for the player; as wide as the window for a trailer (the
 /// banner crops it to fill). Never past 1920 wide: lighter.
@@ -1022,6 +1032,7 @@ pub fn toggle_fullscreen(app: &Rc<App>) {
     crate::pip::leave(app);
     if let Some(ui) = app.ui.upgrade() {
         let on = !ui.get_player_fullscreen();
+        crate::chrome::set_bare(on);
         ui.window().set_fullscreen(on);
         ui.set_player_fullscreen(on);
     }
@@ -1038,6 +1049,7 @@ pub fn close(app: &Rc<App>) {
     app.player.now.borrow_mut().take();
     if let Some(ui) = app.ui.upgrade() {
         if ui.get_player_fullscreen() {
+            crate::chrome::set_bare(false);
             ui.window().set_fullscreen(false);
             ui.set_player_fullscreen(false);
         }

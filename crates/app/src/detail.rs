@@ -627,6 +627,11 @@ fn extras(app: &Rc<App>, generation: u64, item: &Item) {
         return;
     }
     let (imdb, series, directors) = (item.imdb, item.is_series(), item.director.clone());
+    // Seen before: at once, no blink from kino.pub's list to IMDb's.
+    if let Some(e) = crate::extras::kept(imdb) {
+        show_extras(app, generation, e, &directors);
+        return;
+    }
     let weak = app.ui.clone();
     std::thread::spawn(move || {
         let Some(e) = crate::extras::get(imdb, series) else { return };

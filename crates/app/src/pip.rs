@@ -33,13 +33,22 @@ fn enter(app: &Rc<App>, ui: &AppWindow) {
     app.pip.was.set(Some((w.position(), w.size())));
     ui.set_detail_scroll(0.);
     ui.set_pip(true);
+    crate::chrome::set_bare(true);
     // A moment for the window to drop its minimum size (and its frame).
     let weak = ui.as_weak();
     slint::Timer::single_shot(Duration::from_millis(60), move || {
         let Some(ui) = weak.upgrade() else { return };
         let w = ui.window();
         let k = w.scale_factor();
-        let size = PhysicalSize::new((WIDTH * k) as u32, (HEIGHT * k) as u32);
+        // The film's own shape (16:9 until known), 480 px on its long side.
+        let aspect = crate::with_app_ret(|app| {
+            let (w, h) = (app.player.video_w(), app.player.video_h());
+            if w > 0. && h > 0. { w / h } else { WIDTH / HEIGHT }
+        })
+        .unwrap_or(WIDTH / HEIGHT)
+        .clamp(0.5, 3.);
+        let (pw, ph) = if aspect >= 1. { (WIDTH, WIDTH / aspect) } else { (HEIGHT * aspect * 1.4, HEIGHT * 1.4) };
+        let size = PhysicalSize::new((pw * k) as u32, (ph * k) as u32);
         // The bottom right corner of the screen it was on.
         let work = work_area(w.position(), w.size());
         w.set_size(size);
@@ -57,6 +66,7 @@ pub fn leave(app: &Rc<App>) {
     }
     app.pip.settle.stop();
     ui.set_pip(false);
+    crate::chrome::set_bare(false);
     if let Some((pos, size)) = app.pip.was.take() {
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(60), move || {

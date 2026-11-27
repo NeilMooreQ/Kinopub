@@ -158,7 +158,7 @@ component HeroBanner inherits Rectangle {
     }
     // Shades: the text reads on the left, the page flows on at the bottom.
     Rectangle { background: @linear-gradient(90deg, #000000b0 0%, #00000050 30%, #00000000 55%); }
-    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1e00 30%); }
+    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1e00 32%); }
     Rectangle { background: @linear-gradient(180deg, #00000080 0%, #00000000 18%); }
     if root.heroes.length > 0: VerticalLayout {
         x: Theme.side + 24px;
@@ -181,7 +181,18 @@ component HeroBanner inherits Rectangle {
                 }
             }
         }
-        Text {
+        if root.heroes[root.current].has-logo: HorizontalLayout {
+            alignment: start;
+            Image {
+                source: root.heroes[root.current].logo;
+                height: min(130px, 380px * self.source.height / max(1, self.source.width));
+                width: self.height * self.source.width / max(1, self.source.height);
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: root.heroes[root.current].title;
+            }
+        }
+        if !root.heroes[root.current].has-logo: Text {
             text: root.heroes[root.current].title;
             color: Theme.text;
             font-size: Theme.size-hero;
@@ -318,12 +329,99 @@ component HeroBanner inherits Rectangle {
 }
 
 /// «Поиск»: a field, then what was found as a grid of posters.
+/// A filter of the search: a pill showing the choice, ▾ opens its list;
+/// `on`: something other than «any» is chosen.
+component FilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    in property <bool> open;
+    callback clicked();
+    height: 32px;
+    width: row.preferred-width + 26px;
+    border-radius: self.height / 2;
+    background: root.on ? Theme.primary : (ta.has-hover || root.open ? Theme.glass-hover : Theme.glass);
+    animate background { duration: 150ms; }
+    row := HorizontalLayout {
+        x: 13px;
+        width: self.preferred-width;
+        spacing: 6px;
+        Text {
+            text: root.label;
+            color: root.on ? Theme.on-primary : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 8px;
+                height: 5px;
+                commands: "M 1 1 L 4 4 L 7 1";
+                stroke: root.on ? Theme.on-primary : Theme.muted;
+                stroke-width: 1.6px;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.label;
+}
+
+/// A kind of title: a pill, white when chosen.
+component KindPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 32px;
+    width: t.preferred-width + 28px;
+    border-radius: self.height / 2;
+    background: root.on ? Theme.primary : (ta.has-hover ? Theme.glass-hover : transparent);
+    animate background { duration: 150ms; }
+    t := Text {
+        text: root.label;
+        color: root.on ? Theme.on-primary : Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.label;
+}
+
 component SearchView inherits Rectangle {
     in property <[Card]> results;
     in property <string> status;
     in-out property <string> query;
     callback edited(string);
     callback open(int);
+    /// The filters (indexes into the lists below; 0 «any»): what kind, a
+    /// genre, a country, years, the least rating, the order.
+    in-out property <int> kind;
+    in-out property <int> genre;
+    in-out property <int> country;
+    in-out property <int> years;
+    in-out property <int> rating;
+    in-out property <int> sort;
+    in property <[string]> genres;
+    in property <[string]> countries;
+    callback filter();
+    property <[string]> kinds: ["Всё", "Фильмы", "Сериалы", "Документальное", "ТВ-шоу", "Концерты"];
+    property <[string]> years-list: ["Любые годы", "2020-е", "2010-е", "2000-е", "1990-е", "Раньше"];
+    property <[string]> rating-list: ["Любой рейтинг", "IMDb 6+", "IMDb 7+", "IMDb 8+"];
+    property <[string]> sort-list: ["По совпадению", "Популярные", "По рейтингу", "Новые по году", "Недавно добавленные"];
+    /// The open list: 1 genre, 2 country, 3 years, 4 rating, 5 order.
+    property <int> menu;
+    property <length> menu-x;
+    property <[string]> menu-items: root.menu == 1 ? root.genres : root.menu == 2 ? root.countries : root.menu == 3 ? root.years-list : root.menu == 4 ? root.rating-list : root.sort-list;
+    property <int> menu-at: root.menu == 1 ? root.genre : root.menu == 2 ? root.country : root.menu == 3 ? root.years : root.menu == 4 ? root.rating : root.sort;
+    property <bool> any: root.kind != 0 || root.genre != 0 || root.country != 0 || root.years != 0 || root.rating != 0 || root.sort != 0;
     property <length> step-x: Theme.poster-w + 18px;
     property <length> step-y: Theme.poster-h + 50px + 22px;
     property <int> cols: max(1, floor((root.width - 2 * Theme.side + 18px) / self.step-x));
@@ -352,7 +450,7 @@ component SearchView inherits Rectangle {
         }
         if root.query == "": Text {
             x: 50px;
-            text: "Фильмы и сериалы";
+            text: "Название, актёр или режиссёр";
             color: Theme.faint;
             font-size: 17px;
             vertical-alignment: center;
@@ -370,16 +468,98 @@ component SearchView inherits Rectangle {
             edited => { root.edited(self.text); }
         }
     }
+    // What kind.
+    HorizontalLayout {
+        x: Theme.side;
+        y: 148px;
+        width: self.preferred-width;
+        height: 32px;
+        spacing: 4px;
+        for k[i] in root.kinds: KindPill {
+            label: k;
+            on: root.kind == i;
+            clicked => {
+                root.kind = i;
+                root.filter();
+            }
+        }
+    }
+    // Genre, country, years, rating, order; and back to «any».
+    chips := HorizontalLayout {
+        x: Theme.side;
+        y: 190px;
+        width: self.preferred-width;
+        height: 32px;
+        spacing: 8px;
+        c1 := FilterChip {
+            label: root.genre == 0 ? "Жанр" : root.genres[root.genre];
+            on: root.genre != 0;
+            open: root.menu == 1;
+            clicked => {
+                root.menu-x = self.x;
+                root.menu = root.menu == 1 ? 0 : 1;
+            }
+        }
+        c2 := FilterChip {
+            label: root.country == 0 ? "Страна" : root.countries[root.country];
+            on: root.country != 0;
+            open: root.menu == 2;
+            clicked => {
+                root.menu-x = self.x;
+                root.menu = root.menu == 2 ? 0 : 2;
+            }
+        }
+        c3 := FilterChip {
+            label: root.years == 0 ? "Годы" : root.years-list[root.years];
+            on: root.years != 0;
+            open: root.menu == 3;
+            clicked => {
+                root.menu-x = self.x;
+                root.menu = root.menu == 3 ? 0 : 3;
+            }
+        }
+        c4 := FilterChip {
+            label: root.rating == 0 ? "Рейтинг" : root.rating-list[root.rating];
+            on: root.rating != 0;
+            open: root.menu == 4;
+            clicked => {
+                root.menu-x = self.x;
+                root.menu = root.menu == 4 ? 0 : 4;
+            }
+        }
+        c5 := FilterChip {
+            label: root.sort-list[root.sort];
+            on: root.sort != 0;
+            open: root.menu == 5;
+            clicked => {
+                root.menu-x = self.x;
+                root.menu = root.menu == 5 ? 0 : 5;
+            }
+        }
+        if root.any: KindPill {
+            label: "Сбросить";
+            clicked => {
+                root.kind = 0;
+                root.genre = 0;
+                root.country = 0;
+                root.years = 0;
+                root.rating = 0;
+                root.sort = 0;
+                root.menu = 0;
+                root.filter();
+            }
+        }
+    }
     Text {
         x: Theme.side;
-        y: 150px;
+        y: 236px;
         text: root.status;
         color: Theme.muted;
         font-size: Theme.size-body;
     }
     grid := Flickable {
-        y: 180px;
-        height: parent.height - 180px;
+        y: 262px;
+        height: parent.height - 262px;
         content-height: ceil(root.results.length / root.cols) * root.step-y + 40px;
         interactive: false;
         animate content-y { duration: 180ms; easing: ease-out; }
@@ -393,6 +573,62 @@ component SearchView inherits Rectangle {
                 y: 14px + floor(i / root.cols) * root.step-y;
                 card: c;
                 clicked => { root.open(c.id); }
+            }
+        }
+    }
+    // The open list (a click outside closes it).
+    if root.menu != 0: TouchArea {
+        clicked => { root.menu = 0; }
+    }
+    if root.menu != 0: Rectangle {
+        x: Theme.side + root.menu-x;
+        y: 190px + 32px + 6px;
+        width: 240px;
+        height: min(360px, ml.preferred-height + 12px);
+        border-radius: 14px;
+        background: #2c2c2ef8;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000090;
+        clip: true;
+        Flickable {
+            y: 6px;
+            height: parent.height - 12px;
+            content-height: ml.preferred-height;
+            ml := VerticalLayout {
+                height: self.preferred-height;
+                for it[i] in root.menu-items: Rectangle {
+                    height: 34px;
+                    background: ita.has-hover ? #ffffff14 : transparent;
+                    Text {
+                        x: 34px;
+                        width: parent.width - 44px;
+                        text: it;
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if i == root.menu-at: Path {
+                        x: 12px;
+                        width: 12px;
+                        height: 10px;
+                        commands: "M 1 5 L 4.5 8.5 L 11 1";
+                        stroke: Theme.text;
+                        stroke-width: 1.8px;
+                    }
+                    ita := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if root.menu == 1 { root.genre = i; }
+                            if root.menu == 2 { root.country = i; }
+                            if root.menu == 3 { root.years = i; }
+                            if root.menu == 4 { root.rating = i; }
+                            if root.menu == 5 { root.sort = i; }
+                            root.menu = 0;
+                            root.filter();
+                        }
+                    }
+                }
             }
         }
     }
@@ -413,6 +649,16 @@ export component HomePage inherits Rectangle {
     in property <string> search-status;
     in property <string> library-status;
     in-out property <string> query;
+    in-out property <int> search-kind;
+    in-out property <int> search-genre;
+    in-out property <int> search-country;
+    in-out property <int> search-years;
+    in-out property <int> search-rating;
+    in-out property <int> search-sort;
+    in property <[string]> search-genres;
+    in property <[string]> search-countries;
+    callback search-filter();
+
     callback open(int);
     callback play(int);
     callback retry();
@@ -429,6 +675,10 @@ export component HomePage inherits Rectangle {
     /// A big card's trailer (the title, 0 none): then not the banner's.
     in property <int> card-trailer;
     callback card-hover(int, bool);
+    /// Room at the bar's right end for the window's buttons; the bar's
+    /// empty places drag the window.
+    in property <length> caption-room;
+    callback drag();
     /// The banner's height (Rust fits the trailer to it).
     out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
     property <bool> trailer-shown: root.trailer && root.card-trailer == 0 && root.tab != 4 && page.content-y > -6px;
@@ -496,9 +746,20 @@ export component HomePage inherits Rectangle {
     search := SearchView {
         visible: root.tab == 4;
         results: root.results;
-        status: root.query == "" ? root.library-status : root.search-status;
+        // No name and no filters: how the library is; else the search's word.
+        status: root.query == "" && root.search-kind == 0 && root.search-genre == 0 && root.search-country == 0
+            && root.search-years == 0 && root.search-rating == 0 && root.search-sort == 0 ? root.library-status : root.search-status;
         query <=> root.query;
         edited(t) => { root.search(t); }
+        kind <=> root.search-kind;
+        genre <=> root.search-genre;
+        country <=> root.search-country;
+        years <=> root.search-years;
+        rating <=> root.search-rating;
+        sort <=> root.search-sort;
+        genres: root.search-genres;
+        countries: root.search-countries;
+        filter => { root.search-filter(); }
         open(id) => { root.open(id); }
     }
     // The bar: frosted once the page has scrolled under it.
@@ -507,9 +768,16 @@ export component HomePage inherits Rectangle {
         y: 0;
         background: root.tab == 4 || page.content-y < -40px ? #0b0b0fe0 : #0b0b0f00;
         animate background { duration: 250ms; }
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.drag();
+                }
+            }
+        }
         HorizontalLayout {
             padding-left: Theme.side;
-            padding-right: Theme.side;
+            padding-right: Theme.side + max(0, root.caption-room - Theme.side + 8px);
             spacing: 22px;
             Text {
                 text: "kinopub";

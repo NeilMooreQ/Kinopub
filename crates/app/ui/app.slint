@@ -16,8 +16,16 @@ export component AppWindow inherits Window {
     min-height: root.pip ? 112px : 600px;
     /// Picture in picture: a small frameless video over other windows.
     in-out property <bool> pip;
-    no-frame: root.pip;
     always-on-top: root.pip;
+    /// No title bar: the window's buttons over the page's top right corner
+    /// (Windows handles them: `chrome.rs`); the one under the pointer
+    /// (1 minimize, 2 maximize, 3 close), pressed (`maximized`: the window's
+    /// own). None in full
+    /// screen and picture in picture. The pages' bars drag the window.
+    in property <int> caption-hot;
+    in property <bool> caption-pressed;
+    out property <length> caption-room: root.pip || root.player-fullscreen ? 0 : 3 * 46px;
+    callback bar-pressed();
     callback pip-toggle();
     callback pip-drag(length, length);
     callback pip-dropped();
@@ -59,6 +67,17 @@ export component AppWindow inherits Window {
     /// The big card whose trailer plays (0 none), and the pointer on one.
     in property <int> card-trailer;
     callback card-hover(int, bool);
+    // Search's filters (see SearchView).
+    in-out property <int> search-kind;
+    in-out property <int> search-genre;
+    in-out property <int> search-country;
+    in-out property <int> search-years;
+    in-out property <int> search-rating;
+    in-out property <int> search-sort;
+    in property <[string]> search-genres;
+    in property <[string]> search-countries;
+    callback search-filter();
+
     // «Настройки».
     in-out property <bool> settings-open;
     in-out property <bool> set-anonymous;
@@ -211,6 +230,15 @@ export component AppWindow inherits Window {
         failed: root.login-failed;
         retry => { root.login-retry(); }
     }
+    if root.screen == 0: TouchArea {
+        height: 48px;
+        y: 0;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.bar-pressed();
+            }
+        }
+    }
     /// Page transitions: a title page coming in (bumped by Rust) or going
     /// back; home shows under it meanwhile (not after: lighter).
     in property <int> detail-nav;
@@ -251,6 +279,17 @@ export component AppWindow inherits Window {
         trailer-mute => { root.trailer-mute(); }
         card-trailer: root.card-trailer;
         card-hover(id, on) => { root.card-hover(id, on); }
+        caption-room: root.caption-room;
+        drag => { root.bar-pressed(); }
+        search-kind <=> root.search-kind;
+        search-genre <=> root.search-genre;
+        search-country <=> root.search-country;
+        search-years <=> root.search-years;
+        search-rating <=> root.search-rating;
+        search-sort <=> root.search-sort;
+        search-genres: root.search-genres;
+        search-countries: root.search-countries;
+        search-filter => { root.search-filter(); }
 
         search(t) => { root.search(t); }
         open(id) => { root.open-item(id); }
@@ -263,6 +302,8 @@ export component AppWindow inherits Window {
     if root.screen >= 2: DetailPage {
         visible: root.screen >= 2;
         playing: root.screen == 3;
+        caption-room: root.caption-room;
+        drag => { root.bar-pressed(); }
         nav: root.detail-nav;
         leaving: root.detail-leaving;
         grow: root.player-grow;
@@ -329,6 +370,7 @@ export component AppWindow inherits Window {
             pick-quality(i) => { root.player-pick-quality(i); }
             toggle-fullscreen => { root.player-toggle-fullscreen(); }
             compact: root.pip;
+            top-room: root.caption-room > 0 ? 32px : 0;
             pip => { root.pip-toggle(); }
             drag-by(dx, dy) => { root.pip-drag(dx, dy); }
             dropped => { root.pip-dropped(); }
@@ -351,5 +393,32 @@ export component AppWindow inherits Window {
         clear => { root.settings-clear(); }
         sync => { root.settings-sync(); }
         logout => { root.settings-logout(); }
+    }
+    // The window's buttons (drawn; Windows handles them).
+    if root.caption-room > 0: HorizontalLayout {
+        x: root.width - self.width;
+        y: 0;
+        width: root.caption-room;
+        height: 32px;
+        for b[i] in [1, 2, 3]: Rectangle {
+            width: 46px;
+            background: root.caption-hot != b ? transparent
+                : b == 3 ? (root.caption-pressed ? #c42b1ccc : #c42b1c)
+                : (root.caption-pressed ? #ffffff10 : #ffffff1c);
+            animate background { duration: 90ms; }
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                commands: b == 1 ? "M 0 5 L 10 5"
+                    : b == 3 ? "M 0 0 L 10 10 M 10 0 L 0 10"
+                    : root.maximized ? "M 0 2.5 L 7.5 2.5 L 7.5 10 L 0 10 Z M 2.5 2.5 L 2.5 0 L 10 0 L 10 7.5 L 7.5 7.5"
+                    : "M 0 0 L 10 0 L 10 10 L 0 10 Z";
+                stroke: Theme.text;
+                stroke-width: 1px;
+                // Over a bright picture the glyphs keep a soft shadow.
+            }
+        }
     }
 }

@@ -41,6 +41,9 @@ export struct Hero {
     badge: string,
     /// «№1 сейчас на kino.pub».
     note: string,
+    /// The name as a logo picture (from the open databases), over the text.
+    logo: image,
+    has-logo: bool,
 }
 
 /// A pill button: white (primary) or glass.
@@ -235,7 +238,9 @@ export component Wheel inherits TouchArea {
         if root.room <= 0px {
             return reject;
         }
-        root.offset = clamp(root.offset + (abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y) * 2.5, -root.room, 0px);
+        // A wheel notch: about a third of a screen down a page, a card or
+        // two sideways.
+        root.offset = clamp(root.offset + (abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y) * (root.sideways ? 2.5 : 4.5), -root.room, 0px);
         return accept;
     }
     @children

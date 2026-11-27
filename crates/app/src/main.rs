@@ -1,6 +1,7 @@
 //! Kinopub: kino.pub for Windows, in the manner of the Apple TV app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chrome;
 mod detail;
 mod downloads;
 mod extras;
@@ -39,6 +40,10 @@ thread_local! {
 }
 
 /// The app, on the UI thread (for work that comes back from a worker).
+pub fn with_app_ret<T>(f: impl FnOnce(&Rc<App>) -> T) -> Option<T> {
+    APP.with(|a| a.borrow().clone()).map(|app| f(&app))
+}
+
 pub fn with_app(f: impl FnOnce(&Rc<App>)) {
     if let Some(app) = APP.with(|a| a.borrow().clone()) {
         f(&app);
@@ -46,6 +51,9 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if !only_copy() {
+        return Ok(());
+    }
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
     let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
     let ui = AppWindow::new()?;
@@ -119,6 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_next, player::next);
     wire!(on_player_toggle_fullscreen, player::toggle_fullscreen);
     wire!(on_pip_toggle, pip::toggle);
+    wire!(on_search_filter, search::filtered);
     {
         let app = app.clone();
         ui.on_card_hover(move |id, on| player::card_hover(&app, id, on));
@@ -167,6 +176,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     }) {
         ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
+    // No title bar: the window's buttons over the page, once it is up.
+    {
+        let weak = ui.as_weak();
+        let t = Box::leak(Box::new(slint::Timer::default()));
+        let timer: &'static slint::Timer = t;
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(30), move || {
+            if let Some(ui) = weak.upgrade()
+                && chrome::install(ui.window())
+            {
+                timer.stop();
+            }
+        });
+        // A press drags; a second one within 400 ms maximizes (or back).
+        let weak = ui.as_weak();
+        let last = std::cell::Cell::new(None::<std::time::Instant>);
+        ui.on_bar_pressed(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let double = last.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(400));
+            last.set(Some(std::time::Instant::now()));
+            if double {
+                last.set(None);
+                chrome::toggle_maximized(ui.window());
+            } else {
+                chrome::drag(ui.window());
+            }
+        });
     }
     shot_later(&ui);
     ui.run()?;
@@ -233,8 +269,41 @@ fn save(ui: &AppWindow, path: &std::ffi::OsStr) {
 }
 
 /// %LOCALAPPDATA%\Kinopub: what the app keeps (answers, posters).
+/// %LOCALAPPDATA%\Kinopub; KINOPUB_DATA=<dir> for checks beside the
+/// viewer's own copy.
 pub fn data_dir() -> std::path::PathBuf {
+    if let Some(d) = std::env::var_os("KINOPUB_DATA") {
+        return d.into();
+    }
     std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Kinopub")
+}
+
+/// One copy per data folder (two would write one library at once): a
+/// second start brings the first one's window up and leaves.
+fn only_copy() -> bool {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::CreateMutexW,
+        UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow},
+    };
+    let name: Vec<u16> = format!("Local\\Kinopub-{:x}", kinopub_core::cache::fnv(&data_dir().to_string_lossy()))
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: a named mutex kept for the process's life.
+    unsafe {
+        let m = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if !m.is_null() && GetLastError() != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        let title: Vec<u16> = "Kinopub".encode_utf16().chain([0]).collect();
+        let w = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !w.is_null() {
+            ShowWindow(w, SW_RESTORE);
+            SetForegroundWindow(w);
+        }
+    }
+    false
 }
 
 /// Runs `f` with the window on the UI thread, from any thread.
