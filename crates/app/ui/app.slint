@@ -3,6 +3,7 @@ import { Card, Shelf, Hero } from "parts.slint";
 import { HomePage } from "home.slint";
 import { LoginPage } from "login.slint";
 import { Detail, Episode, DetailPage } from "detail.slint";
+import { PlayerPage } from "player.slint";
 
 export { Card, Shelf, Hero, Detail, Episode }
 
@@ -12,9 +13,11 @@ export component AppWindow inherits Window {
     preferred-height: 900px;
     min-width: 900px;
     min-height: 600px;
-    background: Theme.bg;
+    // Black under the video: mpv draws it before the UI.
+    background: root.screen == 3 ? #000000 : Theme.bg;
     default-font-family: "Segoe UI Variable Display";
-    /// 0 login, 1 home, 2 a title (home stays under it, scrolled as it was).
+    /// 0 login, 1 home, 2 a title (home stays under it, scrolled as it was),
+    /// 3 the player (the title's page stays under it).
     in property <int> screen;
     // Login.
     in property <string> login-code;
@@ -45,9 +48,48 @@ export component AppWindow inherits Window {
     callback play-episode(int, int);
     callback pick-season(int);
     callback detail-retry();
+    // The player.
+    in property <string> player-title;
+    in property <string> player-subtitle;
+    in property <float> player-time;
+    in property <float> player-duration;
+    in property <bool> player-paused;
+    in property <bool> player-buffering;
+    in property <string> player-error;
+    in property <bool> player-has-next;
+    in property <bool> player-fullscreen;
+    in property <[string]> player-audios;
+    in property <int> player-audio;
+    in property <[string]> player-subs;
+    in property <int> player-sub;
+    in property <[string]> player-qualities;
+    in property <int> player-quality;
+    callback player-toggle-pause();
+    callback player-seek(float);
+    callback player-step(float);
+    callback player-close();
+    callback player-next();
+    callback player-pick-audio(int);
+    callback player-pick-sub(int);
+    callback player-pick-quality(int);
+    callback player-toggle-fullscreen();
+    callback player-volume(int);
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
+            if root.screen == 3 {
+                if e.text == " " { root.player-toggle-pause(); return accept; }
+                if e.text == Key.LeftArrow { root.player-step(-10); return accept; }
+                if e.text == Key.RightArrow { root.player-step(10); return accept; }
+                if e.text == Key.UpArrow { root.player-volume(5); return accept; }
+                if e.text == Key.DownArrow { root.player-volume(-5); return accept; }
+                if e.text == "f" || e.text == "F" || e.text == "а" || e.text == "А" { root.player-toggle-fullscreen(); return accept; }
+                if e.text == Key.Escape {
+                    if root.player-fullscreen { root.player-toggle-fullscreen(); } else { root.player-close(); }
+                    return accept;
+                }
+                return reject;
+            }
             if e.text == Key.Escape && root.screen == 2 {
                 root.detail-back();
                 return accept;
@@ -74,7 +116,8 @@ export component AppWindow inherits Window {
         play(id) => { root.play-item(id); }
         retry => { root.home-retry(); }
     }
-    if root.screen == 2: DetailPage {
+    if root.screen >= 2: DetailPage {
+        visible: root.screen == 2;
         detail: root.detail;
         loading: root.detail-loading;
         error: root.detail-error;
@@ -87,5 +130,31 @@ export component AppWindow inherits Window {
         play-episode(s, e) => { root.play-episode(s, e); }
         pick-season(i) => { root.pick-season(i); }
         retry => { root.detail-retry(); }
+    }
+    if root.screen == 3: PlayerPage {
+        title: root.player-title;
+        subtitle: root.player-subtitle;
+        time: root.player-time;
+        duration: root.player-duration;
+        paused: root.player-paused;
+        buffering: root.player-buffering;
+        error: root.player-error;
+        has-next: root.player-has-next;
+        fullscreen: root.player-fullscreen;
+        audios: root.player-audios;
+        audio: root.player-audio;
+        subs: root.player-subs;
+        sub: root.player-sub;
+        qualities: root.player-qualities;
+        quality: root.player-quality;
+        toggle-pause => { root.player-toggle-pause(); }
+        seek(t) => { root.player-seek(t); }
+        step(d) => { root.player-step(d); }
+        close => { root.player-close(); }
+        next => { root.player-next(); }
+        pick-audio(i) => { root.player-pick-audio(i); }
+        pick-sub(i) => { root.player-pick-sub(i); }
+        pick-quality(i) => { root.player-pick-quality(i); }
+        toggle-fullscreen => { root.player-toggle-fullscreen(); }
     }
 }

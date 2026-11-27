@@ -95,6 +95,9 @@ fn show(app: &Rc<App>, generation: u64, item: Item) {
             })
         })
     });
+    // KINOPUB_PLAY: play at once (checks).
+    static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let autoplay = std::env::var_os("KINOPUB_PLAY").is_some() && !PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed);
     if item.is_series() {
         let labels: Vec<slint::SharedString> = item
             .seasons
@@ -111,6 +114,11 @@ fn show(app: &Rc<App>, generation: u64, item: Item) {
         pick_season(app, start as i32);
     } else {
         app.detail.borrow_mut().item = Some(item);
+    }
+    if autoplay
+        && let (Some((_, season, number, resume)), Some(item)) = (play_target(app), self::item(app))
+    {
+        crate::player::play(app, &item, season, number, resume);
     }
 }
 
@@ -161,6 +169,21 @@ pub fn pick_season(app: &Rc<App>, index: i32) {
             })
         });
     }
+}
+
+/// The open title.
+pub fn item(app: &Rc<App>) -> Option<Item> {
+    app.detail.borrow().item.clone()
+}
+
+/// Where an episode stopped, s (0: from the start).
+pub fn resume_of(item: &Item, season: i32, number: i32) -> i64 {
+    item.seasons
+        .iter()
+        .find(|s| s.number == season)
+        .and_then(|s| s.episodes.iter().find(|e| e.number == number))
+        .filter(|e| started(e))
+        .map_or(0, |e| e.watching.time)
 }
 
 /// What «play» starts: (season for a series, video number, where to resume, s).

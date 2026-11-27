@@ -5,6 +5,8 @@ mod detail;
 mod home;
 mod images;
 mod login;
+mod mpv;
+mod player;
 
 use kinopub_core::{Client, store::CredentialStore};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -18,6 +20,7 @@ pub struct App {
     pub images: images::Loader,
     pub home: RefCell<home::Models>,
     pub detail: RefCell<detail::State>,
+    pub player: player::State,
 }
 
 thread_local! {
@@ -34,7 +37,7 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?);
     let ui = AppWindow::new()?;
-    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default(), detail: Default::default() });
+    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
         let app = app.clone();
@@ -60,13 +63,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let app = app.clone();
         ui.on_pick_season(move |i| detail::pick_season(&app, i));
     }
-    // The player comes with the next stage.
     {
         let app = app.clone();
-        ui.on_detail_play(move || eprintln!("play {:?}", detail::play_target(&app)));
+        ui.on_detail_play(move || {
+            if let (Some((_, season, number, resume)), Some(item)) = (detail::play_target(&app), detail::item(&app)) {
+                player::play(&app, &item, season, number, resume);
+            }
+        });
     }
-    ui.on_play_episode(|s, e| eprintln!("play S{s}E{e}"));
-    ui.on_play_item(|id| eprintln!("play {id}"));
+    {
+        let app = app.clone();
+        ui.on_play_episode(move |s, e| {
+            if let Some(item) = detail::item(&app) {
+                let resume = detail::resume_of(&item, s, e);
+                player::play(&app, &item, Some(s), e, resume);
+            }
+        });
+    }
+    // The banner's «Смотреть»: the title's page, where play knows where to go on.
+    {
+        let app = app.clone();
+        ui.on_play_item(move |id| detail::open(&app, i64::from(id)));
+    }
+    macro_rules! wire {
+        ($set:ident, $f:path) => {{
+            let app = app.clone();
+            ui.$set(move || $f(&app));
+        }};
+        ($set:ident, $f:path, $arg:ident) => {{
+            let app = app.clone();
+            ui.$set(move |$arg| $f(&app, $arg));
+        }};
+    }
+    wire!(on_player_toggle_pause, player::toggle_pause);
+    wire!(on_player_close, player::close);
+    wire!(on_player_next, player::next);
+    wire!(on_player_toggle_fullscreen, player::toggle_fullscreen);
+    wire!(on_player_seek, player::seek, t);
+    wire!(on_player_step, player::step, d);
+    wire!(on_player_volume, player::volume, v);
+    wire!(on_player_pick_audio, player::pick_audio, i);
+    wire!(on_player_pick_sub, player::pick_sub, i);
+    wire!(on_player_pick_quality, player::pick_quality, i);
+    player::attach(&ui);
     if app.client.logged_in() {
         home::load(&app);
         // KINOPUB_OPEN=<id>: straight to a title (for checks).
@@ -113,6 +152,17 @@ fn shot_later(ui: &AppWindow) {
 }
 
 fn save(ui: &AppWindow, path: &std::ffi::OsStr) {
+    // The player: the frame as drawn, paused so the controls show.
+    if ui.get_screen() == 3 {
+        ui.invoke_player_toggle_pause();
+        let (weak, path) = (ui.as_weak(), path.to_owned());
+        slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || {
+            if let Some(ui) = weak.upgrade() {
+                player::shot_frame(&ui, &path);
+            }
+        });
+        return;
+    }
     {
         match ui.window().take_snapshot() {
             Ok(px) => {
