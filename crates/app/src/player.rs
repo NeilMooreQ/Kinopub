@@ -46,11 +46,19 @@ pub struct State {
     sub_ids: RefCell<Vec<i64>>,
     /// The subtitles picked (menu index, 0 off): kept over reloads.
     sub: Cell<i32>,
+    /// The voices joined as tracks for switching without a reload: kino.pub's
+    /// audio index → mpv's track id (the stream's own voice included).
+    voice_tracks: RefCell<std::collections::HashMap<i32, i64>>,
+    /// The episode queued after this one in mpv's playlist (preloaded near
+    /// the end): (season, number).
+    queued: Cell<Option<(Option<i32>, i32)>>,
     /// mpv plays a banner's trailer (not a title): silent, in the banner.
     trailer: Cell<bool>,
     /// The banner title waited on (a trailer starts after a moment on it).
     trailer_wait: slint::Timer,
     trailer_for: Cell<i64>,
+    /// The screen the trailer belongs to: 1 the home banner, 2 a title's page.
+    trailer_screen: Cell<i32>,
     /// What the viewer chose last: the voice's studio and the quality, for
     /// the next episodes too.
     voice: RefCell<String>,
@@ -138,6 +146,7 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
             (6, "seeking", mpv::FORMAT_FLAG),
             (7, "volume", mpv::FORMAT_DOUBLE),
             (8, "mute", mpv::FORMAT_FLAG),
+            (9, "playlist-pos", mpv::FORMAT_DOUBLE),
         ] {
             mpv.observe(id, name, format);
         }
@@ -161,6 +170,25 @@ fn start() -> Result<(), String> {
         Mutex::new(tx)
     });
     Ok(())
+}
+
+static SLOW: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+
+/// Runs `f` on a second command thread, for work that waits on the network
+/// (pause and seek stay quick on the first).
+fn send_slow(f: impl FnOnce(&'static mpv::Mpv) + Send + 'static) {
+    let tx = SLOW.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            if let Ok(mpv) = mpv_get() {
+                for job in rx {
+                    job(mpv);
+                }
+            }
+        });
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send(Box::new(f));
 }
 
 /// Runs `f` on the command thread.
@@ -356,15 +384,67 @@ enum Ev {
 /// from `resume` s.
 pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i64) {
     let Some(ui) = app.ui.upgrade() else { return };
-    let video = match season {
-        Some(s) => item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
-        None => item.videos.iter().find(|v| v.number == number).or(item.videos.first()),
-    };
-    let Some(video) = video.cloned() else { return };
     if let Err(e) = start() {
         show_error(&ui, &e);
         return;
     }
+    let Some(url) = begin(app, item, season, number, resume) else { return };
+    let start_at = if resume > 5 { (resume - 3).to_string() } else { "none".into() };
+    let was_trailer = app.player.trailer.replace(false);
+    app.player.trailer_wait.stop();
+    ui.set_trailer(false);
+    let settings = crate::settings::get();
+    // After a trailer (silent): the sound as the viewer last had it.
+    let muted = ui.get_player_muted();
+    send(move |mpv| {
+        if was_trailer {
+            whole_window(mpv);
+            mpv.set("mute", if muted { "yes" } else { "no" });
+        }
+        cache(mpv, &settings);
+        mpv.set("pause", "no");
+        mpv.set("start", &start_at);
+    });
+    if app.player.render.borrow().is_some() {
+        load(url);
+    } else {
+        // The first play: the render context comes with the next frame.
+        *app.player.pending.borrow_mut() = Some(url);
+        ui.window().request_redraw();
+    }
+}
+
+/// mpv's read-ahead as the settings say: with preload, as much of the video
+/// as the network gives, on disk in the chosen folder, up to the chosen
+/// size, and the next playlist entry opened before this one ends.
+fn cache(mpv: &mpv::Mpv, s: &crate::settings::Settings) {
+    if s.preload {
+        let _ = std::fs::create_dir_all(&s.preload_dir);
+        mpv.set("cache", "yes");
+        mpv.set("cache-on-disk", "yes");
+        mpv.set("demuxer-cache-dir", &s.preload_dir);
+        mpv.set("demuxer-max-bytes", &format!("{}MiB", (s.preload_gb.max(0.5) * 1024.) as u64));
+        mpv.set("demuxer-max-back-bytes", "512MiB");
+        mpv.set("demuxer-readahead-secs", "36000");
+        mpv.set("prefetch-playlist", "yes");
+    } else {
+        mpv.set("cache-on-disk", "no");
+        mpv.set("demuxer-max-bytes", "300MiB");
+        mpv.set("demuxer-max-back-bytes", "100MiB");
+        mpv.set("demuxer-readahead-secs", "60");
+        mpv.set("prefetch-playlist", "no");
+    }
+}
+
+/// The state and the screen for a video of `item` (no load): its quality
+/// and voice as chosen before; the stream to load.
+fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i64) -> Option<String> {
+    let ui = app.ui.upgrade()?;
+    let video = match season {
+        Some(s) => item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
+        None => item.videos.iter().find(|v| v.number == number).or(item.videos.first()),
+    };
+    let video = video.cloned()?;
     // The quality and the voice chosen before, where this video has them.
     let file = video.files.iter().position(|f| f.quality == *app.player.quality.borrow()).unwrap_or(0);
     let audio = video
@@ -375,7 +455,7 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
     let now = Now { item: item.clone(), season, video: video.clone(), file, audio };
     let Some(url) = now.url() else {
         show_error(&ui, "у этого видео нет потока");
-        return;
+        return None;
     };
     save_position(app);
     let (title, _) = split(&item.title);
@@ -405,29 +485,17 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
     app.player.marked.set(resume as f64);
     app.player.kept.set(resume as f64);
     app.player.watched_sent.set(video.watched == 1);
+    app.player.voice_tracks.borrow_mut().clear();
+    app.player.queued.set(None);
     *app.player.now.borrow_mut() = Some(now);
-    let start_at = if resume > 5 { (resume - 3).to_string() } else { "none".into() };
-    let was_trailer = app.player.trailer.replace(false);
-    app.player.trailer_wait.stop();
-    ui.set_trailer(false);
-    send(move |mpv| {
-        if was_trailer {
-            whole_window(mpv);
-            mpv.set("mute", "no");
-        }
-        mpv.set("pause", "no");
-        mpv.set("start", &start_at);
-    });
-    if app.player.render.borrow().is_some() {
-        load(url);
-    } else {
-        // The first play: the render context comes with the next frame.
-        *app.player.pending.borrow_mut() = Some(url);
-        ui.window().request_redraw();
-    }
+    Some(url)
 }
 
+/// Bumped by every load: voices joined for an older file are not added.
+static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn load(url: String) {
+    LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     send(move |mpv| {
         if let Err(e) = mpv.command(&["loadfile", &url, "replace"]) {
             if let Some(w) = WINDOW.get() {
@@ -471,9 +539,12 @@ fn event(app: &Rc<App>, ev: Ev) {
             "mute" => ui.set_player_muted(v > 0.5),
             "paused-for-cache" | "seeking" => ui.set_player_buffering(v > 0.5),
             "eof-reached" if v > 0.5 => ended(app),
+            "playlist-pos" if v >= 1. => advanced(app),
             _ => {}
         },
         Ev::Loaded => {
+            join_voices(app);
+            queue_next(app);
             // kino.pub's subtitles join as tracks (each load: a reload drops
             // them); the ones picked come back on.
             let subs = app.player.now.borrow().as_ref().map(|n| subtitles(&n.video)).unwrap_or_default();
@@ -519,19 +590,194 @@ fn sub_track_ids(mpv: &mpv::Mpv) -> Vec<i64> {
 
 /// Another voice: the same place, reloaded.
 pub fn pick_audio(app: &Rc<App>, i: i32) {
-    let voice = {
+    let (voice, index) = {
         let mut now = app.player.now.borrow_mut();
         let Some(now) = now.as_mut() else { return };
         let Some(a) = now.video.audios.get(i as usize) else { return };
         let voice = a.author.as_ref().map(|a| a.title.clone()).unwrap_or_default();
+        let index = if a.index > 0 { a.index } else { i + 1 };
         now.audio = i as usize;
-        voice
+        (voice, index)
     };
     *app.player.voice.borrow_mut() = voice;
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_audio(i);
     }
+    // Joined already: switched in place, no pause.
+    if let Some(id) = app.player.voice_tracks.borrow().get(&index).copied() {
+        send(move |mpv| mpv.set("aid", &id.to_string()));
+        return;
+    }
     reload(app);
+}
+
+/// Every voice of the stream as a track (from the full master's audio
+/// playlists of this quality), so a voice switches at once. On a slow
+/// thread: each voice's playlist is a request.
+fn join_voices(app: &Rc<App>) {
+    // The last file's tracks are gone with it.
+    app.player.voice_tracks.borrow_mut().clear();
+    let Some((hls4, height, current, own)) = app.player.now.borrow().as_ref().and_then(|n| {
+        let f = n.video.files.get(n.file).or(n.video.files.first())?;
+        let a = n.video.audios.get(n.audio);
+        let current = a.map_or(1, |a| if a.index > 0 { a.index } else { n.audio as i32 + 1 });
+        Some((f.url.hls4.clone(), f.h, current, n.video.audios.len()))
+    }) else {
+        return;
+    };
+    if hls4.is_empty() || own < 2 {
+        return;
+    }
+    let load = LOADS.load(std::sync::atomic::Ordering::SeqCst);
+    let agent_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
+    send_slow(move |mpv| {
+        let Ok(text) = ureq::get(&hls4).header("User-Agent", agent_ua).call().and_then(|mut r| r.body_mut().read_to_string()) else {
+            return;
+        };
+        let voices = master_voices(&text, height);
+        let mut tracks = std::collections::HashMap::new();
+        for (index, name, lang, uri) in &voices {
+            if LOADS.load(std::sync::atomic::Ordering::SeqCst) != load {
+                return;
+            }
+            if *index != current {
+                let _ = mpv.command(&["audio-add", uri, "auto", name, lang]);
+            }
+        }
+        // Tracks by title; the stream's own voice is its first audio track.
+        let n: i64 = mpv.get("track-list/count").and_then(|s| s.parse().ok()).unwrap_or(0);
+        for i in 0..n {
+            let get = |k: &str| mpv.get(&format!("track-list/{i}/{k}")).unwrap_or_default();
+            if get("type") != "audio" {
+                continue;
+            }
+            let Ok(id) = get("id").parse::<i64>() else { continue };
+            let title = get("title");
+            match voices.iter().find(|v| v.1 == title) {
+                Some(v) if get("external") == "yes" => {
+                    tracks.insert(v.0, id);
+                }
+                _ if get("external") != "yes" => {
+                    tracks.entry(current).or_insert(id);
+                }
+                _ => {}
+            }
+        }
+        if LOADS.load(std::sync::atomic::Ordering::SeqCst) == load
+            && let Some(w) = WINDOW.get()
+        {
+            on_ui(w, move |_| with_app(|app| *app.player.voice_tracks.borrow_mut() = tracks));
+        }
+    });
+}
+
+/// The audio playlists of a master for the variant `height` px high:
+/// (kino.pub's audio index, name, language, uri). The index is the name's
+/// «01.» (kino.pub numbers them as its API does).
+fn master_voices(text: &str, height: i32) -> Vec<(i32, String, String, String)> {
+    let attr = |line: &str, key: &str| -> Option<String> {
+        let at = line.find(&format!("{key}="))? + key.len() + 1;
+        let rest = &line[at..];
+        Some(if let Some(r) = rest.strip_prefix('"') { r[..r.find('"')?].to_string() } else { rest.split(',').next()?.to_string() })
+    };
+    // The audio group of the variant this tall (else the first).
+    let mut group = None;
+    for line in text.lines().filter(|l| l.starts_with("#EXT-X-STREAM-INF")) {
+        let h = attr(line, "RESOLUTION").and_then(|r| r.split('x').nth(1)?.parse::<i32>().ok());
+        if group.is_none() || h == Some(height) {
+            group = attr(line, "AUDIO");
+        }
+    }
+    text.lines()
+        .filter(|l| l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO"))
+        .filter(|l| group.is_none() || attr(l, "GROUP-ID") == group)
+        .filter_map(|l| {
+            let name = attr(l, "NAME")?;
+            let index = name.split('.').next()?.trim().parse().ok()?;
+            Some((index, name, attr(l, "LANGUAGE").unwrap_or_default(), attr(l, "URI")?))
+        })
+        .collect()
+}
+
+/// With preload: the next episode (or part) appended to mpv's playlist, so
+/// mpv opens it before this one ends; other versions of a movie are not
+/// «next».
+fn queue_next(app: &Rc<App>) {
+    if !crate::settings::get().preload {
+        return;
+    }
+    let next = {
+        let now = app.player.now.borrow();
+        let Some(n) = now.as_ref() else { return };
+        let Some((season, number)) = smart_next(&n.item, n.season, n.video.number) else { return };
+        let video = match season {
+            Some(s) => n.item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
+            None => n.item.videos.iter().find(|v| v.number == number),
+        };
+        let Some(video) = video.cloned() else { return };
+        let file = video.files.iter().position(|f| f.quality == *app.player.quality.borrow()).unwrap_or(0);
+        let audio = video
+            .audios
+            .iter()
+            .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
+            .unwrap_or(0);
+        let next = Now { item: n.item.clone(), season, video, file, audio };
+        next.url().map(|u| (season, number, u))
+    };
+    let Some((season, number, url)) = next else { return };
+    app.player.queued.set(Some((season, number)));
+    send(move |mpv| {
+        // One queued at a time.
+        let _ = mpv.command(&["playlist-clear"]);
+        let _ = mpv.command(&["loadfile", &url, "append"]);
+    });
+}
+
+/// mpv went on to the queued episode: it is now the one playing.
+fn advanced(app: &Rc<App>) {
+    let Some((season, number)) = app.player.queued.take() else { return };
+    let item = app.player.now.borrow().as_ref().map(|n| n.item.clone());
+    let Some(item) = item else { return };
+    // The finished one is watched; the new one starts from its beginning.
+    if begin(app, &item, season, number, 0).is_some() {
+        LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        send(|mpv| {
+            let _ = mpv.command(&["playlist-remove", "0"]);
+        });
+    }
+}
+
+/// What follows (season, number): the next episode, skipping «other
+/// versions» of one (a director's cut beside the theatrical); for a movie
+/// in parts, the next part — but never another version of a movie.
+fn smart_next(item: &Item, season: Option<i32>, number: i32) -> Option<(Option<i32>, i32)> {
+    let versionish = |t: &str| {
+        let t = t.to_lowercase();
+        ["верси", "cut", "edition", "издани", "режисс"].iter().any(|w| t.contains(w))
+    };
+    match season {
+        Some(_) => {
+            let title_of = |s: i32, e: i32| {
+                item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|v| v.number == e)).map(|v| v.title.clone()).unwrap_or_default()
+            };
+            let current_is_version = versionish(&title_of(season?, number));
+            let mut at = (season?, number);
+            loop {
+                let (s, e) = next_of(item, Some(at.0), at.1)?;
+                if current_is_version || !versionish(&title_of(s, e)) {
+                    return Some((Some(s), e));
+                }
+                at = (s, e);
+            }
+        }
+        None => {
+            if item.videos.len() < 2 || item.videos.iter().any(|v| versionish(&v.title)) {
+                return None;
+            }
+            let at = item.videos.iter().position(|v| v.number == number)?;
+            item.videos.get(at + 1).map(|v| (None, v.number))
+        }
+    }
 }
 
 pub fn pick_sub(app: &Rc<App>, i: i32) {
@@ -661,6 +907,10 @@ pub fn next(app: &Rc<App>) {
 
 /// Played to the end: the next episode, or back to the page.
 fn ended(app: &Rc<App>) {
+    // mpv goes on to the queued episode by itself.
+    if app.player.queued.get().is_some() {
+        return;
+    }
     let has_next = {
         let now = app.player.now.borrow();
         now.as_ref().is_some_and(|n| next_of(&n.item, n.season, n.video.number).is_some())
@@ -695,8 +945,10 @@ fn progress(app: &Rc<App>, t: f64) {
         if let Some(s) = now.season {
             q.push(("season", s.to_string()));
         }
-        app.library.queue("watching/toggle", &q);
-        crate::library_sync::outbox();
+        if !crate::settings::anonymous() {
+            app.library.queue("watching/toggle", &q);
+            crate::library_sync::outbox();
+        }
     }
 }
 
@@ -736,6 +988,10 @@ fn send_mark(app: &Rc<App>, t: f64) {
         q.push(("season", s.to_string()));
     }
     q.push(("time", (t as i64).to_string()));
+    // Anonymous: the place stays here (the library has it).
+    if crate::settings::anonymous() {
+        return;
+    }
     app.library.queue("watching/marktime", &q);
     crate::library_sync::outbox();
 }
@@ -756,9 +1012,23 @@ pub fn hero_shown(app: &Rc<App>, id: i32) {
     if ui.get_screen() != 1 || ui.get_tab() == 4 || id <= 0 {
         return;
     }
-    app.player.trailer_for.set(i64::from(id));
+    wait_trailer(app, 1, i64::from(id), 2500);
+}
+
+/// A title's page shows `id`: its trailer behind the head after a moment.
+pub fn page_shown(app: &Rc<App>, id: i64) {
+    stop_trailer(app);
+    wait_trailer(app, 2, id, 1500);
+}
+
+fn wait_trailer(app: &Rc<App>, screen: i32, id: i64, after_ms: u64) {
+    if !crate::settings::get().trailers || app.player.now.borrow().is_some() {
+        return;
+    }
+    app.player.trailer_for.set(id);
+    app.player.trailer_screen.set(screen);
     let weak = Rc::downgrade(app);
-    app.player.trailer_wait.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(2500), move || {
+    app.player.trailer_wait.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(after_ms), move || {
         let Some(app) = weak.upgrade() else { return };
         let id = app.player.trailer_for.get();
         let (client, w) = (app.client.clone(), app.ui.clone());
@@ -777,7 +1047,13 @@ pub fn hero_shown(app: &Rc<App>, id: i32) {
 fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     let Some(ui) = app.ui.upgrade() else { return };
     // Moved on meanwhile: another title, page or the player.
-    if app.player.trailer_for.get() != id || ui.get_screen() != 1 || ui.get_tab() == 4 || app.player.now.borrow().is_some() {
+    let screen = app.player.trailer_screen.get();
+    if app.player.trailer_for.get() != id
+        || ui.get_screen() != screen
+        || (screen == 1 && ui.get_tab() == 4)
+        || ui.get_settings_open()
+        || app.player.now.borrow().is_some()
+    {
         return;
     }
     if start().is_err() {
@@ -802,10 +1078,10 @@ fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     ui.window().request_redraw();
 }
 
-/// The window below the banner, as a share of its height.
+/// The window below the banner (or the page's head), as a share of its height.
 fn banner_margin(ui: &AppWindow) -> f32 {
     let h = ui.window().size().height as f32 / ui.window().scale_factor();
-    let hero = ui.get_hero_height();
+    let hero = if ui.get_screen() == 2 { ui.get_detail_hero_height() } else { ui.get_hero_height() };
     if h > 0. { (1. - hero / h).clamp(0., 0.95) } else { 0. }
 }
 
@@ -871,6 +1147,39 @@ pub fn lang_name(code: &str) -> String {
         "spa" | "es" => "Испанский",
         "ita" | "it" => "Итальянский",
         "por" | "pt" => "Португальский",
+        "chi" | "zho" | "zh" => "Китайский",
+        "gre" | "ell" | "el" => "Греческий",
+        "dan" | "da" => "Датский",
+        "cze" | "ces" | "cs" => "Чешский",
+        "slo" | "slk" | "sk" => "Словацкий",
+        "slv" | "sl" => "Словенский",
+        "hun" | "hu" => "Венгерский",
+        "pol" | "pl" => "Польский",
+        "swe" | "sv" => "Шведский",
+        "nor" | "nob" | "no" => "Норвежский",
+        "fin" | "fi" => "Финский",
+        "dut" | "nld" | "nl" => "Нидерландский",
+        "tur" | "tr" => "Турецкий",
+        "rum" | "ron" | "ro" => "Румынский",
+        "bul" | "bg" => "Болгарский",
+        "srp" | "sr" => "Сербский",
+        "hrv" | "hr" => "Хорватский",
+        "lit" | "lt" => "Литовский",
+        "lav" | "lv" => "Латышский",
+        "est" | "et" => "Эстонский",
+        "mac" | "mkd" | "mk" => "Македонский",
+        "ice" | "isl" | "is" => "Исландский",
+        "heb" | "he" => "Иврит",
+        "ara" | "ar" => "Арабский",
+        "hin" | "hi" => "Хинди",
+        "tha" | "th" => "Тайский",
+        "vie" | "vi" => "Вьетнамский",
+        "ind" | "id" => "Индонезийский",
+        "may" | "msa" | "ms" => "Малайский",
+        "kaz" | "kk" => "Казахский",
+        "geo" | "kat" | "ka" => "Грузинский",
+        "arm" | "hye" | "hy" => "Армянский",
+        "bel" | "be" => "Белорусский",
         "" => "Без названия",
         other => return other.to_string(),
     }
@@ -896,6 +1205,29 @@ mod tests {
         assert_eq!(next_of(&item, Some(1), 2), Some((2, 1)));
         assert_eq!(next_of(&item, Some(2), 1), None);
         assert_eq!(next_of(&item, None, 1), None);
+    }
+
+    #[test]
+    fn master_voices_of_the_variant() {
+        let m = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio1080\",NAME=\"01. Jask (RUS)\",LANGUAGE=\"rus\",URI=\"https://a/1080-a1.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio1080\",NAME=\"02. Кравец (RUS)\",LANGUAGE=\"rus\",URI=\"https://a/1080-a2.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio720\",NAME=\"01. Jask (RUS)\",LANGUAGE=\"rus\",URI=\"https://a/720-a1.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x960,AUDIO=\"audio1080\"\nv1.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x640,AUDIO=\"audio720\"\nv2.m3u8\n";
+        let v = master_voices(m, 960);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[1].0, v[1].3.as_str()), (2, "https://a/1080-a2.m3u8"));
+        assert_eq!(master_voices(m, 640).len(), 1);
+    }
+
+    #[test]
+    fn next_skips_other_versions() {
+        let ep = |n, t: &str| Video { number: n, title: t.into(), ..Default::default() };
+        let series = Item {
+            seasons: vec![Season { number: 1, episodes: vec![ep(1, "Пилот"), ep(2, "Пилот (режиссёрская версия)"), ep(3, "Вторая")], ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(smart_next(&series, Some(1), 1), Some((Some(1), 3)));
+        let versions = Item { videos: vec![ep(1, "Театральная версия"), ep(2, "Режиссёрская версия")], ..Default::default() };
+        assert_eq!(smart_next(&versions, None, 1), None);
+        let parts = Item { videos: vec![ep(1, "Часть 1"), ep(2, "Часть 2")], ..Default::default() };
+        assert_eq!(smart_next(&parts, None, 1), Some((None, 2)));
     }
 
     #[test]

@@ -18,6 +18,8 @@ static WAKE: OnceLock<Mutex<Sender<Wake>>> = OnceLock::new();
 enum Wake {
     /// Something was queued: send it.
     Outbox,
+    /// «Обновить»: the catalog now.
+    Now,
 }
 
 /// Starts the background sync (once).
@@ -28,6 +30,13 @@ pub fn start(client: Arc<Client>, lib: Arc<Library>, ui: slint::Weak<AppWindow>)
     let (tx, rx) = channel();
     let _ = WAKE.set(Mutex::new(tx));
     std::thread::spawn(move || run(&client, &lib, &ui, &rx));
+}
+
+/// The catalog now (the settings' «Обновить»).
+pub fn now() {
+    if let Some(tx) = WAKE.get() {
+        let _ = tx.lock().unwrap().send(Wake::Now);
+    }
 }
 
 /// Sends the outbox soon (after a mark or a bookmark).
@@ -44,7 +53,7 @@ fn status(ui: &slint::Weak<AppWindow>, text: String) {
 fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receiver<Wake>) {
     let stop = AtomicBool::new(false);
     loop {
-        let _ = sync::flush(client, lib);
+        flush(client, lib);
         let count = lib.count();
         let mut done_pages = 0u32;
         let mut report = |kind: &str, page: u32, pages: u32| {
@@ -70,13 +79,22 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
                     // A moment for more to queue (a mark, then a toggle).
                     std::thread::sleep(Duration::from_millis(500));
                     while rx.try_recv().is_ok() {}
-                    let _ = sync::flush(client, lib);
+                    flush(client, lib);
                     left = left.saturating_sub(t.elapsed());
                 }
+                Ok(Wake::Now) => break,
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+}
+
+/// The outbox out, unless anonymous (then it waits: nothing about what is
+/// watched leaves this computer).
+fn flush(client: &Client, lib: &Library) {
+    if !crate::settings::anonymous() {
+        let _ = sync::flush(client, lib);
     }
 }
 

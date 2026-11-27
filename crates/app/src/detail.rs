@@ -122,6 +122,8 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     ui.set_quality_facts(model(quality(&item)));
     if !again {
         similar(app, generation, item.id);
+        crate::player::page_shown(app, item.id);
+        extras(app, generation, &item);
     }
     ui.set_detail(Detail {
         id: item.id as i32,
@@ -143,6 +145,8 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
         play_label: next.as_ref().map(|n| n.label.clone()).unwrap_or_default().into(),
         play_note: next.as_ref().map(|n| n.note.clone()).unwrap_or_default().into(),
         saved: !app.library.folders_of(item.id).is_empty(),
+        logo: if again { old.logo.clone() } else { Default::default() },
+        has_logo: again && old.has_logo,
     });
     ui.set_detail_loading(false);
     ui.set_detail_error("".into());
@@ -339,9 +343,11 @@ pub fn save_in(app: &Rc<App>, index: i32) {
 fn toggle(app: &Rc<App>, folder: i64, item: i64) {
     let inside = !app.library.folders_of(item).contains(&folder);
     app.library.set_in_folder(folder, item, inside);
-    let path = if inside { "post:bookmarks/add" } else { "post:bookmarks/remove-item" };
-    app.library.queue(path, &[("item", item.to_string()), ("folder", folder.to_string())]);
-    crate::library_sync::outbox();
+    if !crate::settings::anonymous() {
+        let path = if inside { "post:bookmarks/add" } else { "post:bookmarks/remove-item" };
+        app.library.queue(path, &[("item", item.to_string()), ("folder", folder.to_string())]);
+        crate::library_sync::outbox();
+    }
     crate::home::bookmarks_changed(app);
     if let Some(ui) = app.ui.upgrade() {
         let mut d = ui.get_detail();
@@ -520,12 +526,14 @@ fn people(i: &Item) -> Vec<crate::Person> {
     let mut out: Vec<crate::Person> = split(&i.cast)
         .into_iter()
         .take(16)
-        .map(|n| crate::Person { initials: initials(&n).into(), name: n.into(), role: "".into() })
+        .map(|n| crate::Person { initials: initials(&n).into(), name: n.into(), role: "".into(), photo: Default::default(), has_photo: false })
         .collect();
     out.extend(split(&i.director).into_iter().take(3).map(|n| crate::Person {
         initials: initials(&n).into(),
         name: n.into(),
         role: "Режиссёр".into(),
+        photo: Default::default(),
+        has_photo: false,
     }));
     out
 }
@@ -584,6 +592,104 @@ fn quality(i: &Item) -> Vec<Fact> {
     let sizes = v.files.iter().map(|f| f.quality.clone()).collect::<Vec<_>>().join(", ");
     let sound = if v.audios.iter().any(|a| a.channels >= 6) { "5.1 и стерео" } else { "Стерео" };
     [fact("Видео", sizes), fact("Звук", if v.audios.is_empty() { String::new() } else { sound.into() })].into_iter().flatten().collect()
+}
+
+/// The logo, the cast with photos and roles, awards and writers from the
+/// open databases (when the settings allow).
+fn extras(app: &Rc<App>, generation: u64, item: &Item) {
+    if !crate::settings::get().extras || item.imdb <= 0 {
+        return;
+    }
+    let (imdb, series, billing, directors) = (item.imdb, item.is_series(), item.cast.clone(), item.director.clone());
+    let weak = app.ui.clone();
+    std::thread::spawn(move || {
+        let Some(mut e) = crate::extras::get(imdb, series) else { return };
+        crate::extras::order(&mut e.cast, &billing);
+        on_ui(&weak, move |_| with_app(|app| show_extras(app, generation, e, &directors)));
+    });
+}
+
+fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directors: &str) {
+    let Some(ui) = app.ui.upgrade() else { return };
+    if app.detail.borrow().generation != generation {
+        return;
+    }
+    let pic = |url: &str, width: u32, put: Box<dyn Fn(&crate::AppWindow, slint::Image) + Send>| {
+        let weak = app.ui.clone();
+        app.images.load(url, width, move |px| {
+            on_ui(&weak, move |ui| {
+                with_app(|app| {
+                    if app.detail.borrow().generation == generation {
+                        put(&ui, slint::Image::from_rgba8(px));
+                    }
+                })
+            })
+        });
+    };
+    if !e.logo.is_empty() {
+        pic(&e.logo, 900, Box::new(|ui, img| {
+            let mut d = ui.get_detail();
+            d.logo = img;
+            d.has_logo = true;
+            ui.set_detail(d);
+        }));
+    }
+    // The cast with photos, then kino.pub's directors.
+    if !e.cast.is_empty() {
+        let initials = |n: &str| n.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
+        let mut people: Vec<crate::Person> = e
+            .cast
+            .iter()
+            .take(20)
+            .map(|a| crate::Person {
+                initials: initials(&a.name).into(),
+                name: a.name.as_str().into(),
+                role: a.role.as_str().into(),
+                photo: Default::default(),
+                has_photo: false,
+            })
+            .collect();
+        people.extend(directors.split(',').map(str::trim).filter(|n| !n.is_empty()).take(3).map(|n| crate::Person {
+            initials: initials(n).into(),
+            name: n.into(),
+            role: "Режиссёр".into(),
+            photo: Default::default(),
+            has_photo: false,
+        }));
+        let model = Rc::new(VecModel::from(people));
+        ui.set_people(ModelRc::from(model.clone()));
+        for (i, a) in e.cast.iter().take(20).enumerate() {
+            if a.photo.is_empty() {
+                continue;
+            }
+            let weak = app.ui.clone();
+            app.images.load(&a.photo, 240, move |px| {
+                on_ui(&weak, move |ui| {
+                    with_app(|app| {
+                        if app.detail.borrow().generation != generation {
+                            return;
+                        }
+                        let people = ui.get_people();
+                        if let Some(mut p) = people.row_data(i) {
+                            p.photo = slint::Image::from_rgba8(px);
+                            p.has_photo = true;
+                            people.set_row_data(i, p);
+                        }
+                    })
+                })
+            });
+        }
+    }
+    // Awards and writers among the facts.
+    let facts = ui.get_facts();
+    let mut rows: Vec<Fact> = (0..facts.row_count()).filter_map(|i| facts.row_data(i)).collect();
+    if let Some(f) = fact("Сценаристы", e.writers.clone()) {
+        rows.push(f);
+    }
+    if let Some(f) = fact("Награды", e.awards.clone()) {
+        rows.push(f);
+    }
+    ui.set_facts(ModelRc::from(Rc::new(VecModel::from(rows))));
 }
 
 /// «Похожее»: kino.pub's similar titles, from the answer cache at once.

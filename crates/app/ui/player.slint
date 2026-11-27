@@ -99,6 +99,8 @@ component PillButton inherits Rectangle {
     in property <string> text;
     in property <string> label;
     in property <bool> on;
+    /// The pointer moved over it.
+    callback hovered();
     callback clicked();
     width: root.text != "" ? t.preferred-width + 20px : 36px;
     height: 32px;
@@ -119,6 +121,8 @@ component PillButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        changed mouse-x => { root.hovered(); }
+        changed mouse-y => { root.hovered(); }
     }
     accessible-role: button;
     accessible-label: root.label;
@@ -131,6 +135,8 @@ component Circle inherits Rectangle {
     /// ⟲ / ⟳ with «10» inside, instead of a glyph.
     in property <int> skip;
     in property <string> label;
+    /// The pointer moved over it.
+    callback hovered();
     callback clicked();
     width: root.size;
     height: root.size;
@@ -161,6 +167,8 @@ component Circle inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        changed mouse-x => { root.hovered(); }
+        changed mouse-y => { root.hovered(); }
     }
     accessible-role: button;
     accessible-label: root.label;
@@ -297,11 +305,13 @@ export component PlayerPage inherits Rectangle {
                 padding: 4px;
                 spacing: 2px;
                 PillButton {
+                    hovered => { root.idle = 0; }
                     glyph: "back";
                     label: "Назад";
                     clicked => { root.close(); }
                 }
                 PillButton {
+                    hovered => { root.idle = 0; }
                     glyph: root.fullscreen ? "window" : "full";
                     label: root.fullscreen ? "Окно" : "Во весь экран";
                     clicked => { root.toggle-fullscreen(); }
@@ -351,6 +361,7 @@ export component PlayerPage inherits Rectangle {
                 }
             }
             PillButton {
+                hovered => { root.idle = 0; }
                 x: parent.width - self.width - 6px;
                 glyph: root.muted || root.volume <= 0 ? "muted" : "volume";
                 label: root.muted ? "Включить звук" : "Выключить звук";
@@ -368,12 +379,14 @@ export component PlayerPage inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Circle {
+                    hovered => { root.idle = 0; }
                     skip: -10;
                     label: "Назад на 10 секунд";
                     clicked => { root.step(-10); }
                 }
             }
             Circle {
+                hovered => { root.idle = 0; }
                 size: 96px;
                 glyph: root.paused ? "play" : "pause";
                 label: root.paused ? "Играть" : "Пауза";
@@ -382,6 +395,7 @@ export component PlayerPage inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Circle {
+                    hovered => { root.idle = 0; }
                     skip: 10;
                     label: "Вперёд на 10 секунд";
                     clicked => { root.step(10); }
@@ -422,29 +436,34 @@ export component PlayerPage inherits Rectangle {
                 padding: 4px;
                 spacing: 2px;
                 if root.has-next: PillButton {
+                    hovered => { root.idle = 0; }
                     glyph: "next";
                     label: "Следующая серия";
                     clicked => { root.next(); }
                 }
                 if root.subs.length > 1: PillButton {
+                    hovered => { root.idle = 0; }
                     glyph: "subs";
                     label: "Субтитры";
                     on: root.menu == 2;
                     clicked => { root.menu = root.menu == 2 ? 0 : 2; }
                 }
                 if root.audios.length > 1: PillButton {
+                    hovered => { root.idle = 0; }
                     glyph: "audio";
                     label: "Озвучка";
                     on: root.menu == 1;
                     clicked => { root.menu = root.menu == 1 ? 0 : 1; }
                 }
                 if root.qualities.length > 1: PillButton {
+                    hovered => { root.idle = 0; }
                     text: root.qualities[root.quality];
                     label: "Качество";
                     on: root.menu == 3;
                     clicked => { root.menu = root.menu == 3 ? 0 : 3; }
                 }
                 PillButton {
+                    hovered => { root.idle = 0; }
                     glyph: "speed";
                     label: "Скорость";
                     on: root.menu == 4;

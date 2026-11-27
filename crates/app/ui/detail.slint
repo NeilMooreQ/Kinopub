@@ -35,6 +35,9 @@ export struct Detail {
     play-note: string,
     /// In a bookmark folder.
     saved: bool,
+    /// The name as a logo picture (from Cinemeta), over the title text.
+    logo: image,
+    has-logo: bool,
 }
 
 /// A bookmark folder in the «+» menu.
@@ -60,6 +63,8 @@ export struct Person {
     name: string,
     role: string,
     initials: string,
+    photo: image,
+    has-photo: bool,
 }
 
 /// A line of the facts: «Год» — «2023».
@@ -282,7 +287,13 @@ export component DetailPage inherits Rectangle {
     in-out property <bool> save-open;
     property <bool> seasons-open;
     property <bool> plot-open;
-    background: Theme.bg;
+    /// A trailer plays behind the head (mpv draws it under the UI).
+    in property <bool> trailer;
+    in property <bool> trailer-muted;
+    callback trailer-mute();
+    property <length> head-height: clamp(root.width * 0.52, 480px, 760px);
+    property <bool> trailer-shown: root.trailer && page.content-y > -6px;
+    background: root.trailer-shown ? transparent : Theme.bg;
     page := Flickable {
         interactive: false;
         content-height: col.preferred-height;
@@ -292,21 +303,51 @@ export component DetailPage inherits Rectangle {
             height: col.preferred-height;
             offset <=> page.content-y;
             room: page.content-height - page.height;
+            // The page's own background under everything but the head.
+            Rectangle {
+                y: root.head-height;
+                height: max(col.preferred-height, page.height) - self.y;
+                background: Theme.bg;
+            }
             col := VerticalLayout {
                 padding-bottom: 64px;
                 spacing: 34px;
-                // The head: the art full width, what it is over its bottom.
+                // The head: the art (or the trailer) full width, what it is
+                // over its bottom.
                 Rectangle {
-                    height: clamp(root.width * 0.52, 480px, 760px);
-                    background: #000000;
+                    height: root.head-height;
+                    background: root.trailer-shown ? transparent : #000000;
                     clip: true;
                     Image {
                         source: root.detail.art;
                         width: parent.width;
                         height: parent.height;
                         image-fit: cover;
-                        opacity: root.detail.loaded ? 1 : 0;
-                        animate opacity { duration: 500ms; }
+                        opacity: root.detail.loaded && !root.trailer-shown ? 1 : 0;
+                        animate opacity { duration: 700ms; }
+                    }
+                    if root.trailer-shown: Rectangle {
+                        x: parent.width - Theme.side - self.width;
+                        y: 18px;
+                        width: 36px;
+                        height: 36px;
+                        border-radius: self.height / 2;
+                        background: tma.has-hover ? #ffffff40 : #00000070;
+                        Path {
+                            width: 16px;
+                            height: 16px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: root.trailer-muted ? "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5" : "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
+                            stroke: Theme.text;
+                            stroke-width: 1.4px;
+                        }
+                        tma := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.trailer-mute(); }
+                        }
+                        accessible-role: button;
+                        accessible-label: root.trailer-muted ? "Включить звук" : "Выключить звук";
                     }
                     Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1ed0 18%, #1c1c1e00 52%); }
                     Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
@@ -316,7 +357,18 @@ export component DetailPage inherits Rectangle {
                         width: min(560px, parent.width * 0.48);
                         height: self.preferred-height;
                         spacing: 9px;
-                        Text {
+                        if root.detail.has-logo: HorizontalLayout {
+                            alignment: start;
+                            Image {
+                                source: root.detail.logo;
+                                height: min(120px, 420px * self.source.height / max(1, self.source.width));
+                                width: self.height * self.source.width / max(1, self.source.height);
+                                image-fit: contain;
+                                accessible-role: image;
+                                accessible-label: root.detail.title;
+                            }
+                        }
+                        if !root.detail.has-logo: Text {
                             text: root.detail.title;
                             color: Theme.text;
                             font-size: 50px;
@@ -606,12 +658,21 @@ export component DetailPage inherits Rectangle {
                                             width: 92px;
                                             height: 92px;
                                             border-radius: self.height / 2;
+                                            clip: true;
                                             background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
                                             Text {
                                                 text: p.initials;
                                                 color: #e8e8ee;
                                                 font-size: 28px;
                                                 font-weight: 600;
+                                            }
+                                            Image {
+                                                source: p.photo;
+                                                width: parent.width;
+                                                height: parent.height;
+                                                image-fit: cover;
+                                                opacity: p.has-photo ? 1 : 0;
+                                                animate opacity { duration: 300ms; }
                                             }
                                         }
                                     }

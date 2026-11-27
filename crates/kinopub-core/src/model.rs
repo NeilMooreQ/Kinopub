@@ -203,6 +203,9 @@ pub struct Item {
     #[serde(deserialize_with = "list")]
     pub countries: Vec<Named>,
     pub posters: Posters,
+    /// IMDb's number («tt0816692» is 816692; 0: none).
+    #[serde(deserialize_with = "num")]
+    pub imdb: i64,
     #[serde(deserialize_with = "float")]
     pub imdb_rating: Option<f32>,
     #[serde(deserialize_with = "float")]

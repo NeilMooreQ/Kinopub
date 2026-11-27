@@ -4,6 +4,7 @@ import { HomePage } from "home.slint";
 import { LoginPage } from "login.slint";
 import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.slint";
 import { PlayerPage } from "player.slint";
+import { SettingsSheet } from "settings.slint";
 
 export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact }
 
@@ -44,9 +45,29 @@ export component AppWindow inherits Window {
     callback trailer-mute();
     callback hero-shown(int);
     callback trailer-fit();
+    // «Настройки».
+    in-out property <bool> settings-open;
+    in-out property <bool> set-anonymous;
+    in-out property <bool> set-extras;
+    in-out property <bool> set-trailers;
+    in-out property <bool> set-preload;
+    in-out property <string> set-preload-dir;
+    in-out property <float> set-preload-gb;
+    in property <string> set-library;
+    in property <string> set-note;
+    callback open-settings();
+    callback settings-close();
+    callback settings-flag(string, bool);
+    callback settings-preload-gb(float);
+    callback settings-preload-dir(string);
+    callback settings-clear();
+    callback settings-sync();
+    callback settings-logout();
     changed hero-height => { root.trailer-fit(); }
     /// The banner's height and the window's, for the trailer's place.
     out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
+    out property <length> detail-hero-height: clamp(root.width * 0.52, 480px, 760px);
+    changed detail-hero-height => { root.trailer-fit(); }
     changed hero-index => {
         if root.heroes.length > root.hero-index {
             root.hero-shown(root.heroes[root.hero-index].id);
@@ -142,6 +163,10 @@ export component AppWindow inherits Window {
                 }
                 return reject;
             }
+            if e.text == Key.Escape && root.settings-open {
+                root.settings-close();
+                return accept;
+            }
             if e.text == Key.Escape && root.screen == 2 {
                 root.detail-back();
                 return accept;
@@ -170,6 +195,7 @@ export component AppWindow inherits Window {
         library-status: root.library-status;
         query <=> root.query;
         pick-tab(i) => { root.pick-tab(i); }
+        settings => { root.open-settings(); }
         trailer: root.trailer;
         trailer-muted: root.trailer-muted;
         trailer-mute => { root.trailer-mute(); }
@@ -194,6 +220,9 @@ export component AppWindow inherits Window {
         pick-season(i) => { root.pick-season(i); }
         retry => { root.detail-retry(); }
         save => { root.detail-save(); }
+        trailer: root.trailer && root.screen == 2;
+        trailer-muted: root.trailer-muted;
+        trailer-mute => { root.trailer-mute(); }
         similar: root.similar;
         people: root.people;
         facts: root.facts;
@@ -235,5 +264,23 @@ export component AppWindow inherits Window {
         pick-sub(i) => { root.player-pick-sub(i); }
         pick-quality(i) => { root.player-pick-quality(i); }
         toggle-fullscreen => { root.player-toggle-fullscreen(); }
+    }
+    if root.settings-open: SettingsSheet {
+        anonymous <=> root.set-anonymous;
+        extras <=> root.set-extras;
+        trailers <=> root.set-trailers;
+        preload <=> root.set-preload;
+        preload-dir <=> root.set-preload-dir;
+        preload-gb <=> root.set-preload-gb;
+        library: root.set-library;
+        user: root.user;
+        note: root.set-note;
+        close => { root.settings-close(); }
+        flag(n, v) => { root.settings-flag(n, v); }
+        set-preload-gb(g) => { root.settings-preload-gb(g); }
+        set-preload-dir(d) => { root.settings-preload-dir(d); }
+        clear => { root.settings-clear(); }
+        sync => { root.settings-sync(); }
+        logout => { root.settings-logout(); }
     }
 }

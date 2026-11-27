@@ -2231,6 +2231,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "kinopub-core",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",

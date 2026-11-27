@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod detail;
+mod extras;
 mod home;
 mod images;
 mod library_sync;
@@ -9,6 +10,7 @@ mod login;
 mod mpv;
 mod player;
 mod search;
+mod settings;
 
 use kinopub_core::{Client, library::Library, store::CredentialStore};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -124,6 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_trailer_mute, player::trailer_mute);
     wire!(on_hero_shown, player::hero_shown, id);
     wire!(on_trailer_fit, player::fit_trailer);
+    settings::wire(&ui, &app);
     player::attach(&ui);
     if app.client.logged_in() {
         library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());

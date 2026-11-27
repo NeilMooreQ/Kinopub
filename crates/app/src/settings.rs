@@ -1,0 +1,207 @@
+//! The app's settings (%LOCALAPPDATA%\Kinopub\settings.json) and the
+//! «Настройки» screen.
+use crate::{App, AppWindow};
+use serde::{Deserialize, Serialize};
+use std::{path::PathBuf, rc::Rc, sync::RwLock};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Nothing about what is watched goes to kino.pub: progress, watched
+    /// marks and bookmarks stay on this computer; kino.pub is asked only
+    /// for what cannot come from elsewhere (lists, streams).
+    pub anonymous: bool,
+    /// Pictures, cast and facts from open databases by the IMDb id
+    /// (Cinemeta, Wikidata).
+    pub extras: bool,
+    /// Trailers behind the banners.
+    pub trailers: bool,
+    /// Read ahead of playback (the whole video as the network allows) and
+    /// the next episode near the end.
+    pub preload: bool,
+    /// Where the read-ahead goes, and how much it may take, GB.
+    pub preload_dir: String,
+    pub preload_gb: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            anonymous: true,
+            extras: true,
+            trailers: true,
+            preload: true,
+            preload_dir: default_preload_dir().to_string_lossy().into_owned(),
+            preload_gb: 4.,
+        }
+    }
+}
+
+pub fn default_preload_dir() -> PathBuf {
+    crate::data_dir().join("preload")
+}
+
+static SETTINGS: RwLock<Option<Settings>> = RwLock::new(None);
+
+fn file() -> PathBuf {
+    crate::data_dir().join("settings.json")
+}
+
+/// The settings now (read once from disk).
+pub fn get() -> Settings {
+    if let Some(s) = SETTINGS.read().unwrap().clone() {
+        return s;
+    }
+    let s: Settings = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    *SETTINGS.write().unwrap() = Some(s.clone());
+    s
+}
+
+fn set(s: Settings) {
+    if let Ok(json) = serde_json::to_vec_pretty(&s) {
+        let _ = std::fs::create_dir_all(crate::data_dir());
+        kinopub_core::cache::write_whole(&file(), &json);
+    }
+    *SETTINGS.write().unwrap() = Some(s);
+}
+
+pub fn anonymous() -> bool {
+    get().anonymous
+}
+
+/// The screen's switches from the settings.
+pub fn show(app: &Rc<App>) {
+    let Some(ui) = app.ui.upgrade() else { return };
+    let s = get();
+    ui.set_set_anonymous(s.anonymous);
+    ui.set_set_extras(s.extras);
+    ui.set_set_trailers(s.trailers);
+    ui.set_set_preload(s.preload);
+    ui.set_set_preload_dir(s.preload_dir.as_str().into());
+    ui.set_set_preload_gb(s.preload_gb);
+    ui.set_set_library(library_line(app).into());
+}
+
+fn library_line(app: &Rc<App>) -> String {
+    let n = app.library.count();
+    let pending = app.library.pending(1000).len();
+    let mut s = format!("{} тайтлов на этом компьютере", crate::library_sync::fmt(n));
+    if pending > 0 {
+        s += &format!(" · {pending} действий ждут отправки");
+    }
+    s
+}
+
+pub fn open(app: &Rc<App>) {
+    crate::player::stop_trailer(app);
+    show(app);
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_settings_open(true);
+    }
+}
+
+pub fn close(app: &Rc<App>) {
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_settings_open(false);
+    }
+}
+
+/// A switch flipped: `name` as in the UI.
+pub fn flag(app: &Rc<App>, name: &str, on: bool) {
+    let mut s = get();
+    match name {
+        "anonymous" => s.anonymous = on,
+        "extras" => s.extras = on,
+        "trailers" => s.trailers = on,
+        "preload" => s.preload = on,
+        _ => return,
+    }
+    set(s);
+    if name == "trailers" && !on {
+        crate::player::stop_trailer(app);
+    }
+    // Back from anonymous: what waits goes out now.
+    if name == "anonymous" && !on {
+        crate::library_sync::outbox();
+    }
+    show(app);
+}
+
+pub fn preload_gb(app: &Rc<App>, gb: f32) {
+    let mut s = get();
+    s.preload_gb = (gb * 2.).round() / 2.;
+    set(s);
+    show(app);
+}
+
+/// The read-ahead folder: what the viewer typed (made if missing), or the
+/// default back with an empty field.
+pub fn preload_dir(app: &Rc<App>, dir: &str) {
+    let mut s = get();
+    let dir = dir.trim();
+    s.preload_dir = if dir.is_empty() { default_preload_dir().to_string_lossy().into_owned() } else { dir.to_string() };
+    let ok = std::fs::create_dir_all(&s.preload_dir).is_ok();
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_set_note(if ok { "".into() } else { "Папку не удалось создать: проверьте путь".into() });
+    }
+    if ok {
+        set(s);
+    }
+    show(app);
+}
+
+/// The answers, the posters and the read-ahead removed (the library and
+/// what is the viewer's own stay).
+pub fn clear_caches(app: &Rc<App>) {
+    let size = |d: &std::path::Path| -> u64 {
+        std::fs::read_dir(d).map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
+    };
+    let dirs = [crate::data_dir().join("api"), crate::data_dir().join("images"), PathBuf::from(get().preload_dir)];
+    let mut freed = 0;
+    for d in &dirs {
+        freed += size(d);
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                if e.path().is_file() {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_set_note(format!("Освобождено {:.1} ГБ", freed as f64 / (1u64 << 30) as f64).into());
+    }
+}
+
+pub fn sync_now(app: &Rc<App>) {
+    crate::library_sync::now();
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_set_note("Библиотека обновляется…".into());
+    }
+}
+
+pub fn logout(app: &Rc<App>) {
+    let _ = app.client.logout();
+    close(app);
+    crate::login::start(app);
+}
+
+/// The screen's callbacks.
+pub fn wire(ui: &AppWindow, app: &Rc<App>) {
+    let a = app.clone();
+    ui.on_open_settings(move || open(&a));
+    let a = app.clone();
+    ui.on_settings_close(move || close(&a));
+    let a = app.clone();
+    ui.on_settings_flag(move |name, on| flag(&a, &name, on));
+    let a = app.clone();
+    ui.on_settings_preload_gb(move |gb| preload_gb(&a, gb));
+    let a = app.clone();
+    ui.on_settings_preload_dir(move |d| preload_dir(&a, &d));
+    let a = app.clone();
+    ui.on_settings_clear(move || clear_caches(&a));
+    let a = app.clone();
+    ui.on_settings_sync(move || sync_now(&a));
+    let a = app.clone();
+    ui.on_settings_logout(move || logout(&a));
+}

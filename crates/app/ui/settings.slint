@@ -1,0 +1,301 @@
+// «Настройки»: a sheet over the app, grouped as on Apple TV — privacy,
+// playback, the library, the account.
+import { Theme } from "theme.slint";
+import { Pill } from "parts.slint";
+
+/// An on/off switch.
+component Toggle inherits Rectangle {
+    in-out property <bool> on;
+    callback toggled(bool);
+    width: 46px;
+    height: 28px;
+    border-radius: self.height / 2;
+    background: root.on ? #34c759 : #48484a;
+    animate background { duration: 150ms; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        animate x { duration: 150ms; easing: ease-out; }
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: #ffffff;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000060;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.on = !root.on;
+            root.toggled(root.on);
+        }
+    }
+    accessible-role: checkbox;
+    accessible-checked: root.on;
+}
+
+/// A row: a title, a line under it, a control on the right.
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> last;
+    height: max(56px, texts.preferred-height + 22px);
+    texts := VerticalLayout {
+        x: 16px;
+        y: (root.height - self.height) / 2;
+        width: root.width - 16px - 240px;
+        height: self.preferred-height;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        if root.sub != "": Text {
+            text: root.sub;
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        x: root.width - self.width - 16px;
+        width: self.preferred-width;
+        height: root.height;
+        alignment: end;
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+    if !root.last: Rectangle {
+        x: 16px;
+        y: root.height - 1px;
+        width: root.width - 16px;
+        height: 1px;
+        background: #ffffff14;
+    }
+}
+
+/// A group of rows in a rounded card, with a heading over it.
+component Group inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    Text {
+        text: root.title;
+        color: Theme.muted;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    Rectangle {
+        border-radius: 14px;
+        background: Theme.surface;
+        clip: true;
+        VerticalLayout {
+            @children
+        }
+    }
+}
+
+export component SettingsSheet inherits Rectangle {
+    in-out property <bool> anonymous;
+    in-out property <bool> extras;
+    in-out property <bool> trailers;
+    in-out property <bool> preload;
+    in-out property <string> preload-dir;
+    in-out property <float> preload-gb;
+    in property <string> library;
+    in property <string> user;
+    in property <string> note;
+    callback close();
+    callback flag(string, bool);
+    callback set-preload-gb(float);
+    callback set-preload-dir(string);
+    callback clear();
+    callback sync();
+    callback logout();
+    background: #000000a0;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    sheet := Rectangle {
+        width: min(680px, root.width - 48px);
+        height: min(root.height - 48px, col.preferred-height + 40px);
+        border-radius: 20px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #000000c0;
+        clip: true;
+        TouchArea {}
+        fl := Flickable {
+            content-height: col.preferred-height + 40px;
+            col := VerticalLayout {
+                x: 24px;
+                y: 20px;
+                width: sheet.width - 48px;
+                height: self.preferred-height;
+                spacing: 22px;
+                HorizontalLayout {
+                    Text {
+                        text: "Настройки";
+                        color: Theme.text;
+                        font-size: 24px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Pill {
+                        label: "Готово";
+                        primary: true;
+                        horizontal-stretch: 0;
+                        clicked => { root.close(); }
+                    }
+                }
+                Group {
+                    title: "КОНФИДЕНЦИАЛЬНОСТЬ";
+                    Row {
+                        title: "Анонимный режим";
+                        sub: "Kino.pub не узнаёт, что вы смотрите: место остановки, просмотренное и закладки хранятся только на этом компьютере. К kino.pub приложение обращается лишь за списками и видео.";
+                        Toggle {
+                            on <=> root.anonymous;
+                            toggled(v) => { root.flag("anonymous", v); }
+                        }
+                    }
+                    Row {
+                        title: "Сведения из открытых баз";
+                        sub: "Логотипы, фото актёров и награды по номеру IMDb (Cinemeta, Wikidata): эти базы видят, какие страницы вы открываете.";
+                        last: true;
+                        Toggle {
+                            on <=> root.extras;
+                            toggled(v) => { root.flag("extras", v); }
+                        }
+                    }
+                }
+                Group {
+                    title: "ВОСПРОИЗВЕДЕНИЕ";
+                    Row {
+                        title: "Трейлеры";
+                        sub: "Без звука за баннером на главной и на странице фильма.";
+                        Toggle {
+                            on <=> root.trailers;
+                            toggled(v) => { root.flag("trailers", v); }
+                        }
+                    }
+                    Row {
+                        title: "Предзагрузка";
+                        sub: "Фильм загружается вперёд, пока смотрите, озвучки переключаются без паузы, следующая серия начинает грузиться ближе к концу (другие версии фильма — нет).";
+                        Toggle {
+                            on <=> root.preload;
+                            toggled(v) => { root.flag("preload", v); }
+                        }
+                    }
+                    Row {
+                        title: "Объём предзагрузки";
+                        sub: root.preload-gb + " ГБ на диске";
+                        slider := Rectangle {
+                            width: 200px;
+                            height: 28px;
+                            property <float> lo: 1;
+                            property <float> hi: 64;
+                            property <float> at: (root.preload-gb - self.lo) / (self.hi - self.lo);
+                            Rectangle {
+                                height: 4px;
+                                border-radius: 2px;
+                                background: #ffffff30;
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * clamp(slider.at, 0, 1);
+                                    border-radius: 2px;
+                                    background: Theme.text;
+                                }
+                            }
+                            Rectangle {
+                                x: (parent.width - 20px) * clamp(parent.at, 0, 1);
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: #ffffff;
+                            }
+                            gb := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down {
+                                        root.preload-gb = round((parent.lo + clamp(self.mouse-x / self.width, 0, 1) * (parent.hi - parent.lo)) * 2) / 2;
+                                    }
+                                    if e.kind == PointerEventKind.up {
+                                        root.set-preload-gb(root.preload-gb);
+                                    }
+                                }
+                                moved => {
+                                    if self.pressed {
+                                        root.preload-gb = round((parent.lo + clamp(self.mouse-x / self.width, 0, 1) * (parent.hi - parent.lo)) * 2) / 2;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row {
+                        title: "Папка предзагрузки";
+                        sub: "Пустое поле — папка по умолчанию.";
+                        last: true;
+                        Rectangle {
+                            width: 260px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: Theme.surface-hover;
+                            dir := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text <=> root.preload-dir;
+                                color: Theme.text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => { root.set-preload-dir(self.text); }
+                            }
+                        }
+                    }
+                }
+                Group {
+                    title: "БИБЛИОТЕКА";
+                    Row {
+                        title: "Каталог";
+                        sub: root.library;
+                        Pill {
+                            label: "Обновить";
+                            clicked => { root.sync(); }
+                        }
+                    }
+                    Row {
+                        title: "Кэш";
+                        sub: "Ответы kino.pub, постеры и предзагрузка. Библиотека, прогресс и закладки останутся.";
+                        last: true;
+                        Pill {
+                            label: "Очистить";
+                            clicked => { root.clear(); }
+                        }
+                    }
+                }
+                Group {
+                    title: "АККАУНТ";
+                    Row {
+                        title: root.user == "" ? "Kino.pub" : root.user;
+                        sub: "Вход на этом компьютере";
+                        last: true;
+                        Pill {
+                            label: "Выйти";
+                            clicked => { root.logout(); }
+                        }
+                    }
+                }
+                if root.note != "": Text {
+                    text: root.note;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
