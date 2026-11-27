@@ -38,12 +38,19 @@ pub struct State {
     now: RefCell<Option<Now>>,
     /// Where kino.pub was last told the viewer is, s.
     marked: Cell<f64>,
+    /// Where the library was last told, s.
+    kept: Cell<f64>,
     /// Told it was watched (once per video).
     watched_sent: Cell<bool>,
     /// mpv's ids of kino.pub's subtitles, in the menu's order.
     sub_ids: RefCell<Vec<i64>>,
     /// The subtitles picked (menu index, 0 off): kept over reloads.
     sub: Cell<i32>,
+    /// mpv plays a banner's trailer (not a title): silent, in the banner.
+    trailer: Cell<bool>,
+    /// The banner title waited on (a trailer starts after a moment on it).
+    trailer_wait: slint::Timer,
+    trailer_for: Cell<i64>,
     /// What the viewer chose last: the voice's studio and the quality, for
     /// the next episodes too.
     voice: RefCell<String>,
@@ -129,6 +136,8 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
             (4, "paused-for-cache", mpv::FORMAT_FLAG),
             (5, "eof-reached", mpv::FORMAT_FLAG),
             (6, "seeking", mpv::FORMAT_FLAG),
+            (7, "volume", mpv::FORMAT_DOUBLE),
+            (8, "mute", mpv::FORMAT_FLAG),
         ] {
             mpv.observe(id, name, format);
         }
@@ -170,7 +179,7 @@ pub fn attach(ui: &AppWindow) {
         with_app(|app| match state {
             RenderingState::BeforeRendering => {
                 let Some(ui) = weak.upgrade() else { return };
-                if ui.get_screen() != 3 {
+                if ui.get_screen() != 3 && !app.player.trailer.get() {
                     return;
                 }
                 let mut render = app.player.render.borrow_mut();
@@ -201,7 +210,7 @@ pub fn attach(ui: &AppWindow) {
                     r.swapped();
                     // mpv's core may wait for frames (while it sets up the
                     // video, say): keep drawing while the player shows.
-                    if weak.upgrade().is_some_and(|ui| ui.get_screen() == 3) {
+                    if weak.upgrade().is_some_and(|ui| ui.get_screen() == 3) || app.player.trailer.get() {
                         let w = weak.clone();
                         slint::Timer::single_shot(std::time::Duration::from_millis(2), move || {
                             if let Some(ui) = w.upgrade() {
@@ -394,10 +403,18 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
     app.player.sub_ids.borrow_mut().clear();
     ui.set_screen(3);
     app.player.marked.set(resume as f64);
+    app.player.kept.set(resume as f64);
     app.player.watched_sent.set(video.watched == 1);
     *app.player.now.borrow_mut() = Some(now);
     let start_at = if resume > 5 { (resume - 3).to_string() } else { "none".into() };
+    let was_trailer = app.player.trailer.replace(false);
+    app.player.trailer_wait.stop();
+    ui.set_trailer(false);
     send(move |mpv| {
+        if was_trailer {
+            whole_window(mpv);
+            mpv.set("mute", "no");
+        }
         mpv.set("pause", "no");
         mpv.set("start", &start_at);
     });
@@ -428,6 +445,17 @@ fn show_error(ui: &AppWindow, e: &str) {
 
 fn event(app: &Rc<App>, ev: Ev) {
     let Some(ui) = app.ui.upgrade() else { return };
+    if app.player.trailer.get() {
+        // The banner's trailer: shown once it plays, gone when it ends.
+        match ev {
+            Ev::Restarted => ui.set_trailer(true),
+            Ev::Prop(name, v) if name == "eof-reached" && v > 0.5 => stop_trailer(app),
+            Ev::Prop(name, v) if name == "mute" => ui.set_trailer_muted(v > 0.5),
+            Ev::Failed => stop_trailer(app),
+            _ => {}
+        }
+        return;
+    }
     if ui.get_screen() != 3 {
         return;
     }
@@ -439,6 +467,8 @@ fn event(app: &Rc<App>, ev: Ev) {
             }
             "duration" if v.is_finite() && v > 0. => ui.set_player_duration(v as f32),
             "pause" => ui.set_player_paused(v > 0.5),
+            "volume" if v.is_finite() => ui.set_player_level(v as f32),
+            "mute" => ui.set_player_muted(v > 0.5),
             "paused-for-cache" | "seeking" => ui.set_player_buffering(v > 0.5),
             "eof-reached" if v > 0.5 => ended(app),
             _ => {}
@@ -543,6 +573,31 @@ fn reload(app: &Rc<App>) {
     load(url);
 }
 
+/// Speeds of the menu, as in the UI's list.
+const SPEEDS: [f32; 5] = [0.75, 1., 1.25, 1.5, 2.];
+
+pub fn pick_speed(app: &Rc<App>, i: i32) {
+    let Some(speed) = SPEEDS.get(i.max(0) as usize).copied() else { return };
+    send(move |mpv| mpv.set("speed", &speed.to_string()));
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_player_speed(i);
+    }
+}
+
+pub fn set_volume(_app: &Rc<App>, v: f32) {
+    let v = v.clamp(0., 100.);
+    send(move |mpv| {
+        mpv.set("mute", "no");
+        mpv.set("volume", &format!("{v:.0}"));
+    });
+}
+
+pub fn toggle_mute(_app: &Rc<App>) {
+    send(|mpv| {
+        let _ = mpv.command(&["cycle", "mute"]);
+    });
+}
+
 pub fn toggle_pause(_app: &Rc<App>) {
     send(|mpv| {
         let _ = mpv.command(&["cycle", "pause"]);
@@ -591,7 +646,8 @@ pub fn close(app: &Rc<App>) {
         ui.set_screen(2);
     }
     // The page's progress and «continue» are stale now: read them again.
-    crate::detail::retry(app);
+    crate::detail::refresh(app);
+    crate::home::progress_changed(app);
 }
 
 pub fn next(app: &Rc<App>) {
@@ -612,23 +668,35 @@ fn ended(app: &Rc<App>) {
     if has_next { next(app) } else { close(app) }
 }
 
-/// Tells kino.pub every 30 s, and once «watched» at 90 %.
+/// Where the viewer is: into the library every 5 s (the app's own
+/// «continue» reads it), to kino.pub every 30 s through the outbox, and
+/// once «watched» at 90 %.
 fn progress(app: &Rc<App>, t: f64) {
+    if (t - app.player.kept.get()).abs() >= 5. {
+        app.player.kept.set(t);
+        keep(app, t, false);
+    }
     if (t - app.player.marked.get()).abs() >= 30. {
         app.player.marked.set(t);
         send_mark(app, t);
     }
-    let now = app.player.now.borrow();
-    let Some(now) = now.as_ref() else { return };
-    let d = now.video.duration as f64;
-    if !app.player.watched_sent.get() && d > 0. && t >= d * 0.9 {
+    let watched = {
+        let now = app.player.now.borrow();
+        let Some(now) = now.as_ref() else { return };
+        let d = now.video.duration as f64;
+        !app.player.watched_sent.get() && d > 0. && t >= d * 0.9
+    };
+    if watched {
         app.player.watched_sent.set(true);
-        let (client, id, video, season) = (app.client.clone(), now.item.id, now.video.number, now.season);
-        std::thread::spawn(move || {
-            if let Err(e) = client.toggle_watched(id, video, season) {
-                eprintln!("watched: {e}");
-            }
-        });
+        keep(app, t, true);
+        let now = app.player.now.borrow();
+        let Some(now) = now.as_ref() else { return };
+        let mut q = vec![("id", now.item.id.to_string()), ("video", now.video.number.to_string())];
+        if let Some(s) = now.season {
+            q.push(("season", s.to_string()));
+        }
+        app.library.queue("watching/toggle", &q);
+        crate::library_sync::outbox();
     }
 }
 
@@ -637,19 +705,141 @@ fn save_position(app: &Rc<App>) {
     if app.player.now.borrow().is_some()
         && let Some(ui) = app.ui.upgrade()
     {
-        send_mark(app, f64::from(ui.get_player_time()));
+        let t = f64::from(ui.get_player_time());
+        keep(app, t, false);
+        send_mark(app, t);
     }
 }
 
+/// The position into the library.
+fn keep(app: &Rc<App>, t: f64, watched: bool) {
+    let now = app.player.now.borrow();
+    let Some(now) = now.as_ref() else { return };
+    let done = watched || app.player.watched_sent.get() && now.video.watched == 1;
+    app.library.put_progress(&kinopub_core::library::Progress {
+        item: now.item.id,
+        season: now.season.unwrap_or(0),
+        video: now.video.number,
+        time: t as i64,
+        duration: now.video.duration,
+        watched: done,
+        changed: kinopub_core::library::now(),
+    });
+}
+
+/// The position to kino.pub, through the outbox (it waits for the network).
 fn send_mark(app: &Rc<App>, t: f64) {
     let now = app.player.now.borrow();
     let Some(now) = now.as_ref() else { return };
-    let (client, id, video, season) = (app.client.clone(), now.item.id, now.video.number, now.season);
-    std::thread::spawn(move || {
-        if let Err(e) = client.mark_time(id, video, season, t as i64) {
-            eprintln!("marktime: {e}");
-        }
+    let mut q = vec![("id", now.item.id.to_string()), ("video", now.video.number.to_string())];
+    if let Some(s) = now.season {
+        q.push(("season", s.to_string()));
+    }
+    q.push(("time", (t as i64).to_string()));
+    app.library.queue("watching/marktime", &q);
+    crate::library_sync::outbox();
+}
+
+/// The picture over the whole window again (after a trailer).
+fn whole_window(mpv: &mpv::Mpv) {
+    for side in ["left", "right", "top", "bottom"] {
+        mpv.set(&format!("video-margin-ratio-{side}"), "0");
+    }
+    mpv.set("panscan", "0");
+}
+
+/// The banner shows title `id`: its trailer plays after a moment on it
+/// (silent unless the viewer turned the sound on), in the banner.
+pub fn hero_shown(app: &Rc<App>, id: i32) {
+    stop_trailer(app);
+    let Some(ui) = app.ui.upgrade() else { return };
+    if ui.get_screen() != 1 || ui.get_tab() == 4 || id <= 0 {
+        return;
+    }
+    app.player.trailer_for.set(i64::from(id));
+    let weak = Rc::downgrade(app);
+    app.player.trailer_wait.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(2500), move || {
+        let Some(app) = weak.upgrade() else { return };
+        let id = app.player.trailer_for.get();
+        let (client, w) = (app.client.clone(), app.ui.clone());
+        std::thread::spawn(move || {
+            let url = client
+                .get_json("items/trailer", &[("id", id.to_string())])
+                .ok()
+                .and_then(|v| v["trailer"].as_array()?.first()?["url"].as_str().map(str::to_string));
+            if let Some(url) = url {
+                on_ui(&w, move |_| with_app(|app| start_trailer(app, id, url)));
+            }
+        });
     });
+}
+
+fn start_trailer(app: &Rc<App>, id: i64, url: String) {
+    let Some(ui) = app.ui.upgrade() else { return };
+    // Moved on meanwhile: another title, page or the player.
+    if app.player.trailer_for.get() != id || ui.get_screen() != 1 || ui.get_tab() == 4 || app.player.now.borrow().is_some() {
+        return;
+    }
+    if start().is_err() {
+        return;
+    }
+    app.player.trailer.set(true);
+    let muted = ui.get_trailer_muted();
+    let bottom = banner_margin(&ui);
+    send(move |mpv| {
+        mpv.set("mute", if muted { "yes" } else { "no" });
+        mpv.set("start", "none");
+        mpv.set("pause", "no");
+        mpv.set("video-margin-ratio-bottom", &format!("{bottom:.4}"));
+        // Cropped to fill the banner, as the art.
+        mpv.set("panscan", "1.0");
+    });
+    if app.player.render.borrow().is_some() {
+        load(url);
+    } else {
+        *app.player.pending.borrow_mut() = Some(url);
+    }
+    ui.window().request_redraw();
+}
+
+/// The window below the banner, as a share of its height.
+fn banner_margin(ui: &AppWindow) -> f32 {
+    let h = ui.window().size().height as f32 / ui.window().scale_factor();
+    let hero = ui.get_hero_height();
+    if h > 0. { (1. - hero / h).clamp(0., 0.95) } else { 0. }
+}
+
+/// The window was resized: the trailer keeps to the banner.
+pub fn fit_trailer(app: &Rc<App>) {
+    if !app.player.trailer.get() {
+        return;
+    }
+    let Some(ui) = app.ui.upgrade() else { return };
+    let bottom = banner_margin(&ui);
+    send(move |mpv| mpv.set("video-margin-ratio-bottom", &format!("{bottom:.4}")));
+}
+
+/// No trailer (another page, a title opened, the player).
+pub fn stop_trailer(app: &Rc<App>) {
+    app.player.trailer_wait.stop();
+    if app.player.trailer.replace(false) {
+        send(|mpv| {
+            let _ = mpv.command(&["stop"]);
+            whole_window(mpv);
+        });
+    }
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_trailer(false);
+    }
+}
+
+pub fn trailer_mute(app: &Rc<App>) {
+    let Some(ui) = app.ui.upgrade() else { return };
+    let muted = !ui.get_trailer_muted();
+    ui.set_trailer_muted(muted);
+    if app.player.trailer.get() {
+        send(move |mpv| mpv.set("mute", if muted { "yes" } else { "no" }));
+    }
 }
 
 /// The episode after (season, number): the next in the season, or the first
@@ -669,7 +859,7 @@ fn split(t: &str) -> (String, String) {
 }
 
 /// «rus» → «Русский».
-fn lang_name(code: &str) -> String {
+pub fn lang_name(code: &str) -> String {
     match code {
         "rus" | "ru" => "Русский",
         "eng" | "en" => "Английский",

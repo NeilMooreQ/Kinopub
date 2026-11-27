@@ -6,8 +6,11 @@
 
 pub mod api;
 pub mod auth;
+pub mod cache;
+pub mod library;
 pub mod model;
 pub mod store;
+pub mod sync;
 
 pub use api::{Client, ContentType, Feed};
 pub use auth::{DeviceCode, Poll, Token};

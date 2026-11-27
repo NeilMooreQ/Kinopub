@@ -1,60 +1,119 @@
+// The player over the video, as the Apple TV app lays it out: a pill with
+// back and full screen top left, the volume top right, ⟲10 ▶ ⟳10 in the
+// middle, what plays bottom left, the menus bottom right, and the seek bar
+// in a pill along the bottom. All of it fades while the video plays and the
+// pointer rests. mpv draws the picture under it.
 import { Theme } from "theme.slint";
 
-/// A round button with a vector glyph or short text.
-component RoundButton inherits Rectangle {
-    in property <string> glyph;
-    in property <string> label;
-    in property <length> size: 48px;
-    callback clicked();
+/// A vector glyph by name (16×16 box), in the text colour.
+component Glyph inherits Rectangle {
+    in property <string> name;
+    in property <length> size: 18px;
     width: self.size;
     height: self.size;
-    border-radius: self.height / 2;
-    background: ta.has-hover ? #ffffff30 : #ffffff00;
+    if root.name == "play": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 3 1 L 15 8 L 3 15 Z";
+        fill: Theme.text;
+    }
+    if root.name == "pause": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 3 1 L 6.5 1 L 6.5 15 L 3 15 Z M 9.5 1 L 13 1 L 13 15 L 9.5 15 Z";
+        fill: Theme.text;
+    }
+    if root.name == "back": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 11 1 L 4 8 L 11 15";
+        stroke: Theme.text;
+        stroke-width: 2px;
+    }
+    if root.name == "full": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+    }
+    if root.name == "window": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 6 1 L 6 6 L 1 6 M 10 1 L 10 6 L 15 6 M 15 10 L 10 10 L 10 15 M 1 10 L 6 10 L 6 15";
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+    }
+    if root.name == "volume" || root.name == "muted": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z";
+        fill: Theme.text;
+    }
+    if root.name == "volume": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
+        stroke: Theme.text;
+        stroke-width: 1.4px;
+    }
+    if root.name == "muted": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5";
+        stroke: Theme.text;
+        stroke-width: 1.5px;
+    }
+    if root.name == "subs": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 1.5 2 L 14.5 2 L 14.5 11 L 6.5 11 L 3.5 14 L 3.5 11 L 1.5 11 Z M 4.5 5.5 L 11.5 5.5 M 4.5 8 L 9.5 8";
+        stroke: Theme.text;
+        stroke-width: 1.4px;
+    }
+    if root.name == "audio": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 1.5 6.5 L 1.5 9.5 M 4.5 4 L 4.5 12 M 7.5 1.5 L 7.5 14.5 M 10.5 4.5 L 10.5 11.5 M 13.5 6 L 13.5 10";
+        stroke: Theme.text;
+        stroke-width: 1.6px;
+    }
+    if root.name == "speed": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 2.5 12.5 A 6.5 6.5 0 1 1 13.5 12.5 M 8 9 L 11 5.5";
+        stroke: Theme.text;
+        stroke-width: 1.5px;
+    }
+    if root.name == "next": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 2 2 L 10 8 L 2 14 Z M 12 2 L 14.5 2 L 14.5 14 L 12 14 Z";
+        fill: Theme.text;
+    }
+}
+
+/// A button in a pill: a glyph or a short text.
+component PillButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    width: root.text != "" ? t.preferred-width + 20px : 36px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.on ? #ffffff40 : (ta.has-hover ? #ffffff24 : #ffffff00);
     animate background { duration: 120ms; }
-    if root.glyph == "play": Path {
-        width: root.size * 0.36;
-        height: root.size * 0.42;
-        x: (parent.width - self.width) / 2 + root.size * 0.04;
-        commands: "M 0 0 L 12 7 L 0 14 Z";
-        fill: Theme.text;
+    if root.glyph != "": Glyph {
+        name: root.glyph;
+        size: 17px;
     }
-    if root.glyph == "pause": Path {
-        width: root.size * 0.32;
-        height: root.size * 0.4;
-        commands: "M 0 0 L 4 0 L 4 14 L 0 14 Z M 8 0 L 12 0 L 12 14 L 8 14 Z";
-        fill: Theme.text;
-    }
-    if root.glyph == "back": Path {
-        width: 10px;
-        height: 18px;
-        commands: "M 9 1 L 1 9 L 9 17";
-        stroke: Theme.text;
-        stroke-width: 2.5px;
-    }
-    if root.glyph == "full": Path {
-        width: 18px;
-        height: 18px;
-        commands: "M 0 6 L 0 0 L 6 0 M 12 0 L 18 0 L 18 6 M 18 12 L 18 18 L 12 18 M 6 18 L 0 18 L 0 12";
-        stroke: Theme.text;
-        stroke-width: 2px;
-    }
-    if root.glyph == "window": Path {
-        width: 18px;
-        height: 18px;
-        commands: "M 6 0 L 6 6 L 0 6 M 12 0 L 12 6 L 18 6 M 18 12 L 12 12 L 12 18 M 0 12 L 6 12 L 6 18";
-        stroke: Theme.text;
-        stroke-width: 2px;
-    }
-    if root.glyph == "next": Path {
-        width: 18px;
-        height: 16px;
-        commands: "M 0 0 L 11 8 L 0 16 Z M 14 0 L 17 0 L 17 16 L 14 16 Z";
-        fill: Theme.text;
-    }
-    if root.glyph == "": Text {
-        text: root.label;
+    t := Text {
+        visible: root.text != "";
+        text: root.text;
         color: Theme.text;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 700;
     }
     ta := TouchArea {
@@ -62,31 +121,49 @@ component RoundButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
     accessible-role: button;
-    accessible-label: root.label != "" ? root.label : root.glyph;
+    accessible-label: root.label;
 }
 
-/// A text button that opens a menu: «Озвучка», «Субтитры», «Качество».
-component MenuButton inherits Rectangle {
+/// A round button over the picture: ⟲10, ▶, ⟳10.
+component Circle inherits Rectangle {
+    in property <length> size: 64px;
+    in property <string> glyph;
+    /// ⟲ / ⟳ with «10» inside, instead of a glyph.
+    in property <int> skip;
     in property <string> label;
-    in property <string> value;
-    in property <bool> open;
     callback clicked();
-    height: 40px;
-    width: t.preferred-width + 28px;
-    border-radius: 20px;
-    background: root.open ? #ffffff40 : (ta.has-hover ? #ffffff28 : #ffffff14);
+    width: root.size;
+    height: root.size;
+    border-radius: self.height / 2;
+    background: ta.pressed ? #ffffff50 : (ta.has-hover ? #ffffff38 : #2a2a2cb8);
     animate background { duration: 120ms; }
-    t := Text {
-        text: root.value == "" ? root.label : root.label + ": " + root.value;
+    if root.skip == 0: Glyph {
+        name: root.glyph;
+        size: root.size * 0.38;
+        x: (parent.width - self.width) / 2 + (root.glyph == "play" ? root.size * 0.03 : 0px);
+    }
+    if root.skip != 0: Path {
+        width: root.size * 0.5;
+        height: root.size * 0.5;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        // A circle open at the top with an arrow at its start.
+        commands: root.skip < 0 ? "M 9 3.6 A 9 9 0 1 0 12 3 L 12 3 M 12 3 L 8 0.5 M 12 3 L 8 6" : "M 15 3.6 A 9 9 0 1 1 12 3 L 12 3 M 12 3 L 16 0.5 M 12 3 L 16 6";
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+    }
+    if root.skip != 0: Text {
+        text: "10";
         color: Theme.text;
-        font-size: 14px;
-        font-weight: 600;
-        overflow: elide;
+        font-size: root.size * 0.2;
+        font-weight: 700;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    accessible-role: button;
+    accessible-label: root.label;
 }
 
 /// mm:ss or h:mm:ss.
@@ -103,9 +180,6 @@ global Clock {
     }
 }
 
-/// The player over the video (mpv draws under the UI): title on top, a
-/// seek bar and buttons at the bottom; all hide while the video plays and
-/// the pointer rests.
 export component PlayerPage inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
@@ -122,6 +196,11 @@ export component PlayerPage inherits Rectangle {
     in property <int> sub;
     in property <[string]> qualities;
     in property <int> quality;
+    /// 0..100; and whether muted.
+    in property <float> volume: 100;
+    in property <bool> muted;
+    in property <[string]> speeds: ["0,75×", "Обычная", "1,25×", "1,5×", "2×"];
+    in property <int> speed: 1;
     callback toggle-pause();
     callback seek(float);
     callback step(float);
@@ -130,12 +209,15 @@ export component PlayerPage inherits Rectangle {
     callback pick-audio(int);
     callback pick-sub(int);
     callback pick-quality(int);
+    callback pick-speed(int);
+    callback set-volume(float);
+    callback toggle-mute();
     callback toggle-fullscreen();
-    /// 0 none, 1 audio, 2 subtitles, 3 quality.
+    /// 0 none, 1 audio, 2 subtitles, 3 quality, 4 speed.
     property <int> menu;
     property <int> idle;
-    property <bool> shown: root.paused || root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed;
-    // Where a drag on the bar would seek to, 0..1.
+    property <bool> shown: root.paused || root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed || vol.pressed;
+    /// Where a drag on the bar would seek to, 0..1.
     property <float> drag: 0;
     background: transparent;
     Timer {
@@ -146,12 +228,28 @@ export component PlayerPage inherits Rectangle {
     // The whole picture: a click pauses, a double click fills the screen.
     TouchArea {
         mouse-cursor: root.shown ? MouseCursor.default : MouseCursor.none;
-        moved => { root.idle = 0; }
+        changed mouse-x => { root.idle = 0; }
+        changed mouse-y => { root.idle = 0; }
         clicked => {
             root.idle = 0;
             if root.menu != 0 { root.menu = 0; } else { root.toggle-pause(); }
         }
         double-clicked => { root.toggle-fullscreen(); }
+    }
+    // Shades so the controls read on any picture.
+    Rectangle {
+        height: 140px;
+        y: 0;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        background: @linear-gradient(180deg, #00000090 0%, #00000000 100%);
+    }
+    Rectangle {
+        height: 220px;
+        y: parent.height - self.height;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        background: @linear-gradient(0deg, #000000b8 0%, #00000000 100%);
     }
     if root.buffering && root.error == "": Rectangle {
         width: 56px;
@@ -173,103 +271,218 @@ export component PlayerPage inherits Rectangle {
             transform-rotation: mod(animation-tick() / 1ms, 900) / 900 * 360deg;
         }
     }
-    if root.error != "": VerticalLayout {
-        alignment: center;
-        spacing: 14px;
-        Text {
-            text: root.error;
-            color: Theme.text;
-            font-size: 17px;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
+    if root.error != "": Text {
+        y: parent.height * 0.3;
+        width: parent.width - 80px;
+        x: 40px;
+        text: root.error;
+        color: Theme.text;
+        font-size: 17px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
     }
-    // Top: back and what plays.
+    // Everything else fades together.
     Rectangle {
-        height: 120px;
-        y: 0;
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 250ms; }
-        background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
-        RoundButton {
+        // Top left: back, full screen.
+        Rectangle {
             x: 24px;
-            y: 20px;
-            glyph: "back";
-            label: "Назад";
-            clicked => { root.close(); }
-        }
-        VerticalLayout {
-            x: 88px;
             y: 22px;
-            width: parent.width - 120px;
-            height: 50px;
+            width: tl.preferred-width + 8px;
+            height: 40px;
+            border-radius: 20px;
+            background: #2a2a2cc8;
+            tl := HorizontalLayout {
+                padding: 4px;
+                spacing: 2px;
+                PillButton {
+                    glyph: "back";
+                    label: "Назад";
+                    clicked => { root.close(); }
+                }
+                PillButton {
+                    glyph: root.fullscreen ? "window" : "full";
+                    label: root.fullscreen ? "Окно" : "Во весь экран";
+                    clicked => { root.toggle-fullscreen(); }
+                }
+            }
+        }
+        // Top right: the volume.
+        volume-box := Rectangle {
+            x: parent.width - self.width - 24px;
+            y: 22px;
+            width: 190px;
+            height: 40px;
+            border-radius: 20px;
+            background: #2a2a2cc8;
+            property <float> level: root.muted ? 0 : root.volume / 100;
+            vol := TouchArea {
+                x: 16px;
+                width: parent.width - 64px;
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        root.set-volume(clamp(self.mouse-x / self.width, 0, 1) * 100);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.set-volume(clamp(self.mouse-x / self.width, 0, 1) * 100);
+                    }
+                }
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff40;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(volume-box.level, 0, 1);
+                        border-radius: 2px;
+                        background: Theme.text;
+                    }
+                }
+                Rectangle {
+                    x: parent.width * clamp(volume-box.level, 0, 1) - 7px;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: Theme.text;
+                }
+            }
+            PillButton {
+                x: parent.width - self.width - 6px;
+                glyph: root.muted || root.volume <= 0 ? "muted" : "volume";
+                label: root.muted ? "Включить звук" : "Выключить звук";
+                clicked => { root.toggle-mute(); }
+            }
+        }
+        // The middle: ⟲10 ▶ ⟳10.
+        HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - 96px) / 2;
+            width: self.preferred-width;
+            height: 96px;
+            spacing: 56px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Circle {
+                    skip: -10;
+                    label: "Назад на 10 секунд";
+                    clicked => { root.step(-10); }
+                }
+            }
+            Circle {
+                size: 96px;
+                glyph: root.paused ? "play" : "pause";
+                label: root.paused ? "Играть" : "Пауза";
+                clicked => { root.toggle-pause(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Circle {
+                    skip: 10;
+                    label: "Вперёд на 10 секунд";
+                    clicked => { root.step(10); }
+                }
+            }
+        }
+        // Bottom left: what plays.
+        VerticalLayout {
+            x: 26px;
+            y: parent.height - 72px - self.height - 14px;
+            width: parent.width * 0.5;
+            height: self.preferred-height;
             spacing: 2px;
             Text {
-                text: root.title;
+                text: root.subtitle;
                 color: Theme.text;
-                font-size: 20px;
+                font-size: 14px;
                 font-weight: 700;
                 overflow: elide;
             }
             Text {
-                text: root.subtitle;
-                color: #d0d0d8;
-                font-size: 14px;
+                text: root.title;
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 800;
                 overflow: elide;
             }
         }
-    }
-    // Bottom: the bar and the buttons.
-    Rectangle {
-        y: parent.height - self.height;
-        height: 190px;
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: 250ms; }
-        background: @linear-gradient(0deg, #000000d0 0%, #00000000 100%);
-        // The seek bar: thicker under the pointer.
-        track := Rectangle {
-            x: 40px;
-            y: 76px;
-            width: parent.width - 80px;
-            height: 24px;
+        // Bottom right: next, subtitles, voices, quality, speed.
+        Rectangle {
+            x: parent.width - self.width - 24px;
+            y: parent.height - 72px - self.height - 14px;
+            width: br.preferred-width + 8px;
+            height: 40px;
+            border-radius: 20px;
+            background: #2a2a2cc8;
+            br := HorizontalLayout {
+                padding: 4px;
+                spacing: 2px;
+                if root.has-next: PillButton {
+                    glyph: "next";
+                    label: "Следующая серия";
+                    clicked => { root.next(); }
+                }
+                if root.subs.length > 1: PillButton {
+                    glyph: "subs";
+                    label: "Субтитры";
+                    on: root.menu == 2;
+                    clicked => { root.menu = root.menu == 2 ? 0 : 2; }
+                }
+                if root.audios.length > 1: PillButton {
+                    glyph: "audio";
+                    label: "Озвучка";
+                    on: root.menu == 1;
+                    clicked => { root.menu = root.menu == 1 ? 0 : 1; }
+                }
+                if root.qualities.length > 1: PillButton {
+                    text: root.qualities[root.quality];
+                    label: "Качество";
+                    on: root.menu == 3;
+                    clicked => { root.menu = root.menu == 3 ? 0 : 3; }
+                }
+                PillButton {
+                    glyph: "speed";
+                    label: "Скорость";
+                    on: root.menu == 4;
+                    clicked => { root.menu = root.menu == 4 ? 0 : 4; }
+                }
+            }
+        }
+        // The seek bar in a pill.
+        seek-box := Rectangle {
+            x: 24px;
+            y: parent.height - self.height - 22px;
+            width: parent.width - 48px;
+            height: 40px;
+            border-radius: 20px;
+            background: #2a2a2cc8;
             property <float> at: bar.pressed ? root.drag : (root.duration > 0 ? root.time / root.duration : 0);
-            property <length> thick: bar.has-hover || bar.pressed ? 8px : 5px;
-            animate thick { duration: 120ms; }
-            Rectangle {
-                y: (parent.height - parent.thick) / 2;
-                height: parent.thick;
-                border-radius: self.height / 2;
-                background: #ffffff38;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * clamp(track.at, 0, 1);
-                    border-radius: self.height / 2;
-                    background: Theme.text;
-                }
+            Text {
+                x: 16px;
+                width: 56px;
+                text: Clock.text(bar.pressed ? root.drag * root.duration : root.time);
+                color: #d8d8de;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
             }
-            if bar.has-hover || bar.pressed: Rectangle {
-                x: parent.width * clamp(parent.at, 0, 1) - 8px;
-                y: (parent.height - 16px) / 2;
-                width: 16px;
-                height: 16px;
-                border-radius: 8px;
-                background: Theme.text;
-            }
-            if bar.pressed: Rectangle {
-                x: clamp(parent.width * root.drag - 34px, 0, parent.width - 68px);
-                y: -36px;
-                width: 68px;
-                height: 28px;
-                border-radius: 8px;
-                background: #000000c0;
-                Text {
-                    text: Clock.text(root.drag * root.duration);
-                    color: Theme.text;
-                    font-size: 14px;
-                    font-weight: 700;
-                }
+            Text {
+                x: parent.width - 16px - self.width;
+                width: 64px;
+                text: "−" + Clock.text(root.duration - (bar.pressed ? root.drag * root.duration : root.time));
+                color: #d8d8de;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: right;
+                vertical-alignment: center;
             }
             bar := TouchArea {
+                x: 80px;
+                width: parent.width - 168px;
                 mouse-cursor: pointer;
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down {
@@ -285,90 +498,55 @@ export component PlayerPage inherits Rectangle {
                         root.drag = clamp(self.mouse-x / self.width, 0, 1);
                     }
                 }
-            }
-        }
-        Text {
-            x: 40px;
-            y: 104px;
-            text: Clock.text(bar.pressed ? root.drag * root.duration : root.time);
-            color: #d8d8de;
-            font-size: 13px;
-            font-weight: 600;
-        }
-        Text {
-            x: parent.width - 40px - self.width;
-            y: 104px;
-            text: "−" + Clock.text(root.duration - (bar.pressed ? root.drag * root.duration : root.time));
-            color: #d8d8de;
-            font-size: 13px;
-            font-weight: 600;
-        }
-        // Buttons: steps and play in the middle, menus on the right.
-        HorizontalLayout {
-            x: (parent.width - self.preferred-width) / 2;
-            y: 120px;
-            height: 60px;
-            spacing: 18px;
-            RoundButton {
-                y: 6px;
-                label: "−10";
-                clicked => { root.step(-10); }
-            }
-            RoundButton {
-                size: 60px;
-                glyph: root.paused ? "play" : "pause";
-                label: root.paused ? "Играть" : "Пауза";
-                clicked => { root.toggle-pause(); }
-            }
-            RoundButton {
-                y: 6px;
-                label: "+10";
-                clicked => { root.step(10); }
-            }
-        }
-        HorizontalLayout {
-            x: parent.width - 40px - self.preferred-width;
-            y: 130px;
-            height: 40px;
-            spacing: 10px;
-            if root.has-next: MenuButton {
-                label: "Следующая";
-                clicked => { root.next(); }
-            }
-            if root.audios.length > 1: MenuButton {
-                label: "Озвучка";
-                open: root.menu == 1;
-                clicked => { root.menu = root.menu == 1 ? 0 : 1; }
-            }
-            if root.subs.length > 1: MenuButton {
-                label: "Субтитры";
-                open: root.menu == 2;
-                clicked => { root.menu = root.menu == 2 ? 0 : 2; }
-            }
-            if root.qualities.length > 1: MenuButton {
-                label: "Качество";
-                value: root.qualities[root.quality];
-                open: root.menu == 3;
-                clicked => { root.menu = root.menu == 3 ? 0 : 3; }
-            }
-            RoundButton {
-                size: 40px;
-                glyph: root.fullscreen ? "window" : "full";
-                label: root.fullscreen ? "Окно" : "Во весь экран";
-                clicked => { root.toggle-fullscreen(); }
+                Rectangle {
+                    height: bar.has-hover || bar.pressed ? 6px : 4px;
+                    animate height { duration: 120ms; }
+                    border-radius: self.height / 2;
+                    background: #ffffff38;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(track-at.at, 0, 1);
+                        border-radius: self.height / 2;
+                        background: Theme.text;
+                    }
+                }
+                track-at := Rectangle {
+                    property <float> at: seek-box.at;
+                    x: parent.width * clamp(self.at, 0, 1) - 8px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: Theme.text;
+                    drop-shadow-blur: 6px;
+                    drop-shadow-color: #00000080;
+                }
+                if bar.pressed: Rectangle {
+                    x: clamp(parent.width * root.drag - 34px, 0, parent.width - 68px);
+                    y: -40px;
+                    width: 68px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: #000000c0;
+                    Text {
+                        text: Clock.text(root.drag * root.duration);
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                    }
+                }
             }
         }
     }
     // The open menu: a list over the buttons, the current one marked.
     if root.menu != 0: menu-box := Rectangle {
-        property <[string]> options: root.menu == 1 ? root.audios : root.menu == 2 ? root.subs : root.qualities;
-        property <int> current: root.menu == 1 ? root.audio : root.menu == 2 ? root.sub : root.quality;
-        x: parent.width - 40px - self.width;
+        property <[string]> options: root.menu == 1 ? root.audios : root.menu == 2 ? root.subs : root.menu == 3 ? root.qualities : root.speeds;
+        property <int> current: root.menu == 1 ? root.audio : root.menu == 2 ? root.sub : root.menu == 3 ? root.quality : root.speed;
+        x: parent.width - 24px - self.width;
         width: 340px;
         height: min(parent.height - 260px, list.preferred-height + 16px);
-        y: parent.height - 70px - self.height;
+        y: parent.height - 140px - self.height;
         border-radius: 16px;
-        background: #1c1c23f2;
+        background: #2a2a2cf4;
         drop-shadow-blur: 30px;
         drop-shadow-color: #000000a0;
         clip: true;
@@ -379,7 +557,7 @@ export component PlayerPage inherits Rectangle {
                 padding-left: 8px;
                 padding-right: 8px;
                 for o[i] in menu-box.options: Rectangle {
-                    height: 40px;
+                    height: 38px;
                     border-radius: 10px;
                     background: ota.has-hover ? #ffffff1c : transparent;
                     if i == menu-box.current: Path {
@@ -405,6 +583,7 @@ export component PlayerPage inherits Rectangle {
                             if root.menu == 1 { root.pick-audio(i); }
                             if root.menu == 2 { root.pick-sub(i); }
                             if root.menu == 3 { root.pick-quality(i); }
+                            if root.menu == 4 { root.pick-speed(i); }
                             root.menu = 0;
                         }
                     }

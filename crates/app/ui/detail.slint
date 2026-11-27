@@ -1,12 +1,24 @@
+// A title's page, as the Apple TV app lays it out: the art (or trailer)
+// full width with what it is at the bottom left — name, kind and genres,
+// the episode next, the plot, year and length with chips, play with how far
+// you got, «+» — and the cast at the bottom right. Below: the season and its
+// episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
-import { Pill, Arrow } from "parts.slint";
+import { Card, Pill, Arrow, Wheel, PosterCard } from "parts.slint";
 
 /// A title's page head.
 export struct Detail {
     id: int,
     title: string,
     original: string,
+    /// «Сериал · Комедия · Мультфильм».
+    kind-line: string,
+    /// For a series: «С29, Э5 · Мы будем клубными».
+    next-line: string,
+    /// «1997 · 22 мин».
     info: string,
+    /// Little outlined chips after it: «1080p», «5.1», «СУБ».
+    chips: [string],
     plot: string,
     cast: string,
     director: string,
@@ -16,10 +28,19 @@ export struct Detail {
     art: image,
     loaded: bool,
     series: bool,
-    /// «Смотреть», «Продолжить · S1E3», …
+    /// «Смотреть», «Продолжить», …; the bar inside the button (0 none).
     play-label: string,
-    /// Under the button: «осталось 42 мин».
+    play-progress: float,
+    /// «осталось 42 мин».
     play-note: string,
+    /// In a bookmark folder.
+    saved: bool,
+}
+
+/// A bookmark folder in the «+» menu.
+export struct SaveFolder {
+    title: string,
+    on: bool,
 }
 
 export struct Episode {
@@ -34,36 +55,35 @@ export struct Episode {
     watched: bool,
 }
 
-/// An episode: a still, its number and name.
+/// Someone in «Актёры и съёмочная группа».
+export struct Person {
+    name: string,
+    role: string,
+    initials: string,
+}
+
+/// A line of the facts: «Год» — «2023».
+export struct Fact {
+    label: string,
+    value: string,
+}
+
+/// An episode: the still on top, «СЕРИЯ 3», its name and length below, all
+/// in one card.
 component EpisodeCard inherits Rectangle {
     in property <Episode> ep;
     callback clicked();
     property <bool> hot: ta.has-hover;
-    width: 288px;
-    height: 162px + 58px;
+    width: 300px;
+    height: 169px + 74px;
+    border-radius: 14px;
+    background: self.hot ? Theme.surface-hover : Theme.surface;
+    animate background { duration: 150ms; }
+    clip: true;
     Rectangle {
-        width: parent.width;
-        height: 162px;
         y: 0;
-        border-radius: Theme.r-card;
-        drop-shadow-blur: root.hot ? 24px : 0px;
-        drop-shadow-offset-y: root.hot ? 10px : 0px;
-        drop-shadow-color: #000000b0;
-        animate drop-shadow-blur, drop-shadow-offset-y { duration: 200ms; }
-        background: Theme.bg;
-        transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-scale: still.transform-scale;
-    }
-    still := Rectangle {
-        width: parent.width;
-        height: 162px;
-        y: 0;
-        border-radius: Theme.r-card;
-        clip: true;
-        background: Theme.surface;
-        transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-scale: root.hot ? 1.05 : 1;
-        animate transform-scale { duration: 200ms; easing: ease-out; }
+        height: 169px;
+        background: #000000;
         Image {
             source: root.ep.thumb;
             width: parent.width;
@@ -72,7 +92,6 @@ component EpisodeCard inherits Rectangle {
             opacity: root.ep.loaded ? 1 : 0;
             animate opacity { duration: 300ms; }
         }
-        // Play under the pointer.
         Rectangle {
             background: #00000066;
             opacity: root.hot ? 1 : 0;
@@ -93,8 +112,8 @@ component EpisodeCard inherits Rectangle {
             }
         }
         if root.ep.watched: Rectangle {
-            x: parent.width - self.width - 8px;
-            y: 8px;
+            x: parent.width - self.width - 10px;
+            y: 10px;
             width: 24px;
             height: 24px;
             border-radius: self.height / 2;
@@ -108,9 +127,9 @@ component EpisodeCard inherits Rectangle {
             }
         }
         if root.ep.progress > 0: Rectangle {
-            x: 10px;
+            x: 12px;
             y: parent.height - 12px;
-            width: parent.width - 20px;
+            width: parent.width - 24px;
             height: 4px;
             border-radius: 2px;
             background: #ffffff40;
@@ -122,49 +141,122 @@ component EpisodeCard inherits Rectangle {
             }
         }
     }
-    Text {
-        y: 162px + 12px;
-        width: parent.width;
-        text: root.ep.number + ". " + root.ep.title;
-        color: root.hot ? Theme.text : #d8d8de;
-        font-size: Theme.size-card;
-        font-weight: 600;
-        overflow: elide;
-    }
-    Text {
-        y: 162px + 31px;
-        width: parent.width;
-        text: root.ep.info;
-        color: Theme.muted;
-        font-size: Theme.size-small;
-        overflow: elide;
+    VerticalLayout {
+        y: 169px;
+        height: 74px;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        spacing: 2px;
+        Text {
+            text: "СЕРИЯ " + root.ep.number;
+            color: Theme.muted;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        Text {
+            text: root.ep.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.ep.info;
+            color: Theme.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
     accessible-role: button;
-    accessible-label: root.ep.number + ". " + root.ep.title;
+    accessible-label: "Серия " + root.ep.number + ". " + root.ep.title;
 }
 
-/// A rating chip: «IMDb 8.7».
+/// A small outlined chip: «IMDb 8.7», «1080p».
 component Chip inherits Rectangle {
     in property <string> label;
-    height: 26px;
-    width: t.preferred-width + 18px;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: #ffffff40;
+    in property <bool> filled;
+    height: 20px;
+    width: t.preferred-width + 12px;
+    border-radius: 4px;
+    border-width: root.filled ? 0px : 1px;
+    border-color: #ffffff70;
+    background: root.filled ? #ffffffd0 : transparent;
     t := Text {
         text: root.label;
-        color: Theme.text;
-        font-size: Theme.size-small;
+        color: root.filled ? Theme.on-primary : Theme.text;
+        font-size: 11px;
         font-weight: 700;
     }
 }
 
-/// A movie's or a series' page: art behind, what it is, play; for a series
-/// its seasons and episodes.
+/// «▶ ━━━ 38 мин»: the play button with how far you got.
+component PlayButton inherits Rectangle {
+    in property <string> label;
+    in property <float> progress;
+    in property <string> note;
+    callback clicked();
+    height: 44px;
+    width: row.preferred-width + 40px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? #ffffff : Theme.primary;
+    animate background { duration: 150ms; }
+    row := HorizontalLayout {
+        x: 20px;
+        width: self.preferred-width;
+        spacing: 10px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 14px;
+                commands: "M 0 0 L 12 7 L 0 14 Z";
+                fill: Theme.on-primary;
+            }
+        }
+        if root.progress > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 46px;
+                height: 4px;
+                border-radius: 2px;
+                background: #0b0b0f40;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    border-radius: 2px;
+                    background: Theme.on-primary;
+                }
+            }
+        }
+        Text {
+            text: root.progress > 0 && root.note != "" ? root.note : root.label;
+            color: Theme.on-primary;
+            font-size: Theme.size-body;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.label;
+}
+
+/// A section's title: «Похожее».
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: Theme.size-shelf;
+    font-weight: 700;
+}
+
 export component DetailPage inherits Rectangle {
     in property <Detail> detail;
     in property <bool> loading;
@@ -172,196 +264,447 @@ export component DetailPage inherits Rectangle {
     in property <[string]> seasons;
     in-out property <int> season;
     in property <[Episode]> episodes;
+    in property <[Card]> similar;
+    in property <[Person]> people;
+    in property <[Fact]> facts;
+    in property <[Fact]> languages;
+    in property <[Fact]> quality;
     in-out property <length> scroll <=> page.content-y;
     callback back();
     callback play();
     callback play-episode(int, int);
     callback pick-season(int);
+    callback open(int);
     callback retry();
+    callback save();
+    callback save-in(int);
+    in property <[SaveFolder]> save-folders;
+    in-out property <bool> save-open;
+    property <bool> seasons-open;
+    property <bool> plot-open;
     background: Theme.bg;
     page := Flickable {
+        interactive: false;
         content-height: col.preferred-height;
-        col := VerticalLayout {
-            padding-bottom: 56px;
-            spacing: 28px;
-            // The head: art, shades, text.
-            Rectangle {
-                height: clamp(root.width * 0.42, 460px, 680px);
-                clip: true;
-                Image {
-                    source: root.detail.art;
-                    width: parent.width;
-                    height: parent.height;
-                    image-fit: cover;
-                    opacity: root.detail.loaded ? 1 : 0;
-                    animate opacity { duration: 500ms; }
+        animate content-y { duration: 180ms; easing: ease-out; }
+        Wheel {
+            width: page.width;
+            height: col.preferred-height;
+            offset <=> page.content-y;
+            room: page.content-height - page.height;
+            col := VerticalLayout {
+                padding-bottom: 64px;
+                spacing: 34px;
+                // The head: the art full width, what it is over its bottom.
+                Rectangle {
+                    height: clamp(root.width * 0.52, 480px, 760px);
+                    background: #000000;
+                    clip: true;
+                    Image {
+                        source: root.detail.art;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                        opacity: root.detail.loaded ? 1 : 0;
+                        animate opacity { duration: 500ms; }
+                    }
+                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1ed0 18%, #1c1c1e00 52%); }
+                    Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
+                    head := VerticalLayout {
+                        x: Theme.side;
+                        y: parent.height - self.height - 8px;
+                        width: min(560px, parent.width * 0.48);
+                        height: self.preferred-height;
+                        spacing: 9px;
+                        Text {
+                            text: root.detail.title;
+                            color: Theme.text;
+                            font-size: 50px;
+                            font-weight: 800;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            if root.detail.imdb != "": VerticalLayout {
+                                alignment: center;
+                                Chip { label: root.detail.imdb; }
+                            }
+                            if root.detail.kp != "": VerticalLayout {
+                                alignment: center;
+                                Chip { label: root.detail.kp; }
+                            }
+                            Text {
+                                text: root.detail.kind-line;
+                                color: #e0e0e6;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.detail.next-line != "": Text {
+                            text: root.detail.next-line;
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.detail.plot;
+                            color: #d0d0d6;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            height: root.plot-open ? self.preferred-height : min(self.preferred-height, 3 * 19px);
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.plot-open = !root.plot-open; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.detail.info;
+                                color: #c8c8ce;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            for c in root.detail.chips: VerticalLayout {
+                                alignment: center;
+                                Chip { label: c; }
+                            }
+                        }
+                        if root.detail.play-label != "": HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            padding-top: 8px;
+                            PlayButton {
+                                label: root.detail.play-label;
+                                progress: root.detail.play-progress;
+                                note: root.detail.play-note;
+                                clicked => { root.play(); }
+                            }
+                            // In the bookmarks: «✓», else «+».
+                            Rectangle {
+                                width: 44px;
+                                height: 44px;
+                                border-radius: self.height / 2;
+                                background: sa.has-hover ? Theme.glass-hover : Theme.glass;
+                                animate background { duration: 150ms; }
+                                Path {
+                                    width: 16px;
+                                    height: 16px;
+                                    commands: root.detail.saved ? "M 1 8 L 6 13 L 15 3" : "M 8 1 L 8 15 M 1 8 L 15 8";
+                                    stroke: Theme.text;
+                                    stroke-width: 2.2px;
+                                }
+                                sa := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.save(); }
+                                }
+                                accessible-role: button;
+                                accessible-label: root.detail.saved ? "В закладках" : "В закладки";
+                            }
+                        }
+                        if root.loading: Text {
+                            text: "Загружаем…";
+                            color: Theme.faint;
+                            font-size: Theme.size-body;
+                        }
+                        if root.error != "": HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            Text {
+                                text: root.error;
+                                color: Theme.danger;
+                                font-size: Theme.size-body;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            Pill {
+                                label: "Повторить";
+                                clicked => { root.retry(); }
+                            }
+                        }
+                    }
+                    // The cast, bottom right.
+                    if root.detail.cast != "": VerticalLayout {
+                        x: parent.width - Theme.side - self.width;
+                        y: parent.height - self.height - 12px;
+                        width: min(320px, parent.width * 0.26);
+                        height: self.preferred-height;
+                        Text {
+                            text: "В ролях";
+                            color: Theme.muted;
+                            font-size: 12px;
+                        }
+                        Text {
+                            text: root.detail.cast;
+                            color: #e0e0e6;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            height: min(self.preferred-height, 3 * 16px);
+                        }
+                    }
                 }
-                Rectangle { background: @linear-gradient(90deg, #0b0b0ff0 0%, #0b0b0fa0 38%, #0b0b0f00 70%); }
-                Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #0b0b0f00 50%); }
-                VerticalLayout {
-                    x: Theme.side;
-                    y: parent.height * 0.2;
-                    width: min(620px, parent.width * 0.55);
-                    height: parent.height * 0.74;
-                    spacing: 12px;
-                    alignment: start;
-                    Text {
-                        text: root.detail.title;
-                        color: Theme.text;
-                        font-size: Theme.size-hero;
-                        font-weight: 800;
-                        wrap: word-wrap;
-                    }
-                    if root.detail.original != "": Text {
-                        text: root.detail.original;
-                        color: Theme.muted;
-                        font-size: 17px;
-                    }
+                // The season (a menu) and its episodes.
+                if root.detail.series && root.seasons.length > 0: VerticalLayout {
+                    spacing: 14px;
                     HorizontalLayout {
+                        padding-left: Theme.side;
+                        alignment: start;
+                        Rectangle {
+                            width: sl.preferred-width + 30px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: sm.has-hover ? Theme.glass : transparent;
+                            sl := Text {
+                                x: 6px;
+                                text: root.seasons.length > 0 ? root.seasons[root.season] : "";
+                                color: Theme.text;
+                                font-size: Theme.size-shelf;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            if root.seasons.length > 1: Path {
+                                x: sl.preferred-width + 12px;
+                                width: 10px;
+                                height: 14px;
+                                commands: "M 1 5 L 5 1 L 9 5 M 1 9 L 5 13 L 9 9";
+                                stroke: Theme.muted;
+                                stroke-width: 1.6px;
+                            }
+                            sm := TouchArea {
+                                mouse-cursor: pointer;
+                                enabled: root.seasons.length > 1;
+                                clicked => { root.seasons-open = true; }
+                            }
+                            accessible-role: button;
+                            accessible-label: "Сезон";
+                        }
+                    }
+                    Rectangle {
+                        property <length> step: 300px + 18px;
+                        property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
+                        height: 169px + 74px + 24px;
+                        eh := TouchArea {}
+                        eps := Flickable {
+                            interactive: false;
+                            content-width: erow.preferred-width;
+                            animate content-x { duration: 300ms; easing: ease-out; }
+                            Wheel {
+                                width: erow.preferred-width;
+                                height: eps.height;
+                                sideways: true;
+                                offset <=> eps.content-x;
+                                room: eps.content-width - eps.width;
+                                erow := HorizontalLayout {
+                                    padding-left: Theme.side;
+                                    padding-right: Theme.side;
+                                    padding-top: 4px;
+                                    spacing: 18px;
+                                    alignment: start;
+                                    for e in root.episodes: EpisodeCard {
+                                        ep: e;
+                                        clicked => { root.play-episode(e.season, e.number); }
+                                    }
+                                }
+                            }
+                        }
+                        if eh.has-hover && eps.content-x < 0: Arrow {
+                            left: true;
+                            x: 8px;
+                            y: 4px + 84px - 20px;
+                            clicked => { eps.content-x = min(0, eps.content-x + parent.page-w); }
+                        }
+                        if eh.has-hover && eps.content-x > eps.width - eps.content-width: Arrow {
+                            x: parent.width - self.width - 8px;
+                            y: 4px + 84px - 20px;
+                            clicked => { eps.content-x = max(eps.width - eps.content-width, eps.content-x - parent.page-w); }
+                        }
+                    }
+                }
+                // Similar titles.
+                if root.similar.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Heading {
+                        x: Theme.side;
+                        text: "Похожее";
+                    }
+                    Rectangle {
+                        property <length> step: Theme.poster-w + 18px;
+                        property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
+                        height: Theme.poster-h + 50px + 24px;
+                        sh := TouchArea {}
+                        sim := Flickable {
+                            interactive: false;
+                            content-width: srow.preferred-width;
+                            animate content-x { duration: 300ms; easing: ease-out; }
+                            Wheel {
+                                width: srow.preferred-width;
+                                height: sim.height;
+                                sideways: true;
+                                offset <=> sim.content-x;
+                                room: sim.content-width - sim.width;
+                                srow := HorizontalLayout {
+                                    padding-left: Theme.side;
+                                    padding-right: Theme.side;
+                                    padding-top: 12px;
+                                    spacing: 18px;
+                                    alignment: start;
+                                    for c in root.similar: PosterCard {
+                                        card: c;
+                                        clicked => { root.open(c.id); }
+                                    }
+                                }
+                            }
+                        }
+                        if sh.has-hover && sim.content-x < 0: Arrow {
+                            left: true;
+                            x: 8px;
+                            y: 12px + Theme.poster-h / 2 - 20px;
+                            clicked => { sim.content-x = min(0, sim.content-x + parent.page-w); }
+                        }
+                        if sh.has-hover && sim.content-x > sim.width - sim.content-width: Arrow {
+                            x: parent.width - self.width - 8px;
+                            y: 12px + Theme.poster-h / 2 - 20px;
+                            clicked => { sim.content-x = max(sim.width - sim.content-width, sim.content-x - parent.page-w); }
+                        }
+                    }
+                }
+                // The people: circles with initials (kino.pub has no photos).
+                if root.people.length > 0: VerticalLayout {
+                    spacing: 14px;
+                    Heading {
+                        x: Theme.side;
+                        text: "Актёры и съёмочная группа";
+                    }
+                    ppl := Flickable {
+                        height: 92px + 44px;
+                        interactive: false;
+                        content-width: prow.preferred-width;
+                        animate content-x { duration: 300ms; easing: ease-out; }
+                        Wheel {
+                            width: prow.preferred-width;
+                            height: ppl.height;
+                            sideways: true;
+                            offset <=> ppl.content-x;
+                            room: ppl.content-width - ppl.width;
+                            prow := HorizontalLayout {
+                                padding-left: Theme.side;
+                                padding-right: Theme.side;
+                                spacing: 22px;
+                                alignment: start;
+                                for p in root.people: VerticalLayout {
+                                    width: 104px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 92px;
+                                            height: 92px;
+                                            border-radius: self.height / 2;
+                                            background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
+                                            Text {
+                                                text: p.initials;
+                                                color: #e8e8ee;
+                                                font-size: 28px;
+                                                font-weight: 600;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: p.name;
+                                        color: Theme.text;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: p.role;
+                                        color: Theme.muted;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // «О фильме»: a card.
+                if root.detail.plot != "": VerticalLayout {
+                    padding-left: Theme.side;
+                    padding-right: Theme.side;
+                    spacing: 12px;
+                    Heading { text: root.detail.series ? "О сериале" : "О фильме"; }
+                    HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: min(560px, root.width - 2 * Theme.side);
+                            height: about.preferred-height + 32px;
+                            border-radius: 14px;
+                            background: Theme.surface;
+                            about := VerticalLayout {
+                                x: 16px;
+                                y: 16px;
+                                width: parent.width - 32px;
+                                height: self.preferred-height;
+                                spacing: 6px;
+                                Text {
+                                    text: root.detail.title;
+                                    color: Theme.text;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.detail.kind-line;
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.detail.plot;
+                                    color: #d0d0d6;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+                // The facts in three columns.
+                HorizontalLayout {
+                    padding-left: Theme.side;
+                    padding-right: Theme.side;
+                    spacing: 40px;
+                    for column[c] in [{ title: "Информация", rows: root.facts }, { title: "Языки", rows: root.languages }, { title: "Качество", rows: root.quality }]: VerticalLayout {
+                        horizontal-stretch: 1;
                         spacing: 10px;
                         alignment: start;
-                        if root.detail.imdb != "": Chip { label: root.detail.imdb; }
-                        if root.detail.kp != "": Chip { label: root.detail.kp; }
-                        Text {
-                            text: root.detail.info;
-                            color: #d0d0d8;
-                            font-size: Theme.size-body;
-                            font-weight: 600;
-                            vertical-alignment: center;
+                        if column.rows.length > 0: Heading {
+                            text: column.title;
+                            font-size: 17px;
                         }
-                    }
-                    Text {
-                        text: root.detail.plot;
-                        color: #c4c4cc;
-                        font-size: Theme.size-body;
-                        wrap: word-wrap;
-                        overflow: elide;
-                        height: min(self.preferred-height, 5 * 21px);
-                    }
-                    if root.detail.play-label != "": HorizontalLayout {
-                        spacing: 14px;
-                        alignment: start;
-                        padding-top: 10px;
-                        Pill {
-                            label: root.detail.play-label;
-                            primary: true;
-                            play: true;
-                            clicked => { root.play(); }
-                        }
-                        Text {
-                            text: root.detail.play-note;
-                            color: Theme.muted;
-                            font-size: Theme.size-body;
-                            vertical-alignment: center;
-                        }
-                    }
-                    if root.loading: Text {
-                        text: "Загружаем…";
-                        color: Theme.faint;
-                        font-size: Theme.size-body;
-                    }
-                    if root.error != "": HorizontalLayout {
-                        spacing: 12px;
-                        alignment: start;
-                        Text {
-                            text: root.error;
-                            color: Theme.danger;
-                            font-size: Theme.size-body;
-                            vertical-alignment: center;
-                        }
-                        Pill {
-                            label: "Повторить";
-                            clicked => { root.retry(); }
-                        }
-                    }
-                }
-            }
-            // Seasons as pills, the episodes in a row that pages.
-            if root.detail.series && root.seasons.length > 0: VerticalLayout {
-                spacing: 18px;
-                Flickable {
-                    height: 40px;
-                    content-width: tabs.preferred-width;
-                    tabs := HorizontalLayout {
-                        padding-left: Theme.side;
-                        padding-right: Theme.side;
-                        spacing: 8px;
-                        alignment: start;
-                        for s[i] in root.seasons: Rectangle {
-                            width: st.preferred-width + 28px;
-                            height: 36px;
-                            border-radius: 18px;
-                            background: i == root.season ? Theme.primary : (sta.has-hover ? Theme.glass-hover : Theme.glass);
-                            animate background { duration: 150ms; }
-                            st := Text {
-                                text: s;
-                                color: i == root.season ? Theme.on-primary : Theme.text;
-                                font-size: Theme.size-body;
+                        for f in column.rows: VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: f.label;
+                                color: Theme.text;
+                                font-size: 12px;
                                 font-weight: 600;
                             }
-                            sta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.pick-season(i); }
+                            Text {
+                                text: f.value;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
                             }
                         }
                     }
-                }
-                Rectangle {
-                    property <length> step: 288px + 18px;
-                    property <length> page-w: max(self.step, floor((self.width - 2 * Theme.side) / self.step) * self.step);
-                    height: 162px + 58px + 28px;
-                    eh := TouchArea {}
-                    eps := Flickable {
-                        interactive: false;
-                        content-width: erow.preferred-width;
-                        animate content-x { duration: 450ms; easing: ease-in-out; }
-                        erow := HorizontalLayout {
-                            padding-left: Theme.side;
-                            padding-right: Theme.side;
-                            padding-top: 12px;
-                            spacing: 18px;
-                            alignment: start;
-                            for e in root.episodes: EpisodeCard {
-                                ep: e;
-                                clicked => { root.play-episode(e.season, e.number); }
-                            }
-                        }
-                    }
-                    if eh.has-hover && eps.content-x < 0: Arrow {
-                        left: true;
-                        x: 8px;
-                        y: 12px + 81px - 20px;
-                        clicked => { eps.content-x = min(0, eps.content-x + parent.page-w); }
-                    }
-                    if eh.has-hover && eps.content-x > eps.width - eps.content-width: Arrow {
-                        x: parent.width - self.width - 8px;
-                        y: 12px + 81px - 20px;
-                        clicked => { eps.content-x = max(eps.width - eps.content-width, eps.content-x - parent.page-w); }
-                    }
-                }
-            }
-            // Who made it.
-            if root.detail.cast != "" || root.detail.director != "": VerticalLayout {
-                padding-left: Theme.side;
-                padding-right: Theme.side;
-                spacing: 10px;
-                Text {
-                    text: "Об этом " + (root.detail.series ? "сериале" : "фильме");
-                    color: Theme.text;
-                    font-size: Theme.size-shelf;
-                    font-weight: 700;
-                }
-                if root.detail.director != "": Text {
-                    text: "Режиссёр: " + root.detail.director;
-                    color: #c4c4cc;
-                    font-size: Theme.size-body;
-                    wrap: word-wrap;
-                }
-                if root.detail.cast != "": Text {
-                    text: "В ролях: " + root.detail.cast;
-                    color: #c4c4cc;
-                    font-size: Theme.size-body;
-                    wrap: word-wrap;
                 }
             }
         }
@@ -370,19 +713,19 @@ export component DetailPage inherits Rectangle {
     Rectangle {
         x: Theme.side - 8px;
         y: 16px;
-        width: 44px;
-        height: 44px;
+        width: 40px;
+        height: 40px;
         border-radius: self.height / 2;
-        background: ba.has-hover ? #3a3a44f0 : #1c1c23e0;
+        background: ba.has-hover ? #3a3a44f0 : #2a2a2cd8;
+        animate background { duration: 150ms; }
         drop-shadow-blur: 12px;
         drop-shadow-color: #00000080;
-        animate background { duration: 150ms; }
         Path {
-            width: 10px;
-            height: 18px;
-            commands: "M 9 1 L 1 9 L 9 17";
+            width: 9px;
+            height: 16px;
+            commands: "M 8 1 L 1 8 L 8 15";
             stroke: Theme.text;
-            stroke-width: 2.5px;
+            stroke-width: 2.2px;
         }
         ba := TouchArea {
             mouse-cursor: pointer;
@@ -390,5 +733,98 @@ export component DetailPage inherits Rectangle {
         }
         accessible-role: button;
         accessible-label: "Назад";
+    }
+    // A list over the page: the seasons, or the bookmark folders.
+    if root.seasons-open || root.save-open: Rectangle {
+        background: #00000080;
+        TouchArea {
+            clicked => {
+                root.seasons-open = false;
+                root.save-open = false;
+            }
+        }
+        Rectangle {
+            width: 340px;
+            height: min(root.height - 120px, mlist.preferred-height + 24px);
+            border-radius: 16px;
+            background: #2c2c2ef4;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: #000000a0;
+            clip: true;
+            mfl := Flickable {
+                content-height: mlist.preferred-height + 24px;
+                mlist := VerticalLayout {
+                    y: 12px;
+                    height: self.preferred-height;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    Text {
+                        x: 12px;
+                        height: 28px;
+                        text: root.seasons-open ? "Сезон" : "В закладки";
+                        color: Theme.muted;
+                        font-size: Theme.size-small;
+                        font-weight: 700;
+                    }
+                    if root.seasons-open: VerticalLayout {
+                        for s[i] in root.seasons: Rectangle {
+                            height: 38px;
+                            border-radius: 10px;
+                            background: sta.has-hover ? #ffffff1c : transparent;
+                            if i == root.season: Path {
+                                x: 14px;
+                                width: 14px;
+                                height: 11px;
+                                commands: "M 0 5 L 5 10 L 14 1";
+                                stroke: Theme.text;
+                                stroke-width: 2px;
+                            }
+                            Text {
+                                x: 40px;
+                                text: s;
+                                color: Theme.text;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                            }
+                            sta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.seasons-open = false;
+                                    root.pick-season(i);
+                                }
+                            }
+                        }
+                    }
+                    if root.save-open: VerticalLayout {
+                        for f[i] in root.save-folders: Rectangle {
+                            height: 38px;
+                            border-radius: 10px;
+                            background: fta.has-hover ? #ffffff1c : transparent;
+                            if f.on: Path {
+                                x: 14px;
+                                width: 14px;
+                                height: 11px;
+                                commands: "M 0 5 L 5 10 L 14 1";
+                                stroke: Theme.text;
+                                stroke-width: 2px;
+                            }
+                            Text {
+                                x: 40px;
+                                width: parent.width - 52px;
+                                text: f.title;
+                                color: Theme.text;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            fta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.save-in(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

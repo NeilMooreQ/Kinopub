@@ -8,6 +8,8 @@
 //!   kp item <id>                 a title with its seasons and streams
 //!   kp watching                  series with new episodes, started movies
 //!   kp raw <path> [k=v…]         the API's JSON as it is
+//!   kp sync [kind]               the catalog into the library (all kinds)
+//!   kp find <text>               search the library
 use kinopub_core::{Client, ContentType, Error, Feed, Item, Poll, store::CredentialStore};
 use std::{process::ExitCode, time::Duration};
 
@@ -77,6 +79,28 @@ fn run(args: &[String]) -> Result<(), Error> {
             for i in client.watching_movies()? {
                 println!("  {}", line(&i));
             }
+            Ok(())
+        }
+        "sync" => {
+            let lib = library()?;
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let mut report = |kind: &str, page: u32, pages: u32| eprint!("\r{kind}: {page}/{pages}   ");
+            match arg(1) {
+                Some(kind) => kinopub_core::sync::sync_kind(&client, &lib, kind, &stop, &mut report)?,
+                None => kinopub_core::sync::sync_all(&client, &lib, &stop, &mut report)?,
+            }
+            eprintln!();
+            println!("{} titles in the library", lib.count());
+            Ok(())
+        }
+        "find" => {
+            let text = args[1..].join(" ");
+            let t = std::time::Instant::now();
+            let found = library()?.search(&text, 20);
+            for i in &found {
+                println!("{}", line(i));
+            }
+            println!("— {} in {:?}", found.len(), t.elapsed());
             Ok(())
         }
         "raw" => {
@@ -151,4 +175,10 @@ fn show(i: &Item) {
     for v in &i.videos {
         video(v, "  ");
     }
+}
+
+/// The app's library (%LOCALAPPDATA%\Kinopub\library.db).
+fn library() -> Result<kinopub_core::library::Library, Error> {
+    let dir = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Kinopub");
+    kinopub_core::library::Library::open(&dir.join("library.db"))
 }

@@ -79,6 +79,7 @@ pub struct Client {
     agent: ureq::Agent,
     token: Mutex<Option<Token>>,
     store: Box<dyn TokenStore>,
+    cache: Option<crate::cache::Cache>,
 }
 
 impl Client {
@@ -91,7 +92,20 @@ impl Client {
             .build()
             .into();
         let token = store.load()?;
-        Ok(Self { agent, token: Mutex::new(token), store })
+        Ok(Self { agent, token: Mutex::new(token), store, cache: None })
+    }
+
+    /// Keeps the answers in `dir`, for the `*_cached` reads.
+    pub fn with_cache(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.cache = Some(crate::cache::Cache::new(dir));
+        self
+    }
+
+    /// The kept answer to a GET, if any.
+    pub fn cached<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Option<T> {
+        let body = self.cache.as_ref()?.get(path, query)?;
+        let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+        serde_json::from_value(v).ok()
     }
 
     pub fn logged_in(&self) -> bool {
@@ -142,6 +156,9 @@ impl Client {
     /// Forgets the token here (the device stays in kino.pub's list).
     pub fn logout(&self) -> Result<()> {
         *self.token.lock().unwrap() = None;
+        if let Some(c) = &self.cache {
+            c.clear();
+        }
         self.store.clear()
     }
 
@@ -211,7 +228,8 @@ impl Client {
     /// GET `path` (under /v1) with `query`, as JSON. The answer's own
     /// `status` must be 200.
     pub fn get_json(&self, path: &str, query: &[(&str, String)]) -> Result<serde_json::Value> {
-        self.send(path, |agent, token| {
+        let keep = self.cache.as_ref().filter(|_| crate::cache::keepable(path)).map(|c| (c, query));
+        self.send(path, keep, |agent, token| {
             agent
                 .get(format!("{API}/{path}"))
                 .header("Authorization", format!("Bearer {token}"))
@@ -222,7 +240,7 @@ impl Client {
 
     /// POST a form to `path`.
     pub fn post(&self, path: &str, form: &[(&str, &str)]) -> Result<serde_json::Value> {
-        self.send(path, |agent, token| {
+        self.send(path, None, |agent, token| {
             agent
                 .post(format!("{API}/{path}"))
                 .header("Authorization", format!("Bearer {token}"))
@@ -238,6 +256,7 @@ impl Client {
     fn send(
         &self,
         path: &str,
+        keep: Option<(&crate::cache::Cache, &[(&str, String)])>,
         call: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<serde_json::Value> {
         let mut token = self.access()?;
@@ -260,7 +279,12 @@ impl Client {
                     let v: serde_json::Value =
                         serde_json::from_str(&body).map_err(|e| Error::Format(format!("{path}: {e}")))?;
                     return match v["status"].as_i64() {
-                        Some(200) | None => Ok(v),
+                        Some(200) | None => {
+                            if let Some((cache, query)) = keep {
+                                cache.put(path, query, &body);
+                            }
+                            Ok(v)
+                        }
                         Some(s) => Err(Error::Status(s as u16, short(&body))),
                     };
                 }
@@ -270,18 +294,31 @@ impl Client {
     }
 
     // ---- the catalog ----
+    // Each list as (path, query), read from the network or from what was kept.
 
+    fn user_req() -> (String, Vec<(&'static str, String)>) {
+        ("user".into(), vec![])
+    }
     pub fn user(&self) -> Result<User> {
-        #[derive(serde::Deserialize)]
-        struct R {
-            user: User,
-        }
-        Ok(self.get::<R>("user", &[])?.user)
+        let (p, q) = Self::user_req();
+        Ok(self.get::<UserReply>(&p, &q)?.user)
+    }
+    pub fn user_cached(&self) -> Option<User> {
+        let (p, q) = Self::user_req();
+        Some(self.cached::<UserReply>(&p, &q)?.user)
     }
 
+    fn feed_req(feed: Feed, kind: ContentType, page: u32) -> (String, Vec<(&'static str, String)>) {
+        (feed.path().into(), vec![("type", kind.key().into()), ("page", page.max(1).to_string())])
+    }
     /// A ready-made list of one kind (the API wants the kind).
     pub fn feed(&self, feed: Feed, kind: ContentType, page: u32) -> Result<Page<Item>> {
-        self.get(feed.path(), &[("type", kind.key().into()), ("page", page.max(1).to_string())])
+        let (p, q) = Self::feed_req(feed, kind, page);
+        self.get(&p, &q)
+    }
+    pub fn feed_cached(&self, feed: Feed, kind: ContentType, page: u32) -> Option<Page<Item>> {
+        let (p, q) = Self::feed_req(feed, kind, page);
+        self.cached(&p, &q)
     }
 
     /// Titles by name.
@@ -295,21 +332,32 @@ impl Client {
 
     /// One title with its videos or seasons and episodes, stream links included.
     pub fn item(&self, id: i64) -> Result<Item> {
-        #[derive(serde::Deserialize)]
-        struct R {
-            item: Item,
-        }
-        Ok(self.get::<R>(&format!("items/{id}"), &[])?.item)
+        Ok(self.get::<ItemReply>(&format!("items/{id}"), &[])?.item)
+    }
+    /// The title as kept: its stream links may have expired.
+    pub fn item_cached(&self, id: i64) -> Option<Item> {
+        Some(self.cached::<ItemReply>(&format!("items/{id}"), &[])?.item)
     }
 
+    fn serials_req() -> (String, Vec<(&'static str, String)>) {
+        ("watching/serials".into(), vec![("subscribed", "1".into())])
+    }
     /// Series with new episodes the user follows.
     pub fn watching_serials(&self) -> Result<Vec<Item>> {
-        Ok(self.get::<Page<Item>>("watching/serials", &[("subscribed", "1".into())])?.items)
+        let (p, q) = Self::serials_req();
+        Ok(self.get::<Page<Item>>(&p, &q)?.items)
+    }
+    pub fn watching_serials_cached(&self) -> Option<Vec<Item>> {
+        let (p, q) = Self::serials_req();
+        Some(self.cached::<Page<Item>>(&p, &q)?.items)
     }
 
     /// Movies started and not finished.
     pub fn watching_movies(&self) -> Result<Vec<Item>> {
         Ok(self.get::<Page<Item>>("watching/movies", &[])?.items)
+    }
+    pub fn watching_movies_cached(&self) -> Option<Vec<Item>> {
+        Some(self.cached::<Page<Item>>("watching/movies", &[])?.items)
     }
 
     /// Remembers where playback stopped: `video` is the video's or
@@ -338,14 +386,30 @@ impl Client {
     pub fn bookmark_folders(&self) -> Result<Vec<Folder>> {
         Ok(self.get::<Page<Folder>>("bookmarks", &[])?.items)
     }
+    pub fn bookmark_folders_cached(&self) -> Option<Vec<Folder>> {
+        Some(self.cached::<Page<Folder>>("bookmarks", &[])?.items)
+    }
 
     pub fn bookmarks(&self, folder: i64, page: u32) -> Result<Page<Item>> {
         self.get(&format!("bookmarks/{folder}"), &[("page", page.max(1).to_string())])
+    }
+    pub fn bookmarks_cached(&self, folder: i64, page: u32) -> Option<Page<Item>> {
+        self.cached(&format!("bookmarks/{folder}"), &[("page", page.max(1).to_string())])
     }
 
     pub fn collections(&self, page: u32) -> Result<Page<Collection>> {
         self.get("collections/index", &[("page", page.max(1).to_string()), ("sort", "-updated".into())])
     }
+}
+
+#[derive(serde::Deserialize)]
+struct UserReply {
+    user: User,
+}
+
+#[derive(serde::Deserialize)]
+struct ItemReply {
+    item: Item,
 }
 
 /// The start of a body, for an error.

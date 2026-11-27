@@ -1,5 +1,6 @@
-//! «Поиск»: titles by name as the viewer types — a request 350 ms after the
-//! last key, older answers dropped.
+//! «Поиск»: titles by name as the viewer types — from the library at once
+//! (every key), then from kino.pub 350 ms after the last key while the
+//! library is still filling or found little; older answers dropped.
 use crate::{App, Card, on_ui, with_app};
 use kinopub_core::Error;
 use slint::{ModelRc, VecModel};
@@ -12,6 +13,8 @@ pub struct State {
     wait: slint::Timer,
     /// The text the shown results are for.
     shown: RefCell<String>,
+    /// The titles the library found for it (the network adds the rest).
+    local: RefCell<Vec<i64>>,
 }
 
 /// The results' cards of search `generation`, if still shown.
@@ -30,6 +33,22 @@ pub fn edited(app: &Rc<App>, text: &str) {
         show(app, &text, vec![], "");
         return;
     }
+    drop(s);
+    let local = app.library.search(&text, 60);
+    let enough = local.len() >= 12 && kinopub_core::library::KINDS.iter().all(|k| app.library.sync_state(k).done);
+    {
+        let mut s = app.search.borrow_mut();
+        s.generation += 1;
+        *s.local.borrow_mut() = local.iter().map(|i| i.id).collect();
+    }
+    let cards: Vec<_> = local.iter().map(|i| crate::home::card(i, false)).collect();
+    let status = if cards.is_empty() { "Ищем…".to_string() } else { String::new() };
+    show(app, &text, cards, &status);
+    let s = app.search.borrow();
+    if enough {
+        s.wait.stop();
+        return;
+    }
     s.wait.start(slint::TimerMode::SingleShot, Duration::from_millis(350), move || {
         if let Some(app) = weak_app.upgrade() {
             run(&app, text.clone());
@@ -38,17 +57,8 @@ pub fn edited(app: &Rc<App>, text: &str) {
 }
 
 fn run(app: &Rc<App>, text: String) {
-    if *app.search.borrow().shown.borrow() == text {
-        return;
-    }
-    let generation = {
-        let mut s = app.search.borrow_mut();
-        s.generation += 1;
-        s.generation
-    };
-    if let Some(ui) = app.ui.upgrade() {
-        ui.set_search_status("Ищем…".into());
-    }
+    // The same search as the library's results: their art keeps coming.
+    let generation = app.search.borrow().generation;
     let (client, weak) = (app.client.clone(), app.ui.clone());
     std::thread::spawn(move || {
         let r = client.search(&text, None, 1);
@@ -59,9 +69,14 @@ fn run(app: &Rc<App>, text: String) {
                 }
                 match r {
                     Ok(page) => {
-                        let cards: Vec<_> = page.items.iter().map(|i| crate::home::card(i, false)).collect();
-                        let status = if cards.is_empty() { format!("Ничего не нашлось по «{text}»") } else { String::new() };
-                        show(app, &text, cards, &status);
+                        // What the library did not have, after what it did.
+                        let local = app.search.borrow().local.borrow().clone();
+                        let more: Vec<_> = page.items.iter().filter(|i| !local.contains(&i.id)).map(|i| crate::home::card(i, false)).collect();
+                        if local.is_empty() && more.is_empty() {
+                            ui.set_search_status(format!("Ничего не нашлось по «{text}»").into());
+                        } else if !more.is_empty() {
+                            add(app, generation, more);
+                        }
                     }
                     Err(Error::LoggedOut) => crate::login::start(app),
                     Err(e) => ui.set_search_status(format!("Поиск не удался: {e}").into()),
@@ -84,3 +99,13 @@ fn show(app: &Rc<App>, text: &str, cards: Vec<crate::home::CardData>, status: &s
     ui.set_results(ModelRc::from(model));
     ui.set_search_status(status.into());
 }
+
+/// More cards after the shown ones (same search).
+fn add(app: &Rc<App>, generation: u64, more: Vec<crate::home::CardData>) {
+    let Some(model) = cards(app, generation) else { return };
+    crate::home::fill(app, &model, more, false, crate::home::Target::Search { generation });
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_search_status("".into());
+    }
+}
+

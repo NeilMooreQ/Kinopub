@@ -38,7 +38,12 @@ pub fn start(app: &Rc<App>) {
         }
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
         let _ = client.notify_device(&format!("Kinopub · {host}"), std::env::consts::ARCH, "Windows");
-        on_ui(&weak, |_| with_app(crate::home::load));
+        on_ui(&weak, |_| {
+            with_app(|app| {
+                crate::library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());
+                crate::home::load(app);
+            })
+        });
     });
 }
 

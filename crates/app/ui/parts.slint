@@ -11,6 +11,10 @@ export struct Card {
     progress: float,
     /// «+3» new episodes, «4K»…
     badge: string,
+    /// Top 10: the place (0: none).
+    rank: int,
+    /// «Фильм · Драма · Боевик», for the big cards.
+    meta: string,
 }
 
 /// A row of the home screen.
@@ -19,16 +23,24 @@ export struct Shelf {
     wide: bool,
     loading: bool,
     cards: [Card],
+    /// 0 posters, 1 wide stills (continue watching), 2 the top 10, 3 big
+    /// cards with the name over the art.
+    style: int,
 }
 
 /// A title in the banner at the top.
 export struct Hero {
     id: int,
     title: string,
+    /// «Фильм · Драма · Боевик».
     info: string,
     plot: string,
     art: image,
     loaded: bool,
+    /// «Новинка», «Новые серии» (empty: none).
+    badge: string,
+    /// «№1 сейчас на kino.pub».
+    note: string,
 }
 
 /// A pill button: white (primary) or glass.
@@ -93,12 +105,14 @@ export component Arrow inherits Rectangle {
 export component PosterCard inherits Rectangle {
     in property <Card> card;
     in property <bool> wide;
+    /// The name and year under the art (off on the home shelves).
+    in property <bool> captions: true;
     callback clicked();
     property <length> art-w: root.wide ? Theme.wide-w : Theme.poster-w;
     property <length> art-h: root.wide ? Theme.wide-h : Theme.poster-h;
     property <bool> hot: ta.has-hover;
     width: self.art-w;
-    height: self.art-h + 50px;
+    height: self.art-h + (root.captions ? 50px : 0px);
     // The shadow follows the art: drawn under it (a sibling, as `clip` would cut it).
     Rectangle {
         width: root.art-w;
@@ -174,7 +188,7 @@ export component PosterCard inherits Rectangle {
             }
         }
     }
-    Text {
+    if root.captions: Text {
         y: root.art-h + 12px;
         width: parent.width;
         text: root.card.title;
@@ -183,13 +197,274 @@ export component PosterCard inherits Rectangle {
         font-weight: 600;
         overflow: elide;
     }
-    Text {
+    if root.captions: Text {
         y: root.art-h + 30px;
         width: parent.width;
         text: root.card.subtitle;
         color: Theme.muted;
         font-size: Theme.size-small;
         overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.card.title;
+}
+
+/// Keys held now, as the window sees them (a wheel event's own modifiers
+/// have been seen without Shift).
+export global Held {
+    in-out property <bool> shift;
+}
+
+/// Wheel steps for a Flickable's content, from inside it: longer than the
+/// default (the page felt stuck) and eased by the Flickable's animation.
+/// `sideways` takes Shift+wheel and sideways wheels (shelves); otherwise
+/// those go on to the page.
+export component Wheel inherits TouchArea {
+    in-out property <length> offset;
+    /// How far the content can move: its length past the visible part.
+    in property <length> room;
+    in property <bool> sideways;
+    scroll-event(e) => {
+        if (e.modifiers.shift || Held.shift || abs(e.delta-x) > abs(e.delta-y)) != root.sideways {
+            return reject;
+        }
+        if root.room <= 0px {
+            return reject;
+        }
+        root.offset = clamp(root.offset + (abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y) * 2.5, -root.room, 0px);
+        return accept;
+    }
+    @children
+}
+
+/// The art of a card that grows a little under the pointer, with its shadow.
+component Lift inherits Rectangle {
+    in property <image> art;
+    in property <bool> loaded;
+    in property <bool> hot;
+    in property <string> fallback;
+    in property <length> radius: 12px;
+    Rectangle {
+        border-radius: root.radius;
+        drop-shadow-blur: root.hot ? 28px : 0px;
+        drop-shadow-offset-y: root.hot ? 12px : 0px;
+        drop-shadow-color: #000000b0;
+        animate drop-shadow-blur, drop-shadow-offset-y { duration: 220ms; }
+        background: Theme.bg;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale: art.transform-scale;
+    }
+    art := Rectangle {
+        border-radius: root.radius;
+        clip: true;
+        background: Theme.surface;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale: root.hot ? 1.05 : 1;
+        animate transform-scale { duration: 220ms; easing: ease-out; }
+        if !root.loaded: Text {
+            text: root.fallback;
+            color: Theme.faint;
+            font-size: Theme.size-card;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            width: parent.width - 24px;
+        }
+        Image {
+            source: root.art;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+            opacity: root.loaded ? 1 : 0;
+            animate opacity { duration: 300ms; }
+        }
+        @children
+    }
+}
+
+/// «Продолжить просмотр»: a wide still, at its bottom ▶, how far, what is left.
+export component WideCard inherits Rectangle {
+    in property <Card> card;
+    callback clicked();
+    width: Theme.wide-w;
+    height: Theme.wide-h;
+    Lift {
+        art: root.card.art;
+        loaded: root.card.loaded;
+        hot: ta.has-hover;
+        fallback: root.card.title;
+        Rectangle {
+            y: parent.height - 64px;
+            height: 64px;
+            background: @linear-gradient(0deg, #000000c8 0%, #00000000 100%);
+        }
+        if root.card.badge != "": Rectangle {
+            x: parent.width - self.width - 10px;
+            y: 10px;
+            height: 22px;
+            width: b.preferred-width + 14px;
+            border-radius: 6px;
+            background: #000000a8;
+            b := Text {
+                text: root.card.badge;
+                color: Theme.text;
+                font-size: Theme.size-small;
+                font-weight: 700;
+            }
+        }
+        Text {
+            x: 14px;
+            y: parent.height - 48px;
+            width: parent.width - 28px;
+            text: root.card.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            x: 14px;
+            y: parent.height - 24px;
+            width: parent.width - 28px;
+            height: 14px;
+            spacing: 8px;
+            Path {
+                width: 9px;
+                height: 11px;
+                commands: "M 0 0 L 9 5.5 L 0 11 Z";
+                fill: Theme.text;
+            }
+            if root.card.progress > 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 34px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: #ffffff50;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * min(1, root.card.progress);
+                        border-radius: 1.5px;
+                        background: Theme.text;
+                    }
+                }
+            }
+            Text {
+                text: root.card.subtitle;
+                color: #e8e8ee;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.card.title;
+}
+
+/// The top 10: a poster with its place in big figures and the genre below.
+export component RankCard inherits Rectangle {
+    in property <Card> card;
+    callback clicked();
+    width: Theme.poster-w;
+    height: Theme.poster-h;
+    Lift {
+        art: root.card.art;
+        loaded: root.card.loaded;
+        hot: ta.has-hover;
+        fallback: root.card.title;
+        Rectangle {
+            background: @linear-gradient(180deg, #00000070 0%, #00000000 30%, #00000000 70%, #000000a0 100%);
+        }
+        Text {
+            x: 12px;
+            y: 6px;
+            text: root.card.rank;
+            color: Theme.text;
+            font-size: 44px;
+            font-weight: 800;
+        }
+        Text {
+            y: parent.height - 26px;
+            width: parent.width;
+            text: root.card.meta;
+            color: #e8e8ee;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.card.rank + ". " + root.card.title;
+}
+
+/// A big card: the art, the name and what it is over its bottom.
+export component TallCard inherits Rectangle {
+    in property <Card> card;
+    callback clicked();
+    width: 300px;
+    height: 380px;
+    Lift {
+        art: root.card.art;
+        loaded: root.card.loaded;
+        hot: ta.has-hover;
+        fallback: root.card.title;
+        radius: 16px;
+        Rectangle {
+            y: parent.height * 0.45;
+            height: parent.height * 0.55;
+            background: @linear-gradient(0deg, #000000e0 0%, #00000000 100%);
+        }
+        VerticalLayout {
+            x: 18px;
+            y: parent.height - self.height - 18px;
+            width: parent.width - 36px;
+            height: self.preferred-height;
+            spacing: 6px;
+            if root.card.badge != "": HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 20px;
+                    width: tb.preferred-width + 14px;
+                    border-radius: 6px;
+                    background: #000000b0;
+                    tb := Text {
+                        text: root.card.badge;
+                        color: Theme.text;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                }
+            }
+            Text {
+                text: root.card.title;
+                color: Theme.text;
+                font-size: 24px;
+                font-weight: 800;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.card.meta;
+                color: #e0e0e6;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
     }
     ta := TouchArea {
         mouse-cursor: pointer;

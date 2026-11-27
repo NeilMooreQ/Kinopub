@@ -1,79 +1,124 @@
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero, Pill, Arrow, PosterCard } from "parts.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard } from "parts.slint";
 
 /// A titled row of cards that pages sideways with the arrows.
 component ShelfRow inherits Rectangle {
     in property <Shelf> shelf;
     callback open(int);
-    property <length> card-h: (root.shelf.wide ? Theme.wide-h : Theme.poster-h) + 50px;
-    property <length> step: (root.shelf.wide ? Theme.wide-w : Theme.poster-w) + 18px;
+    property <length> art-w: root.shelf.style == 1 ? Theme.wide-w : root.shelf.style == 3 ? 300px : Theme.poster-w;
+    property <length> art-h: root.shelf.style == 1 ? Theme.wide-h : root.shelf.style == 3 ? 380px : Theme.poster-h;
+    property <length> step: self.art-w + 18px;
     property <bool> hot: hover.has-hover;
-    height: 34px + 24px + self.card-h + 16px;
+    height: 34px + 14px + self.art-h + 30px;
     hover := TouchArea {}
-    Text {
+    HorizontalLayout {
         x: Theme.side;
         y: 0;
-        text: root.shelf.title;
-        color: Theme.text;
-        font-size: Theme.size-shelf;
-        font-weight: 700;
-    }
-    fl := Flickable {
-        y: 34px;
-        height: root.card-h + 40px;
-        content-width: row.preferred-width;
-        interactive: false;
-        animate content-x { duration: 450ms; easing: ease-in-out; }
-        row := HorizontalLayout {
-            padding-left: Theme.side;
-            padding-right: Theme.side;
-            padding-top: 14px;
-            spacing: 18px;
-            alignment: start;
-            if root.shelf.loading: Rectangle {
-                width: 4 * root.step;
-                height: root.card-h;
-                for i in 6: Rectangle {
-                    x: i * root.step;
-                    y: 0;
-                    width: root.step - 18px;
-                    height: root.shelf.wide ? Theme.wide-h : Theme.poster-h;
-                    border-radius: Theme.r-card;
-                    background: Theme.surface;
-                }
-            }
-            for c in root.shelf.cards: PosterCard {
-                card: c;
-                wide: root.shelf.wide;
-                clicked => { root.open(c.id); }
+        height: 30px;
+        spacing: 6px;
+        Text {
+            text: root.shelf.title;
+            color: Theme.text;
+            font-size: Theme.size-shelf;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 7px;
+                height: 12px;
+                commands: "M 1 1 L 6 6 L 1 11";
+                stroke: Theme.muted;
+                stroke-width: 2px;
             }
         }
     }
-    // Paging by about a screen, as the arrows on tvOS' web app.
+    fl := Flickable {
+        y: 34px;
+        height: root.art-h + 40px;
+        content-width: row.preferred-width;
+        interactive: false;
+        animate content-x { duration: 300ms; easing: ease-out; }
+        Wheel {
+            width: row.preferred-width;
+            height: fl.height;
+            sideways: true;
+            offset <=> fl.content-x;
+            room: fl.content-width - fl.width;
+            row := HorizontalLayout {
+                padding-left: Theme.side;
+                padding-right: Theme.side;
+                padding-top: 14px;
+                spacing: 18px;
+                alignment: start;
+                if root.shelf.loading && root.shelf.cards.length == 0: Rectangle {
+                    width: 6 * root.step;
+                    height: root.art-h;
+                    for i in 6: Rectangle {
+                        x: i * root.step;
+                        y: 0;
+                        width: root.art-w;
+                        height: root.art-h;
+                        border-radius: Theme.r-card;
+                        background: Theme.surface;
+                    }
+                }
+                for c in root.shelf.cards: Rectangle {
+                    width: root.art-w;
+                    height: root.art-h;
+                    if root.shelf.style == 0: PosterCard {
+                        card: c;
+                        captions: false;
+                        clicked => { root.open(c.id); }
+                    }
+                    if root.shelf.style == 1: WideCard {
+                        card: c;
+                        clicked => { root.open(c.id); }
+                    }
+                    if root.shelf.style == 2: RankCard {
+                        card: c;
+                        clicked => { root.open(c.id); }
+                    }
+                    if root.shelf.style == 3: TallCard {
+                        card: c;
+                        clicked => { root.open(c.id); }
+                    }
+                }
+            }
+        }
+    }
+    // Paging by about a screen.
     property <length> page: max(root.step, floor((root.width - 2 * Theme.side) / root.step) * root.step);
     if root.hot && fl.content-x < 0: Arrow {
         left: true;
         x: 8px;
-        y: 34px + 14px + (root.shelf.wide ? Theme.wide-h : Theme.poster-h) / 2 - self.height / 2;
+        y: 34px + 14px + root.art-h / 2 - self.height / 2;
         clicked => { fl.content-x = min(0, fl.content-x + root.page); }
     }
     if root.hot && fl.content-x > fl.width - fl.content-width: Arrow {
         left: false;
         x: root.width - self.width - 8px;
-        y: 34px + 14px + (root.shelf.wide ? Theme.wide-h : Theme.poster-h) / 2 - self.height / 2;
+        y: 34px + 14px + root.art-h / 2 - self.height / 2;
         clicked => { fl.content-x = max(fl.width - fl.content-width, fl.content-x - root.page); }
     }
 }
 
-/// The banner: a few titles taking turns, art behind, text over a shade.
+/// The banner: titles taking turns, art behind (or the trailer, which mpv
+/// draws under the UI: the art steps aside), what it is at the bottom left.
 component HeroBanner inherits Rectangle {
     in property <[Hero]> heroes;
     in-out property <int> current;
+    /// The trailer plays here (and shows: the page is at its top).
+    in property <bool> trailer;
+    in property <bool> muted;
     callback open(int);
     callback play(int);
+    callback mute();
     clip: true;
+    background: root.trailer ? transparent : #000000;
     for h[i] in root.heroes: Rectangle {
-        opacity: i == root.current ? 1 : 0;
+        opacity: i == root.current && !root.trailer ? 1 : 0;
         animate opacity { duration: 900ms; easing: ease-in-out; }
         Image {
             source: h.art;
@@ -85,16 +130,30 @@ component HeroBanner inherits Rectangle {
         }
     }
     // Shades: the text reads on the left, the page flows on at the bottom.
-    Rectangle { background: @linear-gradient(90deg, #0b0b0fe6 0%, #0b0b0f99 35%, #0b0b0f00 65%); }
-    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #0b0b0f00 45%); }
-    Rectangle { background: @linear-gradient(180deg, #0b0b0fb0 0%, #0b0b0f00 22%); }
+    Rectangle { background: @linear-gradient(90deg, #000000b0 0%, #00000050 30%, #00000000 55%); }
+    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1e00 30%); }
+    Rectangle { background: @linear-gradient(180deg, #00000080 0%, #00000000 18%); }
     if root.heroes.length > 0: VerticalLayout {
-        x: Theme.side;
-        y: parent.height * 0.30;
-        width: min(560px, parent.width * 0.5);
-        height: parent.height * 0.62;
-        spacing: 14px;
-        alignment: start;
+        x: Theme.side + 24px;
+        y: parent.height - self.height - 60px;
+        width: min(380px, parent.width * 0.4);
+        height: self.preferred-height;
+        spacing: 10px;
+        if root.heroes[root.current].badge != "": HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                height: 22px;
+                width: hb.preferred-width + 16px;
+                border-radius: 6px;
+                background: #ffffffe8;
+                hb := Text {
+                    text: root.heroes[root.current].badge;
+                    color: Theme.on-primary;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+            }
+        }
         Text {
             text: root.heroes[root.current].title;
             color: Theme.text;
@@ -104,55 +163,129 @@ component HeroBanner inherits Rectangle {
         }
         Text {
             text: root.heroes[root.current].info;
-            color: #d0d0d8;
-            font-size: Theme.size-body;
+            color: #e0e0e6;
+            font-size: 13px;
             font-weight: 600;
         }
         Text {
             text: root.heroes[root.current].plot;
-            color: #c4c4cc;
-            font-size: Theme.size-body;
+            color: #d0d0d6;
+            font-size: 13px;
             wrap: word-wrap;
             overflow: elide;
-            // Three lines at most.
-            height: min(self.preferred-height, 3 * 21px);
+            height: min(self.preferred-height, 3 * 18px);
+        }
+        if root.heroes[root.current].note != "": Text {
+            text: root.heroes[root.current].note;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 700;
         }
         HorizontalLayout {
             spacing: 12px;
             alignment: start;
-            padding-top: 8px;
+            padding-top: 6px;
             Pill {
                 label: "Смотреть";
                 primary: true;
                 play: true;
                 clicked => { root.play(root.heroes[root.current].id); }
             }
-            Pill {
-                label: "Подробнее";
-                clicked => { root.open(root.heroes[root.current].id); }
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: self.height / 2;
+                background: ia.has-hover ? Theme.glass-hover : Theme.glass;
+                animate background { duration: 150ms; }
+                Text {
+                    text: "i";
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+                ia := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open(root.heroes[root.current].id); }
+                }
+                accessible-role: button;
+                accessible-label: "Подробнее";
             }
         }
     }
-    // Which title shows; a click on a dot picks it.
+    // ‹ › at the sides.
+    if root.heroes.length > 1: TouchArea {
+        x: 0;
+        width: 56px;
+        mouse-cursor: pointer;
+        clicked => { root.current = mod(root.current - 1 + root.heroes.length, root.heroes.length); }
+        Path {
+            width: 12px;
+            height: 22px;
+            commands: "M 11 1 L 1 11 L 11 21";
+            stroke: #ffffffc0;
+            stroke-width: 2px;
+        }
+    }
+    if root.heroes.length > 1: TouchArea {
+        x: parent.width - 56px;
+        width: 56px;
+        mouse-cursor: pointer;
+        clicked => { root.current = mod(root.current + 1, root.heroes.length); }
+        Path {
+            width: 12px;
+            height: 22px;
+            commands: "M 1 1 L 11 11 L 1 21";
+            stroke: #ffffffc0;
+            stroke-width: 2px;
+        }
+    }
+    // Which title shows, centred under it.
     if root.heroes.length > 1: HorizontalLayout {
-        x: parent.width - Theme.side - self.preferred-width;
-        y: parent.height - 70px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 30px;
+        width: self.preferred-width;
+        height: 8px;
         spacing: 8px;
         for h[i] in root.heroes: Rectangle {
-            width: i == root.current ? 22px : 8px;
-            height: 8px;
-            border-radius: 4px;
-            background: i == root.current ? Theme.text : #ffffff60;
-            animate width, background { duration: 300ms; }
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: i == root.current ? Theme.text : #ffffff55;
+            animate background { duration: 300ms; }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.current = i; }
             }
         }
     }
+    // The trailer's sound, top right.
+    if root.trailer: Rectangle {
+        x: parent.width - Theme.side - self.width;
+        y: 80px;
+        width: 36px;
+        height: 36px;
+        border-radius: self.height / 2;
+        background: ma.has-hover ? #ffffff40 : #00000070;
+        Path {
+            width: 16px;
+            height: 16px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: root.muted ? "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5" : "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
+            stroke: Theme.text;
+            stroke-width: 1.4px;
+        }
+        ma := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.mute(); }
+        }
+        accessible-role: button;
+        accessible-label: root.muted ? "Включить звук" : "Выключить звук";
+    }
+    // Turns every 9 s; a trailer plays to its end first.
     Timer {
         interval: 9s;
-        running: root.heroes.length > 1;
+        running: root.heroes.length > 1 && !root.trailer;
         triggered => { root.current = mod(root.current + 1, root.heroes.length); }
     }
 }
@@ -217,15 +350,23 @@ component SearchView inherits Rectangle {
         color: Theme.muted;
         font-size: Theme.size-body;
     }
-    Flickable {
+    grid := Flickable {
         y: 180px;
         height: parent.height - 180px;
         content-height: ceil(root.results.length / root.cols) * root.step-y + 40px;
-        for c[i] in root.results: PosterCard {
-            x: Theme.side + mod(i, root.cols) * root.step-x;
-            y: 14px + floor(i / root.cols) * root.step-y;
-            card: c;
-            clicked => { root.open(c.id); }
+        interactive: false;
+        animate content-y { duration: 180ms; easing: ease-out; }
+        Wheel {
+            width: grid.width;
+            height: grid.content-height;
+            offset <=> grid.content-y;
+            room: grid.content-height - grid.height;
+            for c[i] in root.results: PosterCard {
+                x: Theme.side + mod(i, root.cols) * root.step-x;
+                y: 14px + floor(i / root.cols) * root.step-y;
+                card: c;
+                clicked => { root.open(c.id); }
+            }
         }
     }
 }
@@ -243,13 +384,22 @@ export component HomePage inherits Rectangle {
     in property <int> tab;
     in property <[Card]> results;
     in property <string> search-status;
+    in property <string> library-status;
     in-out property <string> query;
     callback open(int);
     callback play(int);
     callback retry();
     callback pick-tab(int);
     callback search(string);
-    background: Theme.bg;
+    /// A trailer plays under the banner; its sound.
+    in property <bool> trailer;
+    in property <bool> trailer-muted;
+    callback trailer-mute();
+    /// The banner's height (Rust fits the trailer to it).
+    out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
+    property <bool> trailer-shown: root.trailer && root.tab != 4 && page.content-y > -6px;
+    // Under a trailer the page lets the video through the banner only.
+    background: root.trailer-shown ? transparent : Theme.bg;
     changed tab => {
         if self.tab == 4 {
             search.focus-field();
@@ -257,44 +407,62 @@ export component HomePage inherits Rectangle {
     }
     page := Flickable {
         visible: root.tab != 4;
+        interactive: false;
         content-height: col.preferred-height;
-        col := VerticalLayout {
-            spacing: 26px;
-            padding-bottom: 48px;
-            // No banner (bookmarks): room for the bar.
-            if root.heroes.length == 0: Rectangle { height: 60px; }
-            if root.heroes.length > 0: HeroBanner {
-                height: clamp(root.width * 0.46, 440px, 700px);
-                heroes: root.heroes;
-                current <=> root.hero-index;
-                open(id) => { root.open(id); }
-                play(id) => { root.play(id); }
+        animate content-y { duration: 180ms; easing: ease-out; }
+        Wheel {
+            width: page.width;
+            height: col.preferred-height;
+            offset <=> page.content-y;
+            room: page.content-height - page.height;
+            // The page's own background below the banner (the banner may be
+            // see-through for the trailer).
+            Rectangle {
+                y: root.heroes.length > 0 ? root.hero-height : 0;
+                height: max(col.preferred-height, page.height) - self.y;
+                background: Theme.bg;
             }
-            if root.error != "": HorizontalLayout {
-                padding-left: Theme.side;
-                spacing: 14px;
-                alignment: start;
-                Text {
-                    text: root.error;
-                    color: Theme.danger;
-                    font-size: Theme.size-body;
-                    vertical-alignment: center;
+            col := VerticalLayout {
+                spacing: 26px;
+                padding-bottom: 48px;
+                // No banner (bookmarks): room for the bar.
+                if root.heroes.length == 0: Rectangle { height: 60px; }
+                if root.heroes.length > 0: HeroBanner {
+                    height: root.hero-height;
+                    trailer: root.trailer-shown;
+                    muted: root.trailer-muted;
+                    mute => { root.trailer-mute(); }
+                    heroes: root.heroes;
+                    current <=> root.hero-index;
+                    open(id) => { root.open(id); }
+                    play(id) => { root.play(id); }
                 }
-                Pill {
-                    label: "Повторить";
-                    clicked => { root.retry(); }
+                if root.error != "": HorizontalLayout {
+                    padding-left: Theme.side;
+                    spacing: 14px;
+                    alignment: start;
+                    Text {
+                        text: root.error;
+                        color: Theme.danger;
+                        font-size: Theme.size-body;
+                        vertical-alignment: center;
+                    }
+                    Pill {
+                        label: "Повторить";
+                        clicked => { root.retry(); }
+                    }
                 }
-            }
-            for s in root.shelves: ShelfRow {
-                shelf: s;
-                open(id) => { root.open(id); }
+                for s in root.shelves: ShelfRow {
+                    shelf: s;
+                    open(id) => { root.open(id); }
+                }
             }
         }
     }
     search := SearchView {
         visible: root.tab == 4;
         results: root.results;
-        status: root.search-status;
+        status: root.query == "" ? root.library-status : root.search-status;
         query <=> root.query;
         edited(t) => { root.search(t); }
         open(id) => { root.open(id); }

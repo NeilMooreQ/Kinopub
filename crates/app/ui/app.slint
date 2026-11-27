@@ -1,11 +1,11 @@
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero } from "parts.slint";
+import { Card, Shelf, Hero, Held } from "parts.slint";
 import { HomePage } from "home.slint";
 import { LoginPage } from "login.slint";
-import { Detail, Episode, DetailPage } from "detail.slint";
+import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.slint";
 import { PlayerPage } from "player.slint";
 
-export { Card, Shelf, Hero, Detail, Episode }
+export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact }
 
 export component AppWindow inherits Window {
     title: "Kinopub";
@@ -35,9 +35,23 @@ export component AppWindow inherits Window {
     in property <int> tab;
     in property <[Card]> results;
     in property <string> search-status;
+    in property <string> library-status;
     in-out property <string> query;
     callback pick-tab(int);
     callback search(string);
+    in property <bool> trailer;
+    in property <bool> trailer-muted: true;
+    callback trailer-mute();
+    callback hero-shown(int);
+    callback trailer-fit();
+    changed hero-height => { root.trailer-fit(); }
+    /// The banner's height and the window's, for the trailer's place.
+    out property <length> hero-height: clamp(root.height * 0.74, 440px, 860px);
+    changed hero-index => {
+        if root.heroes.length > root.hero-index {
+            root.hero-shown(root.heroes[root.hero-index].id);
+        }
+    }
     callback open-item(int);
     callback play-item(int);
     callback home-retry();
@@ -54,6 +68,15 @@ export component AppWindow inherits Window {
     callback play-episode(int, int);
     callback pick-season(int);
     callback detail-retry();
+    callback detail-save();
+    in property <[Card]> similar;
+    in property <[Person]> people;
+    in property <[Fact]> facts;
+    in property <[Fact]> languages;
+    in property <[Fact]> quality-facts;
+    callback detail-save-in(int);
+    in property <[SaveFolder]> save-folders;
+    in-out property <bool> save-open;
     // The player.
     in property <string> player-title;
     in property <string> player-subtitle;
@@ -70,6 +93,9 @@ export component AppWindow inherits Window {
     in property <int> player-sub;
     in property <[string]> player-qualities;
     in property <int> player-quality;
+    in property <float> player-level: 100;
+    in property <bool> player-muted;
+    in property <int> player-speed: 1;
     callback player-toggle-pause();
     callback player-seek(float);
     callback player-step(float);
@@ -80,15 +106,35 @@ export component AppWindow inherits Window {
     callback player-pick-quality(int);
     callback player-toggle-fullscreen();
     callback player-volume(int);
+    callback player-set-volume(float);
+    callback player-toggle-mute();
+    callback player-pick-speed(int);
     forward-focus: keys;
+    changed screen => { keys.focus(); }
+    changed tab => {
+        if self.tab != 4 {
+            keys.focus();
+        }
+    }
     keys := FocusScope {
+        key-released(e) => {
+            if e.text == Key.Shift {
+                Held.shift = false;
+            }
+            reject
+        }
         key-pressed(e) => {
+            if e.text == Key.Shift {
+                Held.shift = true;
+                return reject;
+            }
             if root.screen == 3 {
                 if e.text == " " { root.player-toggle-pause(); return accept; }
                 if e.text == Key.LeftArrow { root.player-step(-10); return accept; }
                 if e.text == Key.RightArrow { root.player-step(10); return accept; }
                 if e.text == Key.UpArrow { root.player-volume(5); return accept; }
                 if e.text == Key.DownArrow { root.player-volume(-5); return accept; }
+                if e.text == "m" || e.text == "M" || e.text == "ь" || e.text == "Ь" { root.player-toggle-mute(); return accept; }
                 if e.text == "f" || e.text == "F" || e.text == "а" || e.text == "А" { root.player-toggle-fullscreen(); return accept; }
                 if e.text == Key.Escape {
                     if root.player-fullscreen { root.player-toggle-fullscreen(); } else { root.player-close(); }
@@ -121,8 +167,13 @@ export component AppWindow inherits Window {
         tab: root.tab;
         results: root.results;
         search-status: root.search-status;
+        library-status: root.library-status;
         query <=> root.query;
         pick-tab(i) => { root.pick-tab(i); }
+        trailer: root.trailer;
+        trailer-muted: root.trailer-muted;
+        trailer-mute => { root.trailer-mute(); }
+
         search(t) => { root.search(t); }
         open(id) => { root.open-item(id); }
         play(id) => { root.play-item(id); }
@@ -142,6 +193,16 @@ export component AppWindow inherits Window {
         play-episode(s, e) => { root.play-episode(s, e); }
         pick-season(i) => { root.pick-season(i); }
         retry => { root.detail-retry(); }
+        save => { root.detail-save(); }
+        similar: root.similar;
+        people: root.people;
+        facts: root.facts;
+        languages: root.languages;
+        quality: root.quality-facts;
+        open(id) => { root.open-item(id); }
+        save-in(i) => { root.detail-save-in(i); }
+        save-folders: root.save-folders;
+        save-open <=> root.save-open;
     }
     if root.screen == 3: PlayerPage {
         title: root.player-title;
@@ -159,6 +220,12 @@ export component AppWindow inherits Window {
         sub: root.player-sub;
         qualities: root.player-qualities;
         quality: root.player-quality;
+        volume: root.player-level;
+        muted: root.player-muted;
+        speed: root.player-speed;
+        set-volume(v) => { root.player-set-volume(v); }
+        toggle-mute => { root.player-toggle-mute(); }
+        pick-speed(i) => { root.player-pick-speed(i); }
         toggle-pause => { root.player-toggle-pause(); }
         seek(t) => { root.player-seek(t); }
         step(d) => { root.player-step(d); }

@@ -1,15 +1,51 @@
 //! Posters and banners: fetched by a few workers, kept on disk
-//! (%LOCALAPPDATA%\Kinopub\images), decoded and scaled off the UI thread;
-//! the UI thread only wraps the pixels into an image.
+//! (%LOCALAPPDATA%\Kinopub\images, trimmed to `DISK_MAX` by last use),
+//! decoded and scaled off the UI thread, and the last few hundred kept
+//! decoded in memory; the UI thread only wraps the pixels into an image.
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::{
-    path::PathBuf,
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
+
+/// The disk cache's size: past it, the least recently used go.
+const DISK_MAX: u64 = 1500 << 20;
+const DISK_AFTER_TRIM: u64 = 1000 << 20;
+/// Decoded pictures kept in memory (a poster at 340 px is ~0.5 MB).
+const MEMORY_ITEMS: usize = 400;
+
+/// The last decoded pictures by (url, width), least recent first.
+#[derive(Default)]
+struct Memory {
+    map: HashMap<(String, u32), Pixels>,
+    order: VecDeque<(String, u32)>,
+}
+
+impl Memory {
+    fn get(&mut self, key: &(String, u32)) -> Option<Pixels> {
+        let px = self.map.get(key)?.clone();
+        if let Some(at) = self.order.iter().position(|k| k == key) {
+            let k = self.order.remove(at).unwrap();
+            self.order.push_back(k);
+        }
+        Some(px)
+    }
+    fn put(&mut self, key: (String, u32), px: Pixels) {
+        if self.map.insert(key.clone(), px).is_none() {
+            self.order.push_back(key);
+        }
+        while self.order.len() > MEMORY_ITEMS {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
+}
 
 /// Pixels ready for `slint::Image::from_rgba8`.
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
@@ -26,6 +62,7 @@ struct Job {
 #[derive(Clone)]
 pub struct Loader {
     tx: Sender<Job>,
+    memory: Arc<Mutex<Memory>>,
 }
 
 impl Loader {
@@ -34,12 +71,17 @@ impl Loader {
         let rx = Arc::new(Mutex::new(rx));
         let dir = cache_dir();
         let _ = std::fs::create_dir_all(&dir);
+        {
+            let dir = dir.clone();
+            std::thread::spawn(move || trim(&dir, DISK_MAX, DISK_AFTER_TRIM));
+        }
+        let memory = Arc::new(Mutex::new(Memory::default()));
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
         for _ in 0..workers {
-            let (rx, dir, agent) = (rx.clone(), dir.clone(), agent.clone());
-            std::thread::spawn(move || work(&rx, &dir, &agent));
+            let (rx, dir, agent, memory) = (rx.clone(), dir.clone(), agent.clone(), memory.clone());
+            std::thread::spawn(move || work(&rx, &dir, &agent, &memory));
         }
-        Self { tx }
+        Self { tx, memory }
     }
 
     /// Loads `url` at most `width` px wide and calls `done` (on a worker:
@@ -48,16 +90,57 @@ impl Loader {
         if url.is_empty() {
             return;
         }
+        // Decoded before: no worker, no disk.
+        let hit = self.memory.lock().unwrap().get(&(url.to_string(), width));
+        if let Some(px) = hit {
+            done(px);
+            return;
+        }
         let _ = self.tx.send(Job { url: url.to_string(), width, done: Box::new(done) });
     }
 }
 
-fn work(rx: &Mutex<Receiver<Job>>, dir: &std::path::Path, agent: &ureq::Agent) {
+fn work(rx: &Mutex<Receiver<Job>>, dir: &Path, agent: &ureq::Agent, memory: &Mutex<Memory>) {
     loop {
         let Ok(job) = rx.lock().unwrap().recv() else { return };
+        let key = (job.url.clone(), job.width);
+        // Asked twice before the first was ready.
+        if let Some(px) = memory.lock().unwrap().get(&key) {
+            (job.done)(px);
+            continue;
+        }
         match fetch(&job.url, dir, agent).and_then(|bytes| decode(&bytes, job.width)) {
-            Ok(px) => (job.done)(px),
+            Ok(px) => {
+                memory.lock().unwrap().put(key, px.clone());
+                (job.done)(px)
+            }
             Err(e) => eprintln!("image {}: {e}", job.url),
+        }
+    }
+}
+
+/// Least recently used files out until the folder is under `to`, once it
+/// is past `max`.
+fn trim(dir: &Path, max: u64, to: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= max {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    for (_, len, path) in files {
+        if total <= to {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
         }
     }
 }
@@ -66,6 +149,10 @@ fn work(rx: &Mutex<Receiver<Job>>, dir: &std::path::Path, agent: &ureq::Agent) {
 fn fetch(url: &str, dir: &std::path::Path, agent: &ureq::Agent) -> Result<Vec<u8>, String> {
     let path = dir.join(format!("{:016x}", fnv(url)));
     if let Ok(b) = std::fs::read(&path) {
+        // Used now: the trim keeps it.
+        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+            let _ = f.set_modified(SystemTime::now());
+        }
         return Ok(b);
     }
     let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
@@ -91,7 +178,7 @@ fn decode(bytes: &[u8], width: u32) -> Result<Pixels, String> {
 }
 
 fn cache_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join("Kinopub").join("images")
+    crate::data_dir().join("images")
 }
 
 /// FNV-1a: a file name for a URL.
@@ -101,6 +188,39 @@ fn fnv(s: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_drops_the_least_recent() {
+        let mut m = Memory::default();
+        let px = || SharedPixelBuffer::<Rgba8Pixel>::new(1, 1);
+        for i in 0..MEMORY_ITEMS + 1 {
+            m.put((i.to_string(), 1), px());
+            if i == 1 {
+                // «0» used again: «1» is now the oldest.
+                assert!(m.get(&("0".into(), 1)).is_some());
+            }
+        }
+        assert!(m.get(&("0".into(), 1)).is_some());
+        assert!(m.get(&("1".into(), 1)).is_none());
+        assert_eq!(m.map.len(), MEMORY_ITEMS);
+    }
+
+    #[test]
+    fn trim_keeps_the_newest() {
+        let dir = std::env::temp_dir().join(format!("kinopub-trim-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        for (i, age) in [(0, 30u64), (1, 20), (2, 10)] {
+            let p = dir.join(i.to_string());
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+        trim(&dir, 250, 150);
+        assert!(!dir.join("0").exists() && !dir.join("1").exists() && dir.join("2").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn scales_down_not_up() {
         let mut png = Vec::new();

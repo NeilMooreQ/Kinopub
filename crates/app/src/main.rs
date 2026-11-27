@@ -4,12 +4,13 @@
 mod detail;
 mod home;
 mod images;
+mod library_sync;
 mod login;
 mod mpv;
 mod player;
 mod search;
 
-use kinopub_core::{Client, store::CredentialStore};
+use kinopub_core::{Client, library::Library, store::CredentialStore};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 slint::include_modules!();
@@ -18,6 +19,8 @@ slint::include_modules!();
 pub struct App {
     pub ui: slint::Weak<AppWindow>,
     pub client: Arc<Client>,
+    /// The catalog and the viewer's own, on this computer.
+    pub library: Arc<Library>,
     pub images: images::Loader,
     pub home: RefCell<home::Models>,
     pub detail: RefCell<detail::State>,
@@ -37,9 +40,10 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?);
+    let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
+    let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
     let ui = AppWindow::new()?;
-    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), search: Default::default() });
+    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
         let app = app.clone();
@@ -67,20 +71,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let app = app.clone();
-        ui.on_detail_play(move || {
-            if let (Some((_, season, number, resume)), Some(item)) = (detail::play_target(&app), detail::item(&app)) {
-                player::play(&app, &item, season, number, resume);
-            }
-        });
+        ui.on_detail_save(move || detail::save(&app));
     }
     {
         let app = app.clone();
-        ui.on_play_episode(move |s, e| {
-            if let Some(item) = detail::item(&app) {
-                let resume = detail::resume_of(&item, s, e);
-                player::play(&app, &item, Some(s), e, resume);
-            }
-        });
+        ui.on_detail_save_in(move |i| detail::save_in(&app, i));
+    }
+    {
+        let app = app.clone();
+        ui.on_detail_play(move || detail::play(&app, detail::Want::Next));
+    }
+    {
+        let app = app.clone();
+        ui.on_play_episode(move |s, e| detail::play(&app, detail::Want::Episode(s, e)));
     }
     // The banner's «Смотреть»: the title's page, where play knows where to go on.
     {
@@ -115,8 +118,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_pick_audio, player::pick_audio, i);
     wire!(on_player_pick_sub, player::pick_sub, i);
     wire!(on_player_pick_quality, player::pick_quality, i);
+    wire!(on_player_pick_speed, player::pick_speed, i);
+    wire!(on_player_set_volume, player::set_volume, v);
+    wire!(on_player_toggle_mute, player::toggle_mute);
+    wire!(on_trailer_mute, player::trailer_mute);
+    wire!(on_hero_shown, player::hero_shown, id);
+    wire!(on_trailer_fit, player::fit_trailer);
     player::attach(&ui);
     if app.client.logged_in() {
+        library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());
         home::load(&app);
         // KINOPUB_TAB=<n>, KINOPUB_QUERY=<text>: a tab, a search (checks).
         if let Some(tab) = std::env::var("KINOPUB_TAB").ok().and_then(|s| s.parse::<usize>().ok()) {
@@ -196,6 +206,11 @@ fn save(ui: &AppWindow, path: &std::ffi::OsStr) {
         }
         let _ = slint::quit_event_loop();
     }
+}
+
+/// %LOCALAPPDATA%\Kinopub: what the app keeps (answers, posters).
+pub fn data_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Kinopub")
 }
 
 /// Runs `f` with the window on the UI thread, from any thread.
