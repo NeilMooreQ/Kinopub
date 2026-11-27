@@ -2,8 +2,9 @@ import { Theme } from "theme.slint";
 import { Card, Shelf, Hero } from "parts.slint";
 import { HomePage } from "home.slint";
 import { LoginPage } from "login.slint";
+import { Detail, Episode, DetailPage } from "detail.slint";
 
-export { Card, Shelf, Hero }
+export { Card, Shelf, Hero, Detail, Episode }
 
 export component AppWindow inherits Window {
     title: "Kinopub";
@@ -13,7 +14,7 @@ export component AppWindow inherits Window {
     min-height: 600px;
     background: Theme.bg;
     default-font-family: "Segoe UI Variable Display";
-    /// 0 login, 1 home.
+    /// 0 login, 1 home, 2 a title (home stays under it, scrolled as it was).
     in property <int> screen;
     // Login.
     in property <string> login-code;
@@ -31,6 +32,29 @@ export component AppWindow inherits Window {
     callback open-item(int);
     callback play-item(int);
     callback home-retry();
+    // A title's page.
+    in property <Detail> detail;
+    in property <bool> detail-loading;
+    in property <string> detail-error;
+    in property <[string]> seasons;
+    in-out property <int> season;
+    in property <[Episode]> episodes;
+    in-out property <length> detail-scroll;
+    callback detail-back();
+    callback detail-play();
+    callback play-episode(int, int);
+    callback pick-season(int);
+    callback detail-retry();
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape && root.screen == 2 {
+                root.detail-back();
+                return accept;
+            }
+            reject
+        }
+    }
     if root.screen == 0: LoginPage {
         code: root.login-code;
         url: root.login-url;
@@ -38,7 +62,8 @@ export component AppWindow inherits Window {
         failed: root.login-failed;
         retry => { root.login-retry(); }
     }
-    if root.screen == 1: HomePage {
+    if root.screen >= 1: HomePage {
+        visible: root.screen == 1;
         heroes: root.heroes;
         shelves: root.shelves;
         user: root.user;
@@ -48,5 +73,19 @@ export component AppWindow inherits Window {
         open(id) => { root.open-item(id); }
         play(id) => { root.play-item(id); }
         retry => { root.home-retry(); }
+    }
+    if root.screen == 2: DetailPage {
+        detail: root.detail;
+        loading: root.detail-loading;
+        error: root.detail-error;
+        seasons: root.seasons;
+        season <=> root.season;
+        episodes: root.episodes;
+        scroll <=> root.detail-scroll;
+        back => { root.detail-back(); }
+        play => { root.detail-play(); }
+        play-episode(s, e) => { root.play-episode(s, e); }
+        pick-season(i) => { root.pick-season(i); }
+        retry => { root.detail-retry(); }
     }
 }

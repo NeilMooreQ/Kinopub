@@ -1,6 +1,7 @@
 //! Kinopub: kino.pub for Windows, in the manner of the Apple TV app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod detail;
 mod home;
 mod images;
 mod login;
@@ -16,6 +17,7 @@ pub struct App {
     pub client: Arc<Client>,
     pub images: images::Loader,
     pub home: RefCell<home::Models>,
+    pub detail: RefCell<detail::State>,
 }
 
 thread_local! {
@@ -32,7 +34,7 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?);
     let ui = AppWindow::new()?;
-    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default() });
+    let app = Rc::new(App { ui: ui.as_weak(), client, images: images::Loader::new(6), home: Default::default(), detail: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
         let app = app.clone();
@@ -42,11 +44,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let app = app.clone();
         ui.on_home_retry(move || home::load(&app));
     }
-    // The title's page and the player come with the next stages.
-    ui.on_open_item(|id| eprintln!("open {id}"));
+    {
+        let app = app.clone();
+        ui.on_open_item(move |id| detail::open(&app, i64::from(id)));
+    }
+    {
+        let app = app.clone();
+        ui.on_detail_back(move || detail::back(&app));
+    }
+    {
+        let app = app.clone();
+        ui.on_detail_retry(move || detail::retry(&app));
+    }
+    {
+        let app = app.clone();
+        ui.on_pick_season(move |i| detail::pick_season(&app, i));
+    }
+    // The player comes with the next stage.
+    {
+        let app = app.clone();
+        ui.on_detail_play(move || eprintln!("play {:?}", detail::play_target(&app)));
+    }
+    ui.on_play_episode(|s, e| eprintln!("play S{s}E{e}"));
     ui.on_play_item(|id| eprintln!("play {id}"));
     if app.client.logged_in() {
         home::load(&app);
+        // KINOPUB_OPEN=<id>: straight to a title (for checks).
+        if let Some(id) = std::env::var("KINOPUB_OPEN").ok().and_then(|s| s.parse().ok()) {
+            detail::open(&app, id);
+        }
     } else {
         login::start(&app);
     }
@@ -67,7 +93,11 @@ fn shot_later(ui: &AppWindow) {
     slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
         let Some(ui) = weak.upgrade() else { return };
         if scroll > 0. {
-            ui.set_home_scroll(-scroll);
+            if ui.get_screen() == 2 {
+                ui.set_detail_scroll(-scroll);
+            } else {
+                ui.set_home_scroll(-scroll);
+            }
             // A frame to draw the new place.
             let weak = ui.as_weak();
             let path = path.clone();
