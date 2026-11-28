@@ -17,8 +17,8 @@ export component AppWindow inherits Window {
     icon: @image-url("../icon/icon.png");
     preferred-width: 1440px;
     preferred-height: 900px;
-    min-width: root.pip ? 200px : 900px;
-    min-height: root.pip ? 112px : 600px;
+    min-width: root.pip ? 120px : 900px;
+    min-height: root.pip ? 68px : 600px;
     /// Picture in picture: a small frameless video over other windows.
     in-out property <bool> pip;
     always-on-top: root.pip;
@@ -326,7 +326,9 @@ export component AppWindow inherits Window {
     }
     /// The title page's head while playing: grows to the window, and back.
     property <length> player-grow: root.screen == 3 ? root.height : root.detail-hero-height;
-    animate player-grow { duration: 450ms; easing: ease-in-out; }
+    // (In picture in picture at once: the window is the video, nothing of
+    // the page under it shows while it is resized.)
+    animate player-grow { duration: root.pip ? 0ms : 450ms; easing: ease-in-out; }
     // (The pages, under the window's buttons.)
     frame := Rectangle {
         if root.screen == 0: LoginPage {
@@ -390,6 +392,7 @@ export component AppWindow inherits Window {
         if root.screen >= 2: DetailPage {
             visible: root.screen >= 2;
             playing: root.screen == 3;
+            pip: root.pip;
             episode-focus: root.episode-focus;
             season-watched: root.season-watched;
             episode-focus-tick: root.episode-focus-tick;

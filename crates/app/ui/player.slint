@@ -19,6 +19,17 @@ component Glyph inherits Rectangle {
         commands: "M 4.6 2.1 Q 3.4 1.4 3.4 2.8 L 3.4 13.2 Q 3.4 14.6 4.6 13.9 L 13.5 8.7 Q 14.6 8 13.5 7.3 Z";
         fill: Theme.text;
     }
+    // The video opens: a turning arc where play / pause stand.
+    if root.name == "spin": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 8 1.8 A 6.2 6.2 0 0 1 14.2 8";
+        stroke: Theme.text;
+        stroke-width: root.w;
+        stroke-line-cap: round;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+    }
     if root.name == "pause": Rectangle {
         x: root.size * 0.22;
         y: root.size * 0.12;
@@ -645,7 +656,10 @@ export component PlayerPage inherits Rectangle {
                         clicked => { root.step(-5); }
                     }
                 }
+                // While the video opens the turning arc stands here
+                // instead (a pause then would only confuse).
                 Circle {
+                    visible: !root.buffering || root.error != "";
                     hovered => { root.idle = 0; }
                     size: 72px;
                     glyph: root.paused ? "play" : "pause";
@@ -778,8 +792,8 @@ export component PlayerPage inherits Rectangle {
                 spacing: 2px;
                 PillButton {
                     hovered => { root.idle = 0; }
-                    glyph: root.paused ? "play" : "pause";
-                    label: root.paused ? "Продолжить" : "Пауза";
+                    glyph: root.buffering && root.error == "" ? "spin" : root.paused ? "play" : "pause";
+                    label: root.buffering ? "Загружается" : root.paused ? "Продолжить" : "Пауза";
                     clicked => { root.toggle-pause(); }
                 }
                 if root.has-next: PillButton {

@@ -96,7 +96,12 @@ pub fn show(app: &Rc<App>) {
 fn library_line(app: &Rc<App>) -> String {
     let n = app.library.count();
     let pending = app.library.pending(1000).len();
-    let mut s = format!("{} тайтлов на этом компьютере", crate::library_sync::fmt(n));
+    let total = app.library.meta(kinopub_core::sync::TOTAL).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let mut s = if total > n {
+        format!("{} из {} тайтлов на этом компьютере", crate::library_sync::fmt(n), crate::library_sync::fmt(total))
+    } else {
+        format!("{} тайтлов на этом компьютере", crate::library_sync::fmt(n))
+    };
     if pending > 0 {
         s += &format!(" · {pending} действий ждут отправки");
     }

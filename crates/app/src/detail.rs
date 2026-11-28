@@ -22,6 +22,8 @@ pub struct State {
     season_picked: bool,
     /// The open databases' and TMDB's extras of the title, once here.
     extras: Option<crate::extras::Extras>,
+    /// The episodes' downloads looked at again while some go on.
+    downloads: slint::Timer,
 }
 
 /// What a play button asked for.
@@ -119,6 +121,13 @@ pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bo
     crate::library_sync::mine();
 }
 
+/// The season shown, saved on disk (checks).
+pub fn download_shown_season(app: &Rc<App>) {
+    let Some(ui) = app.ui.upgrade() else { return };
+    let season = app.detail.borrow().item.as_ref().and_then(|i| i.seasons.get(ui.get_season().max(0) as usize).map(|s| s.number));
+    download(app, season, None, false);
+}
+
 /// Saved on disk by hand: an episode, a season (`number` none), the film
 /// (`season` none), or the next episode to watch (`next`).
 pub fn download(app: &Rc<App>, season: Option<i32>, number: Option<i32>, next: bool) {
@@ -132,6 +141,7 @@ pub fn download(app: &Rc<App>, season: Option<i32>, number: Option<i32>, next: b
         (season, number.into_iter().collect())
     };
     let n = crate::player::download(app, &item, season, &numbers);
+    watch_downloads(app);
     if let Some(ui) = app.ui.upgrade() {
         ui.set_detail_note(match n {
             0 => "Нечего скачивать".into(),
@@ -365,11 +375,14 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
                 loaded: false,
                 progress: progress(e),
                 watched: watched(e),
+                dl: 0,
+                dl_progress: 0.,
             })
             .collect::<Vec<_>>(),
     ));
     ui.set_episodes(ModelRc::from(model.clone()));
     app.detail.borrow_mut().episodes = Some(model);
+    watch_downloads(app);
     let at = focus
         .filter(|(s, _)| *s == season.number)
         .and_then(|(_, n)| season.episodes.iter().position(|e| e.number == n))
@@ -400,6 +413,41 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
             })
         });
     }
+}
+
+/// The season's episodes marked queued, downloading or saved; looked at
+/// again every second while any waits or downloads.
+fn watch_downloads(app: &Rc<App>) {
+    if mark_downloads(app) {
+        let s = app.detail.borrow();
+        if !s.downloads.running() {
+            s.downloads.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), || {
+                with_app(|app| {
+                    if !mark_downloads(app) {
+                        app.detail.borrow().downloads.stop();
+                    }
+                });
+            });
+        }
+    }
+}
+
+/// Marks the shown episodes; true while any waits or downloads.
+fn mark_downloads(app: &Rc<App>) -> bool {
+    let s = app.detail.borrow();
+    let (Some(item), Some(model)) = (s.item.as_ref(), s.episodes.as_ref()) else { return false };
+    let mut busy = false;
+    for i in 0..model.row_count() {
+        let Some(mut row) = model.row_data(i) else { continue };
+        let (dl, p) = crate::downloads::state_of(&format!("{}-{}-{}-", item.id, row.season, row.number)).code();
+        busy |= dl == 1 || dl == 2;
+        if row.dl != dl || (row.dl_progress - p).abs() > 0.005 {
+            row.dl = dl;
+            row.dl_progress = p;
+            model.set_row_data(i, row);
+        }
+    }
+    busy
 }
 
 fn set_item(app: &Rc<App>, item: Item, fresh: bool) {

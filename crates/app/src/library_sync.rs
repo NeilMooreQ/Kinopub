@@ -118,8 +118,9 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
 }
 
 /// The household server's catalog into the library, a slice at a time from
-/// where the last pull stopped (the server's change number); then
-/// the title pages someone has opened there.
+/// where the last pull stopped (the server's change number); kept short of
+/// the server's count, once a day all of it again. Then the title pages
+/// someone has opened there.
 fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> kinopub_core::Result<()> {
     let num = |key: &str| lib.meta(key).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
     let mut seq = num("catalog_seq");
@@ -129,10 +130,18 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
         lib.put_items(&items)?;
         seq = v["seq"].as_i64().unwrap_or(seq);
         lib.set_meta("catalog_seq", &seq.to_string());
+        let total = v["total"].as_i64().unwrap_or(0);
         if v["more"] != true {
+            if total > 0 {
+                lib.set_meta(sync::TOTAL, &total.to_string());
+            }
+            if again(lib, total) {
+                seq = 0;
+                continue;
+            }
             break;
         }
-        status(ui, format!("Библиотека загружается с сервера: {} из {}", fmt(lib.count()), fmt(v["total"].as_i64().unwrap_or(0))));
+        status(ui, format!("Библиотека загружается с сервера: {} из {}", fmt(lib.count()), fmt(total)));
         std::thread::sleep(Duration::from_millis(100));
     }
     let (mut fetched, mut id) = (num("pages_fetched"), num("pages_id"));
@@ -155,6 +164,20 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+/// Kept short of the server's catalog (a pull lost on the way, a library
+/// cut short): from its first change again, at most once a day.
+fn again(lib: &Library, total: i64) -> bool {
+    const KEY: &str = "catalog_recheck";
+    let now = kinopub_core::library::now();
+    let last = lib.meta(KEY).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    if !sync::short(lib.count(), total) || now - last < 24 * 3600 {
+        return false;
+    }
+    lib.set_meta(KEY, &now.to_string());
+    kinopub_core::trace::note(&format!("catalog short: {} of {total}, pulled again", lib.count()), Duration::ZERO);
+    true
 }
 
 /// The viewer's own (places, «watched», the followed and saved lists) to the

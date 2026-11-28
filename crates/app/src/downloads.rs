@@ -34,6 +34,74 @@ pub fn progress(key: &str) -> Option<f32> {
     p.as_ref()?.get(key).map(|(d, t)| if *t > 0 { *d as f32 / *t as f32 } else { 0. })
 }
 
+/// What became of a video on disk (in any quality and voice).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dl {
+    None,
+    /// Waits its turn.
+    Queued,
+    /// Downloading: how much, 0..1.
+    Active(f32),
+    Saved,
+}
+
+impl Dl {
+    /// For the episode cards: 0 none, 1 queued, 2 downloading, 3 saved;
+    /// and how much.
+    pub fn code(self) -> (i32, f32) {
+        match self {
+            Dl::None => (0, 0.),
+            Dl::Queued => (1, 0.),
+            Dl::Active(p) => (2, p),
+            Dl::Saved => (3, 1.),
+        }
+    }
+}
+
+/// The saved videos' names, read again at most every two seconds (each
+/// episode card asks).
+static SAVED: Mutex<Option<(std::time::Instant, Vec<String>)>> = Mutex::new(None);
+
+fn saved_names() -> Vec<String> {
+    let mut s = SAVED.lock().unwrap();
+    if let Some((at, names)) = s.as_ref()
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return names.clone();
+    }
+    let names: Vec<String> = std::fs::read_dir(dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ts"))
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+        .collect();
+    *s = Some((std::time::Instant::now(), names.clone()));
+    names
+}
+
+/// A video's state by its key's start («82354-1-2-»: title, season, episode).
+pub fn state_of(prefix: &str) -> Dl {
+    let active = ACTIVE.lock().unwrap().clone();
+    let progress = active.as_deref().and_then(|a| PROGRESS.lock().unwrap().as_ref().and_then(|p| p.get(a).copied()));
+    let pending: Vec<Key> = PENDING.lock().unwrap().iter().flatten().cloned().collect();
+    state_in(prefix, active.as_deref(), progress, &pending, &saved_names())
+}
+
+fn state_in(prefix: &str, active: Option<&str>, progress: Option<(usize, usize)>, pending: &[Key], saved: &[String]) -> Dl {
+    if active.is_some_and(|a| a.starts_with(prefix)) {
+        return Dl::Active(progress.map_or(0., |(d, t)| if t > 0 { d as f32 / t as f32 } else { 0. }));
+    }
+    if pending.iter().any(|k| k.starts_with(prefix)) {
+        return Dl::Queued;
+    }
+    if saved.iter().any(|k| k.starts_with(prefix)) {
+        return Dl::Saved;
+    }
+    Dl::None
+}
+
 /// The saved copies of a video in other qualities or voices than `keep`
 /// (`prefix`: its title, season and number) go.
 pub fn forget_others(prefix: &str, keep: &str) {

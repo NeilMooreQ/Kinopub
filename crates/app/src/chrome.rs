@@ -8,7 +8,7 @@
 use slint::winit_030::{WinitWindowAccessor, winit};
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicBool, AtomicIsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -35,6 +35,32 @@ static HWND_: AtomicIsize = AtomicIsize::new(0);
 static BARE: AtomicBool = AtomicBool::new(false);
 /// Full screen: no frame of any kind (corners, border, styles).
 static FULL: AtomicBool = AtomicBool::new(false);
+/// Picture in picture: the shape the window keeps while resized (the
+/// video's width / height, as f32 bits; 0: any).
+static SHAPE: AtomicU32 = AtomicU32::new(0);
+
+/// The window keeps this shape (width / height) while resized; none: any.
+pub fn keep_shape(aspect: Option<f32>) {
+    SHAPE.store(aspect.filter(|a| a.is_finite() && *a > 0.).map_or(0, f32::to_bits), Ordering::Relaxed);
+}
+
+/// `r` resized by its `edge` (WMSZ_*) brought to the shape `a`: by a side,
+/// the other dimension follows; by a corner, the one moved more leads.
+fn shaped(r: &mut RECT, edge: u32, a: f32) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let h_of = |w: i32| (w as f32 / a).round() as i32;
+    let w_of = |h: i32| (h as f32 * a).round() as i32;
+    let top = matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT);
+    let left = matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT);
+    let set_h = |r: &mut RECT, h: i32| if top { r.top = r.bottom - h } else { r.bottom = r.top + h };
+    let set_w = |r: &mut RECT, w: i32| if left { r.left = r.right - w } else { r.right = r.left + w };
+    match edge {
+        WMSZ_LEFT | WMSZ_RIGHT => set_h(r, h_of(w)),
+        WMSZ_TOP | WMSZ_BOTTOM => set_w(r, w_of(h)),
+        _ if h_of(w) >= h => set_h(r, h_of(w)),
+        _ => set_w(r, w_of(h)),
+    }
+}
 
 thread_local! {
     /// The button under the pointer and the one pressed (HTMINBUTTON…).
@@ -215,6 +241,11 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 }
                 return 0;
             }
+            // Picture in picture: resized, still the video's shape (no bars).
+            WM_SIZING if SHAPE.load(Ordering::Relaxed) != 0 => {
+                shaped(&mut *(l as *mut RECT), w as u32, f32::from_bits(SHAPE.load(Ordering::Relaxed)));
+                return 1;
+            }
             // winit recomputes styles (maximize, focus): keep the frame's.
             WM_STYLECHANGING if w as i32 == GWL_STYLE && !FULL.load(Ordering::Relaxed) => {
                 let s = &mut *(l as *mut STYLESTRUCT);
@@ -331,13 +362,88 @@ pub fn centre() {
     }
 }
 
-/// The window's style and place before full screen.
-static SAVED: std::sync::Mutex<Option<(isize, WINDOWPLACEMENT)>> = std::sync::Mutex::new(None);
+/// The window as it was before full screen or picture in picture (its
+/// style and placement: where, how big, maximized or not): put back when
+/// both are left, whichever way between them the viewer went.
+static NORMAL: std::sync::Mutex<Option<(isize, WINDOWPLACEMENT)>> = std::sync::Mutex::new(None);
+
+/// Keeps the window as it is now (if it is the usual window: nothing kept yet).
+pub fn remember_normal() {
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    let mut kept = NORMAL.lock().unwrap();
+    if h.is_null() || kept.is_some() {
+        return;
+    }
+    // SAFETY: this window's own style and placement.
+    unsafe {
+        let mut place: WINDOWPLACEMENT = std::mem::zeroed();
+        place.length = size_of::<WINDOWPLACEMENT>() as u32;
+        if GetWindowPlacement(h, &mut place) != 0 {
+            *kept = Some((GetWindowLongPtrW(h, GWL_STYLE), place));
+        }
+    }
+}
+
+/// The usual window again, as and where it was (on a screen that is still
+/// there: else in the middle of the nearest).
+pub fn restore_normal() {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    let Some((style, mut place)) = NORMAL.lock().unwrap().take() else { return };
+    if h.is_null() {
+        return;
+    }
+    // SAFETY: plain Win32 calls on this window's own style and placement.
+    let gone = unsafe { MonitorFromRect(&place.rcNormalPosition, MONITOR_DEFAULTTONULL).is_null() };
+    unsafe {
+        SetWindowLongPtrW(h, GWL_STYLE, style);
+        if gone {
+            place.showCmd = SW_SHOWNORMAL as u32;
+        }
+        SetWindowPlacement(h, &place);
+        SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+    }
+    if gone {
+        centre();
+    }
+}
+
+/// The window's outer rect (px) exactly: picture in picture sizes it so.
+/// (Slint's size is winit's inner size, which counts a frame this window
+/// has not got: the window came out taller than the picture.)
+pub fn place(x: i32, y: i32, w: i32, h: i32) {
+    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: this window.
+    unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+}
+
+/// The window's outer rect (left, top, width, height), px.
+pub fn rect() -> Option<(i32, i32, i32, i32)> {
+    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    // SAFETY: this window; a RECT to fill.
+    (!hwnd.is_null() && unsafe { GetWindowRect(hwnd, &mut r) } != 0).then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// Not maximized (picture in picture sizes the window itself).
+pub fn unmaximize() {
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    // SAFETY: this window.
+    unsafe {
+        if !h.is_null() && IsZoomed(h) != 0 {
+            ShowWindow(h, SW_RESTORE);
+        }
+    }
+}
 
 /// Real full screen (as a browser's): a popup over the whole monitor,
 /// taskbar included, whatever the window was (a maximized one kept to the
-/// usable part before); back, the window returns as and where it was.
-pub fn full_screen(on: bool) {
+/// usable part before). Off: `restore` puts the usual window back (else
+/// only the frame comes back: picture in picture follows).
+pub fn full_screen(on: bool, restore: bool) {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
     let h = HWND_.load(Ordering::Relaxed) as HWND;
     if h.is_null() {
@@ -346,14 +452,11 @@ pub fn full_screen(on: bool) {
     // SAFETY: this window's own style and placement.
     unsafe {
         if on {
-            if FULL.load(Ordering::Relaxed) && SAVED.lock().unwrap().is_some() {
+            if FULL.load(Ordering::Relaxed) {
                 return;
             }
+            remember_normal();
             let style = GetWindowLongPtrW(h, GWL_STYLE);
-            let mut place: WINDOWPLACEMENT = std::mem::zeroed();
-            place.length = size_of::<WINDOWPLACEMENT>() as u32;
-            GetWindowPlacement(h, &mut place);
-            *SAVED.lock().unwrap() = Some((style, place));
             set_full(true);
             let mut info: MONITORINFO = std::mem::zeroed();
             info.cbSize = size_of::<MONITORINFO>() as u32;
@@ -364,11 +467,17 @@ pub fn full_screen(on: bool) {
             SetWindowLongPtrW(h, GWL_STYLE, ((style as u32 & !(FRAME_STYLE | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE) as isize);
             SetWindowPos(h, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
         } else {
+            if !FULL.load(Ordering::Relaxed) {
+                return;
+            }
             set_full(false);
-            let Some((style, place)) = SAVED.lock().unwrap().take() else { return };
-            SetWindowLongPtrW(h, GWL_STYLE, style);
-            SetWindowPlacement(h, &place);
-            SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+            if restore {
+                restore_normal();
+            } else {
+                let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+                SetWindowLongPtrW(h, GWL_STYLE, ((style & !WS_POPUP) | FRAME_STYLE | WS_VISIBLE) as isize);
+                SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+            }
         }
     }
 }
@@ -388,4 +497,22 @@ pub fn drag(window: &slint::Window) {
 /// The bar double-clicked: maximized, or back.
 pub fn toggle_maximized(window: &slint::Window) {
     window.with_winit_window(|w| w.set_maximized(!w.is_maximized()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corner_keeps_the_shape() {
+        let mut r = RECT { left: 0, top: 0, right: 640, bottom: 300 };
+        shaped(&mut r, WMSZ_BOTTOMRIGHT, 16. / 9.);
+        assert_eq!((r.right, r.bottom), (640, 360));
+        let mut r = RECT { left: 100, top: 100, right: 580, bottom: 500 };
+        shaped(&mut r, WMSZ_TOP, 16. / 9.);
+        assert_eq!((r.left, r.right, r.bottom), (100, 811, 500));
+        let mut r = RECT { left: 100, top: 100, right: 580, bottom: 400 };
+        shaped(&mut r, WMSZ_TOPLEFT, 2.);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (-20, 100, 580, 400));
+    }
 }

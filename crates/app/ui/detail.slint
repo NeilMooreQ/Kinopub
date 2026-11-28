@@ -59,6 +59,10 @@ export struct Episode {
     /// 0..1 of the way through; 0 hides the bar.
     progress: float,
     watched: bool,
+    /// On disk: 0 no, 1 waits its turn, 2 downloading, 3 saved; and how
+    /// much of it (downloading).
+    dl: int,
+    dl-progress: float,
 }
 
 /// Someone in «Актёры и съёмочная группа».
@@ -147,6 +151,56 @@ component EpisodeCard inherits Rectangle {
                     commands: "M 0 0 L 14 9 L 0 18 Z";
                     fill: Theme.on-primary;
                 }
+            }
+        }
+        // On disk, top left: a clock (waits), a filling ring (downloads),
+        // an arrow into a tray (saved: plays without the network).
+        if root.ep.dl > 0: Rectangle {
+            x: 10px;
+            y: 10px;
+            width: 24px;
+            height: 24px;
+            border-radius: self.height / 2;
+            background: #000000a8;
+            if root.ep.dl == 1: Path {
+                width: 14px;
+                height: 14px;
+                viewbox-width: 14;
+                viewbox-height: 14;
+                commands: "M 7 1 A 6 6 0 1 1 6.99 1 M 7 3.8 L 7 7 L 9.4 8.6";
+                stroke: Theme.text;
+                stroke-width: 1.6px;
+                stroke-line-cap: round;
+            }
+            if root.ep.dl == 2: Rectangle {
+                property <float> p: clamp(root.ep.dl-progress, 0.02, 0.999);
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: self.height / 2;
+                    border-width: 2px;
+                    border-color: #ffffff38;
+                }
+                Path {
+                    width: 16px;
+                    height: 16px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: "M 8 1 A 7 7 0 " + (parent.p > 0.5 ? "1" : "0") + " 1 " + (8 + 7 * sin(parent.p * 360deg)) + " " + (8 - 7 * cos(parent.p * 360deg));
+                    stroke: Theme.text;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                }
+            }
+            if root.ep.dl == 3: Path {
+                width: 12px;
+                height: 13px;
+                viewbox-width: 12;
+                viewbox-height: 13;
+                commands: "M 6 1 L 6 8.5 M 2.8 5.5 L 6 8.6 L 9.2 5.5 M 1 12 L 11 12";
+                stroke: Theme.text;
+                stroke-width: 1.8px;
+                stroke-line-cap: round;
             }
         }
         if root.ep.watched: Rectangle {
@@ -406,6 +460,8 @@ export component DetailPage inherits Rectangle {
     /// head grows to `grow` (the window), the page scrolls on under it.
     in property <bool> playing;
     in property <length> grow;
+    /// Picture in picture: the window is the video; the page does not scroll.
+    in property <bool> pip;
     /// Bumped by each title opened: the page comes in (fades, slides from
     /// the right); `leaving`: it goes out the same way, back to home.
     in property <int> nav;
@@ -441,7 +497,8 @@ export component DetailPage inherits Rectangle {
             width: page.width;
             height: col.preferred-height;
             offset <=> page.content-y;
-            room: page.content-height - page.height;
+            // Picture in picture: the window is the video, nothing scrolls.
+            room: root.pip ? 0 : page.content-height - page.height;
             // The page's own background under everything but the head.
             Rectangle {
                 y: root.head-height;

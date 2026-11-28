@@ -456,6 +456,11 @@ impl Library {
         self.lock().query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap_or(0)
     }
 
+    /// The titles kept of one kind.
+    pub fn count_kind(&self, kind: &str) -> i64 {
+        self.lock().query_row("SELECT count(*) FROM items WHERE kind = ?1", params![kind], |r| r.get(0)).unwrap_or(0)
+    }
+
     /// A title's full answer (seasons, episodes) as last fetched.
     pub fn detail(&self, id: i64) -> Option<Item> {
         let db = self.lock();

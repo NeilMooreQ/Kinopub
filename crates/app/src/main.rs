@@ -287,7 +287,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             detail::open(&app, id);
         }
         // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
-        // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `back`.
+        // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `back`;
+        // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>`
+        // (picked from the player's menu), `pip`, `full`, `dl` (the season
+        // shown, downloaded), `shot:<file.png>`; the window's rect goes to
+        // the trace after each.
         if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
             let steps: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
             for (i, step) in steps.into_iter().enumerate() {
@@ -303,9 +307,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             search::edited(app, q);
                         } else if step == "back" {
                             detail::back(app);
+                        } else if step == "play" {
+                            detail::play(app, detail::Want::Next);
+                        } else if let Some(list) = step.strip_prefix("quality:") {
+                            // `quality:0+1+0`: picks in a row (a hasty viewer).
+                            for i in list.split('+').filter_map(|n| n.parse().ok()) {
+                                player::pick_quality(app, i);
+                            }
+                        } else if let Some(i) = step.strip_prefix("voice:").and_then(|n| n.parse().ok()) {
+                            player::pick_audio(app, i);
+                        } else if step == "pip" {
+                            pip::toggle(app);
+                        } else if step == "full" {
+                            player::toggle_fullscreen(app);
+                        } else if step == "dl" {
+                            detail::download_shown_season(app);
+                        } else if let Some(path) = step.strip_prefix("shot:") {
+                            player::shot_window(&ui, std::ffi::OsStr::new(path));
                         } else if let Ok(id) = step.parse() {
                             detail::open(app, id);
                         }
+                        // Where the window is now (and in which mode).
+                        let weak = ui.as_weak();
+                        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+                            if let Some(ui) = weak.upgrade() {
+                                let (p, s) = (ui.window().position(), ui.window().size());
+                                let what = format!("window {}x{} at {},{} pip {} full {} max {}", s.width, s.height, p.x, p.y, ui.get_pip(), ui.get_player_fullscreen(), ui.window().is_maximized());
+                                kinopub_core::trace::note(&what, std::time::Duration::ZERO);
+                            }
+                        });
                     });
                 });
             }

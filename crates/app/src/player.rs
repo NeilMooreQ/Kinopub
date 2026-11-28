@@ -90,6 +90,16 @@ pub struct State {
     /// the next episodes too.
     voice: RefCell<String>,
     quality: RefCell<String>,
+    /// A voice or quality picked: the reload waits a moment for the picks
+    /// after it (a viewer clicking through the menu loads once, the last).
+    switch_wait: slint::Timer,
+    /// A reload under way (until its first frame): later picks wait for it.
+    switching: Cell<bool>,
+    /// Picked again while one was under way: once more after it.
+    switch_again: Cell<bool>,
+    /// Where the video was when the switching began (the time shown while
+    /// a stream opens is not where the viewer was).
+    switch_at: Cell<Option<f32>>,
 }
 
 /// What plays.
@@ -419,15 +429,17 @@ pub fn attach(ui: &AppWindow) {
                         }
                     });
                 }
-                if let (Some(path), GraphicsAPI::NativeOpenGL { get_proc_address }, Some(ui)) =
+                if let (Some((path, quit)), GraphicsAPI::NativeOpenGL { get_proc_address }, Some(ui)) =
                     (GL_SHOT.lock().unwrap().take(), api, weak.upgrade())
                 {
                     let size = ui.window().size();
                     read_frame(get_proc_address, size.width, size.height, &path);
                     // mpv's own picture is written on its thread.
-                    slint::Timer::single_shot(std::time::Duration::from_millis(2000), || {
-                        let _ = slint::quit_event_loop();
-                    });
+                    if quit {
+                        slint::Timer::single_shot(std::time::Duration::from_millis(2000), || {
+                            let _ = slint::quit_event_loop();
+                        });
+                    }
                 }
             }
             RenderingState::RenderingTeardown => {
@@ -569,7 +581,8 @@ fn video_size(ui: &AppWindow, app: &Rc<App>) -> (u32, u32) {
 
 /// A picture of the next frame as drawn (video and UI), for checks: Slint's
 /// own snapshot draws the UI alone.
-static GL_SHOT: Mutex<Option<std::ffi::OsString>> = Mutex::new(None);
+/// A picture of the window to save on the next frame; and then quit.
+static GL_SHOT: Mutex<Option<(std::ffi::OsString, bool)>> = Mutex::new(None);
 
 pub fn shot_frame(ui: &AppWindow, path: &std::ffi::OsStr) {
     // And mpv's own picture of the decoded frame, beside it.
@@ -577,7 +590,14 @@ pub fn shot_frame(ui: &AppWindow, path: &std::ffi::OsStr) {
     send(move |mpv| {
         let _ = mpv.command(&["screenshot-to-file", &raw, "video"]);
     });
-    *GL_SHOT.lock().unwrap() = Some(path.to_owned());
+    *GL_SHOT.lock().unwrap() = Some((path.to_owned(), true));
+    ui.window().request_redraw();
+}
+
+/// A picture of the window as drawn (any screen) on the next frame; the
+/// app goes on (checks).
+pub fn shot_window(ui: &AppWindow, path: &std::ffi::OsStr) {
+    *GL_SHOT.lock().unwrap() = Some((path.to_owned(), false));
     ui.window().request_redraw();
 }
 
@@ -714,6 +734,7 @@ fn trailer_cache(mpv: &mpv::Mpv) {
 /// The state and the screen for a video of `item` (no load): its quality
 /// and voice as chosen before; the stream to load.
 fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i64) -> Option<String> {
+    switch_reset(app);
     app.player.fallback.set(0);
     // What was picked for this title before (else the last picked anywhere).
     let mut sub_name = None;
@@ -862,6 +883,10 @@ fn event(app: &Rc<App>, ev: Ev) {
             let cell = if name == "dwidth" { &app.player.video_w } else { &app.player.video_h };
             cell.set(*v as f32);
             ui.window().request_redraw();
+            // Picture in picture takes the picture's shape (no bars).
+            if ui.get_pip() {
+                crate::pip::reshape(app);
+            }
         }
         return;
     }
@@ -948,11 +973,13 @@ fn event(app: &Rc<App>, ev: Ev) {
             WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
             ui.set_player_buffering(false);
             ui.set_player_has_frame(true);
+            switched(app);
             crate::together::restarted(app);
         }
         // Not opened: the next kind of stream, then the error.
         Ev::Failed => {
             if !fall_back(app) {
+                switch_reset(app);
                 show_error(&ui, "поток не открылся");
             }
         }
@@ -996,11 +1023,12 @@ pub fn pick_audio(app: &Rc<App>, i: i32) {
     }
     remember(app);
     // In the stream: switched in place; else its own stream, reloaded.
-    if let Some(id) = app.player.voice_tracks.borrow().get(&index).copied() {
+    let busy = app.player.switching.get() || app.player.switch_wait.running();
+    if !busy && let Some(id) = app.player.voice_tracks.borrow().get(&index).copied() {
         send(move |mpv| mpv.set("aid", &id.to_string()));
         return;
     }
-    reload(app);
+    switch(app);
 }
 
 /// The video again from the next kind of stream (where it was), the voice
@@ -1015,7 +1043,7 @@ fn fall_back(app: &Rc<App>) -> bool {
     let Some((level, url, voice)) = next else { return false };
     eprintln!("player: stream refused, trying kind {level}");
     app.player.fallback.set(level);
-    let at = ui.get_player_time().max(0.);
+    let at = app.player.switch_at.get().unwrap_or_else(|| ui.get_player_time().max(0.));
     let file = app.player.now.borrow().as_ref().map_or(0, |n| n.file);
     send(move |mpv| {
         mpv.set("start", &if at > 1. { format!("{at:.1}") } else { "none".to_string() });
@@ -1131,11 +1159,15 @@ fn smart_next(item: &Item, season: Option<i32>, number: i32) -> Option<(Option<i
 
 pub fn pick_sub(app: &Rc<App>, i: i32) {
     let id = if i <= 0 { None } else { app.player.sub_ids.borrow().get(i as usize - 1).copied() };
-    if i > 0 && id.is_none() {
-        return;
-    }
     app.player.sub.set(i.max(0));
     remember(app);
+    // Not joined yet (the video still opens): they come on once it has.
+    if i > 0 && id.is_none() {
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_player_sub(i);
+        }
+        return;
+    }
     send(move |mpv| mpv.set("sid", &id.map_or("no".into(), |x| x.to_string())));
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_sub(i.max(0));
@@ -1193,13 +1225,56 @@ pub fn pick_quality(app: &Rc<App>, i: i32) {
     };
     *app.player.quality.borrow_mut() = quality;
     remember(app);
-    if let Some(n) = app.player.now.borrow().as_ref() {
-        crate::downloads::forget_others(&format!("{}-{}-{}-", n.item.id, n.season.unwrap_or(0), n.video.number), &n.key());
-    }
     if let Some(ui) = app.ui.upgrade() {
         ui.set_player_quality(i);
     }
-    reload(app);
+    switch(app);
+}
+
+/// A voice or quality picked: reloaded a moment later (picks in a row
+/// load once, the last); while one loads, once more after it.
+fn switch(app: &Rc<App>) {
+    if app.player.switch_at.get().is_none()
+        && let Some(ui) = app.ui.upgrade()
+    {
+        app.player.switch_at.set(Some(ui.get_player_time().max(0.)));
+        ui.set_player_buffering(true);
+    }
+    if app.player.switching.get() {
+        app.player.switch_again.set(true);
+        return;
+    }
+    app.player.switch_wait.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(300), || {
+        crate::with_app(|app| {
+            app.player.switching.set(true);
+            reload(app);
+        });
+    });
+}
+
+/// The switched video plays: the picks made meanwhile load now; the
+/// episode's copies saved in other versions go (this one is kept).
+fn switched(app: &Rc<App>) {
+    if !app.player.switching.replace(false) {
+        return;
+    }
+    if app.player.switch_again.replace(false) {
+        app.player.switching.set(true);
+        reload(app);
+        return;
+    }
+    app.player.switch_at.set(None);
+    if let Some(n) = app.player.now.borrow().as_ref() {
+        crate::downloads::forget_others(&format!("{}-{}-{}-", n.item.id, n.season.unwrap_or(0), n.video.number), &n.key());
+    }
+}
+
+/// A new video (or none): no switching carries over.
+fn switch_reset(app: &Rc<App>) {
+    app.player.switch_wait.stop();
+    app.player.switching.set(false);
+    app.player.switch_again.set(false);
+    app.player.switch_at.set(None);
 }
 
 /// The current video again from where it is: a voice or a quality changed.
@@ -1215,7 +1290,8 @@ fn reload(app: &Rc<App>) {
         return;
     };
     app.player.fallback.set(level);
-    let at = ui.get_player_time().max(0.);
+    let at = app.player.switch_at.get().unwrap_or_else(|| ui.get_player_time().max(0.));
+    kinopub_core::trace::note(&format!("player reload at {at:.1} file {file}"), std::time::Duration::ZERO);
     ui.set_player_buffering(true);
     send(move |mpv| {
         mpv.set("start", &format!("{at:.1}"));
@@ -1299,17 +1375,20 @@ pub fn volume(_app: &Rc<App>, by: i32) {
 }
 
 pub fn toggle_fullscreen(app: &Rc<App>) {
-    crate::pip::leave(app);
+    // From picture in picture straight to full screen: the usual window
+    // (kept when it went small) comes back after full screen.
+    crate::pip::quit(app);
     if let Some(ui) = app.ui.upgrade() {
         let on = !ui.get_player_fullscreen();
         crate::chrome::set_bare(on);
-        crate::chrome::full_screen(on);
+        crate::chrome::full_screen(on, true);
         ui.set_player_fullscreen(on);
     }
 }
 
 /// Back to the title's page; kino.pub learns where it stopped.
 pub fn close(app: &Rc<App>) {
+    switch_reset(app);
     crate::together::left_player(app);
     crate::pip::leave(app);
     save_position(app);
@@ -1328,7 +1407,7 @@ pub fn close(app: &Rc<App>) {
     if let Some(ui) = app.ui.upgrade() {
         if ui.get_player_fullscreen() {
             crate::chrome::set_bare(false);
-            crate::chrome::full_screen(false);
+            crate::chrome::full_screen(false, true);
             ui.set_player_fullscreen(false);
         }
         ui.set_screen(2);
