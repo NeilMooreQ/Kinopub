@@ -1,6 +1,5 @@
-# Publishes a release of Kinopub to the public NeilMooreQ/Kinopub (builds
-# only, never code): the version set, release builds of the app and the
-# installer, a commit and a tag here, and a GitHub release with
+﻿# Publishes a release of Kinopub to NeilMooreQ/Kinopub: the version set,
+# release builds of the app and the installer, a commit and a tag (pushed), and a GitHub release with
 # kinopub.exe, libmpv-2.dll and KinopubSetup.exe. The installed apps pick it
 # up by themselves within hours.
 #
@@ -32,9 +31,17 @@ $me = @('-c', 'user.name=NeilMooreQ', '-c', 'user.email=17087018+NeilMooreQ@user
 git add Cargo.toml Cargo.lock
 git @me commit -q -m "release: $Version"
 git @me tag -a "v$Version" -m "Kinopub $Version"
+git push origin HEAD
+git push origin "v$Version"
+if ($LASTEXITCODE) { throw "push failed" }
 
 if (-not $Notes) { $Notes = "Kinopub $Version" }
 $Notes += "`n`nУстановка: скачайте ``KinopubSetup.exe``. Уже установленный Kinopub обновится сам."
-gh release create "v$Version" @files --repo NeilMooreQ/Kinopub --title "Kinopub $Version" --notes $Notes
+# Through a UTF-8 file: PowerShell 5.1 hands native programs its ANSI
+# code page, and the Cyrillic came out garbled.
+$notesFile = Join-Path $env:TEMP "kinopub-notes-$Version.md"
+[IO.File]::WriteAllText($notesFile, $Notes, (New-Object Text.UTF8Encoding $false))
+gh release create "v$Version" @files --repo NeilMooreQ/Kinopub --title "Kinopub $Version" --notes-file $notesFile
+Remove-Item $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE) { throw "gh release failed" }
 Write-Host "Published v$Version"
