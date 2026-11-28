@@ -156,7 +156,9 @@ impl Library {
              CREATE TABLE IF NOT EXISTS posters(imdb INTEGER PRIMARY KEY, url TEXT NOT NULL, fetched INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS lists(list TEXT NOT NULL, item INTEGER NOT NULL, present INTEGER NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY(list, item));
-             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS items_updated_id ON items(updated, id);
+             CREATE INDEX IF NOT EXISTS details_fetched_id ON details(fetched, id);",
         )
         .map_err(db_err)?;
         Ok(Self { db: Mutex::new(db) })
@@ -395,6 +397,66 @@ impl Library {
         let db = self.db.lock().unwrap();
         let json: String = db.query_row("SELECT json FROM details WHERE id = ?1", params![id], |r| r.get(0)).optional().ok()??;
         serde_json::from_str(&json).ok()
+    }
+
+    /// Numbers every change of a catalog card from now on (the household
+    /// server's catalog: its apps pull what changed after a number, in the
+    /// order it was stored here — not kino.pub's update time, which a first
+    /// pass going from new to old does not follow). Cards already kept get
+    /// numbers once. (The trigger deletes, then inserts: inside a trigger
+    /// the upsert's own conflict rule would replace an «OR REPLACE».)
+    pub fn track_changes(&self) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS item_changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER NOT NULL UNIQUE);
+             CREATE TRIGGER IF NOT EXISTS items_added AFTER INSERT ON items BEGIN
+                 DELETE FROM item_changes WHERE item = new.id;
+                 INSERT INTO item_changes(item) VALUES (new.id); END;
+             CREATE TRIGGER IF NOT EXISTS items_changed AFTER UPDATE ON items BEGIN
+                 DELETE FROM item_changes WHERE item = new.id;
+                 INSERT INTO item_changes(item) VALUES (new.id); END;
+             INSERT OR IGNORE INTO item_changes(item) SELECT id FROM items ORDER BY updated;",
+        );
+    }
+
+    /// Catalog cards changed after change number `seq` (see
+    /// `track_changes`): (number, the kept JSON), in order.
+    pub fn changes_since(&self, seq: i64, limit: usize) -> Vec<(i64, String)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare(
+            "SELECT c.seq, i.json FROM item_changes c JOIN items i ON i.id = c.item WHERE c.seq > ?1 ORDER BY c.seq LIMIT ?2",
+        ) else {
+            return vec![];
+        };
+        st.query_map(params![seq, limit as i64], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Title pages fetched after the cursor (fetch time, then the id):
+    /// (id, fetched, the JSON), in cursor order.
+    pub fn details_after(&self, fetched: i64, id: i64, limit: usize) -> Vec<(i64, i64, String)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare(
+            "SELECT id, fetched, json FROM details WHERE fetched > ?1 OR (fetched = ?1 AND id > ?2) ORDER BY fetched, id LIMIT ?3",
+        ) else {
+            return vec![];
+        };
+        st.query_map(params![fetched, id, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// A title page as kept, raw, with when it was fetched (unix s).
+    pub fn detail_raw(&self, id: i64) -> Option<(String, i64)> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT json, fetched FROM details WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok()?
+    }
+
+    /// A title page from elsewhere (the household server), kept only if
+    /// newer than this computer's.
+    pub fn put_detail_at(&self, id: i64, json: &str, fetched: i64) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO details(id, json, fetched) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = ?2, fetched = ?3 WHERE ?3 > details.fetched",
+            params![id, json, fetched],
+        );
     }
 
     pub fn put_detail(&self, id: i64, json: &serde_json::Value) {
@@ -797,6 +859,30 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod mine_tests {
     use super::*;
+
+    #[test]
+    fn changes_come_in_the_order_stored() {
+        let lib = Library::in_memory().unwrap();
+        let item = |id: i64, updated: i64| serde_json::json!({"id": id, "title": format!("t{id}"), "type": "movie", "updated_at": updated, "cast": "A"});
+        lib.put_items(&[item(3, 10)]).unwrap();
+        lib.track_changes();
+        // Older by kino.pub's time, but stored later: still after.
+        lib.put_items(&[item(1, 2), item(2, 5)]).unwrap();
+        let has3 = |json: &str| json.contains("\"id\":3");
+        let all = lib.changes_since(0, 10);
+        assert_eq!(all.len(), 3);
+        assert!(has3(&all[0].1));
+        assert_eq!(lib.changes_since(all[0].0, 10).len(), 2);
+        // A card changed again moves to the end.
+        lib.put_items(&[item(3, 11)]).unwrap();
+        let last = lib.changes_since(0, 10);
+        assert_eq!(last.len(), 3);
+        assert!(has3(&last[2].1));
+        lib.put_detail_at(7, "{}", 100);
+        lib.put_detail_at(7, "{\"old\":1}", 50);
+        assert_eq!(lib.detail_raw(7).unwrap(), ("{}".to_string(), 100));
+        assert_eq!(lib.details_after(99, 0, 5).len(), 1);
+    }
 
     #[test]
     fn lists_and_places_merge_by_the_later_change() {

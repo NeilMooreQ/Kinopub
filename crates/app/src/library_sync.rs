@@ -80,7 +80,10 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
                 }
             }
         };
-        match sync::sync_all(client, lib, &stop, &mut report) {
+        // Through the household server: its catalog (read from kino.pub once
+        // for everyone), not kino.pub page by page from here.
+        let r = if client.via().is_some() { pull_catalog(client, lib, ui) } else { sync::sync_all(client, lib, &stop, &mut report) };
+        match r {
             Ok(()) => status(ui, format!("В библиотеке {} тайтлов", fmt(lib.count()))),
             Err(Error::LoggedOut) => {}
             Err(e) => status(ui, format!("В библиотеке {} тайтлов · не обновилась: {e}", fmt(count))),
@@ -112,6 +115,46 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
             }
         }
     }
+}
+
+/// The household server's catalog into the library, a slice at a time from
+/// where the last pull stopped (the server's change number); then
+/// the title pages someone has opened there.
+fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> kinopub_core::Result<()> {
+    let num = |key: &str| lib.meta(key).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let mut seq = num("catalog_seq");
+    loop {
+        let v = client.me(&format!("catalog?seq={seq}&limit=500"), None)?;
+        let items = v["items"].as_array().cloned().unwrap_or_default();
+        lib.put_items(&items)?;
+        seq = v["seq"].as_i64().unwrap_or(seq);
+        lib.set_meta("catalog_seq", &seq.to_string());
+        if v["more"] != true {
+            break;
+        }
+        status(ui, format!("Библиотека загружается с сервера: {} из {}", fmt(lib.count()), fmt(v["total"].as_i64().unwrap_or(0))));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (mut fetched, mut id) = (num("pages_fetched"), num("pages_id"));
+    loop {
+        let v = client.me(&format!("catalog/details?fetched={fetched}&id={id}&limit=100"), None)?;
+        for p in v["pages"].as_array().into_iter().flatten() {
+            if let (Some(pid), Some(at)) = (p["id"].as_i64(), p["fetched"].as_i64())
+                && p["page"]["item"].is_object()
+            {
+                lib.put_detail_at(pid, &p["page"]["item"].to_string(), at);
+            }
+        }
+        fetched = v["next"]["fetched"].as_i64().unwrap_or(fetched);
+        id = v["next"]["id"].as_i64().unwrap_or(id);
+        lib.set_meta("pages_fetched", &fetched.to_string());
+        lib.set_meta("pages_id", &id.to_string());
+        if v["more"] != true {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 /// The viewer's own (places, «watched», the followed and saved lists) to the
