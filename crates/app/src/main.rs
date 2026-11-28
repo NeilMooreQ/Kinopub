@@ -254,6 +254,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_player_pick_sub, player::pick_sub, i);
     wire!(on_player_pick_quality, player::pick_quality, i);
     wire!(on_player_pick_speed, player::pick_speed, i);
+    wire!(on_player_hold_fast, player::hold_fast, on);
     wire!(on_player_set_volume, player::set_volume, v);
     wire!(on_player_toggle_mute, player::toggle_mute);
     wire!(on_trailer_mute, player::trailer_mute);
@@ -332,7 +333,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
                             if let Some(ui) = weak.upgrade() {
                                 let (p, s) = (ui.window().position(), ui.window().size());
-                                let what = format!("window {}x{} at {},{} pip {} full {} max {}", s.width, s.height, p.x, p.y, ui.get_pip(), ui.get_player_fullscreen(), ui.window().is_maximized());
+                                let what = format!(
+                                    "window {}x{} at {},{} pip {} full {} max {} · os {:?} client {:?}",
+                                    s.width,
+                                    s.height,
+                                    p.x,
+                                    p.y,
+                                    ui.get_pip(),
+                                    ui.get_player_fullscreen(),
+                                    ui.window().is_maximized(),
+                                    chrome::rect(),
+                                    chrome::client()
+                                );
                                 kinopub_core::trace::note(&what, std::time::Duration::ZERO);
                             }
                         });

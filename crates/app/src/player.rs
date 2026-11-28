@@ -1311,6 +1311,17 @@ pub fn pick_speed(app: &Rc<App>, i: i32) {
     }
 }
 
+/// The picture held down: twice as fast; let go: the speed picked again.
+/// (Not in a room: the others would fall behind.)
+pub fn hold_fast(app: &Rc<App>, on: bool) {
+    if crate::together::watching() {
+        return;
+    }
+    let picked = app.ui.upgrade().and_then(|ui| SPEEDS.get(ui.get_player_speed().max(0) as usize).copied()).unwrap_or(1.);
+    let speed = if on { 2. } else { picked };
+    send(move |mpv| mpv.set("speed", &speed.to_string()));
+}
+
 pub fn set_volume(_app: &Rc<App>, v: f32) {
     let v = v.clamp(0., 100.);
     send(move |mpv| {

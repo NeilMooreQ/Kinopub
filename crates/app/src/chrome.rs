@@ -152,24 +152,27 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // the screen: inset all round.
             // Maximized: exactly the monitor's usable part (the frame Windows
             // hangs off the screen is per monitor DPI; this needs no maths).
-            WM_NCCALCSIZE if w != 0 => {
+            // (Both forms: without the flag Windows would count its own
+            // frame, and the client would shrink by it until the next.)
+            WM_NCCALCSIZE => {
                 // Full screen: the whole window is client (the monitor).
                 if FULL.load(Ordering::Relaxed) {
                     return 0;
                 }
                 if IsZoomed(hwnd) != 0 {
                     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
-                    let p = &mut *(l as *mut NCCALCSIZE_PARAMS);
+                    // The first rect either way (NCCALCSIZE_PARAMS starts with it).
+                    let p = &mut *(l as *mut RECT);
                     let mut info: MONITORINFO = std::mem::zeroed();
                     info.cbSize = size_of::<MONITORINFO>() as u32;
                     if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
-                        p.rgrc[0] = info.rcWork;
+                        *p = info.rcWork;
                     } else {
                         let f = frame_inset();
-                        p.rgrc[0].left += f;
-                        p.rgrc[0].right -= f;
-                        p.rgrc[0].top += f;
-                        p.rgrc[0].bottom -= f;
+                        p.left += f;
+                        p.right -= f;
+                        p.top += f;
+                        p.bottom -= f;
                     }
                 }
                 return 0;
@@ -196,6 +199,38 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // No system title bar drawn when the window loses focus (it
             // showed over a full screen); the frame's look stays DWM's.
             WM_NCACTIVATE => return DefSubclassProc(hwnd, msg, w, -1),
+            // A new title or icon (winit sets them again with any of the
+            // window's properties: picture in picture, full screen): Windows
+            // paints its old, Windows 7 like title bar over the page for a
+            // moment. Not while it is hidden from painting.
+            WM_SETTEXT | WM_SETICON => {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                if style & WS_VISIBLE as isize == 0 {
+                    return DefSubclassProc(hwnd, msg, w, l);
+                }
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_VISIBLE as isize));
+                let r = DefSubclassProc(hwnd, msg, w, l);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                return r;
+            }
+            // The themes' own drawing of a title bar and a frame: none here.
+            0x00AE /* WM_NCUAHDRAWCAPTION */ | 0x00AF /* WM_NCUAHDRAWFRAME */ => return 0,
+            // The smallest window never past the screen's usable part
+            // (else, on a small or scaled screen, Windows and the UI pull
+            // the window's size back and forth: it shakes).
+            WM_GETMINMAXINFO => {
+                let r = DefSubclassProc(hwnd, msg, w, l);
+                let m = &mut *(l as *mut MINMAXINFO);
+                use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+                let mut info: MONITORINFO = std::mem::zeroed();
+                info.cbSize = size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
+                    let work = info.rcWork;
+                    m.ptMinTrackSize.x = m.ptMinTrackSize.x.min(work.right - work.left);
+                    m.ptMinTrackSize.y = m.ptMinTrackSize.y.min(work.bottom - work.top);
+                }
+                return r;
+            }
             WM_NCPAINT if FULL.load(Ordering::Relaxed) => return 0,
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
@@ -428,6 +463,14 @@ pub fn rect() -> Option<(i32, i32, i32, i32)> {
     (!hwnd.is_null() && unsafe { GetWindowRect(hwnd, &mut r) } != 0).then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top))
 }
 
+/// The client area's size, px (checks).
+pub fn client() -> Option<(i32, i32)> {
+    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    // SAFETY: this window; a RECT to fill.
+    (!hwnd.is_null() && unsafe { GetClientRect(hwnd, &mut r) } != 0).then(|| (r.right, r.bottom))
+}
+
 /// Not maximized (picture in picture sizes the window itself).
 pub fn unmaximize() {
     let h = HWND_.load(Ordering::Relaxed) as HWND;
@@ -465,7 +508,11 @@ pub fn full_screen(on: bool, restore: bool) {
             }
             let m = info.rcMonitor;
             SetWindowLongPtrW(h, GWL_STYLE, ((style as u32 & !(FRAME_STYLE | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE) as isize);
-            SetWindowPos(h, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            // A pixel taller than the monitor: an OpenGL window exactly over
+            // a whole monitor is taken by some drivers for an exclusive full
+            // screen, past Windows' compositor (DWM) — switching in and out
+            // froze the desktop on some machines and showed old frames.
+            SetWindowPos(h, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top + 1, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
         } else {
             if !FULL.load(Ordering::Relaxed) {
                 return;

@@ -316,6 +316,11 @@ export component PlayerPage inherits Rectangle {
     callback set-volume(float);
     callback toggle-mute();
     callback toggle-fullscreen();
+    /// The picture held down: twice as fast while held (as on YouTube).
+    callback hold-fast(bool);
+    property <bool> fast;
+    /// The press that made it fast lets go: not a click (no pause).
+    property <bool> held;
     /// Small (picture in picture): the picture, play and the way back; the
     /// picture drags the window.
     in property <bool> compact;
@@ -402,14 +407,36 @@ export component PlayerPage inherits Rectangle {
         running: true;
         triggered => { root.idle += 1; }
     }
-    // The whole picture: a click pauses, a double click fills the screen.
-    TouchArea {
+    // A press held on the picture: twice as fast until let go.
+    hold := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if picture.pressed && !root.dragged && root.error == "" {
+                root.fast = true;
+                root.hold-fast(true);
+            }
+        }
+    }
+    // The whole picture: a click pauses, a double click fills the screen,
+    // a press held speeds it up.
+    picture := TouchArea {
         mouse-cursor: root.compact && self.pressed ? MouseCursor.grabbing : root.shown ? MouseCursor.default : MouseCursor.none;
         changed mouse-x => { root.idle = 0; }
         changed mouse-y => { root.idle = 0; }
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 root.dragged = false;
+                hold.running = true;
+            }
+            if e.kind == PointerEventKind.up {
+                hold.running = false;
+                if root.fast {
+                    root.fast = false;
+                    root.held = true;
+                    root.hold-fast(false);
+                }
             }
             // (Picture in picture only: it settles into a corner.)
             if e.kind == PointerEventKind.up && root.dragged && root.compact {
@@ -419,6 +446,7 @@ export component PlayerPage inherits Rectangle {
         moved => {
             if self.pressed && !root.dragged && (abs(self.mouse-x - self.pressed-x) > 10px || abs(self.mouse-y - self.pressed-y) > 10px) {
                 root.dragged = true;
+                hold.running = false;
                 if !root.compact && !root.fullscreen {
                     // Windows moves it from here on (the press is its).
                     root.window-drag();
@@ -430,6 +458,10 @@ export component PlayerPage inherits Rectangle {
         }
         clicked => {
             root.idle = 0;
+            if root.held {
+                root.held = false;
+                return;
+            }
             if root.dragged { return; }
             if root.menu != 0 { root.menu = 0; } else { root.toggle-pause(); }
         }
@@ -451,6 +483,34 @@ export component PlayerPage inherits Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 250ms; }
         background: @linear-gradient(0deg, #000000b8 0%, #00000000 100%);
+    }
+    // Held: «2×» at the top, as long as it lasts.
+    if root.fast: Rectangle {
+        y: root.compact ? 10px : 28px;
+        width: fast-row.preferred-width + 28px;
+        height: 34px;
+        border-radius: self.height / 2;
+        background: #000000a0;
+        fast-row := HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: "2×";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Path {
+                width: 18px;
+                height: 12px;
+                y: 11px;
+                viewbox-width: 18;
+                viewbox-height: 12;
+                commands: "M 1 1 L 8 6 L 1 11 Z M 10 1 L 17 6 L 10 11 Z";
+                fill: Theme.text;
+            }
+        }
     }
     if root.buffering && root.error == "": Rectangle {
         width: 56px;
