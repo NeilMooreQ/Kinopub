@@ -25,7 +25,9 @@ fn folder() -> PathBuf {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    let removing = std::env::args().any(|a| a == "--uninstall");
+    // `--uninstall`, or started as the folder's `uninstall.exe` (by hand).
+    let removing = std::env::args().any(|a| a == "--uninstall")
+        || std::env::current_exe().ok().and_then(|e| e.file_stem().map(|s| s.to_string_lossy().eq_ignore_ascii_case("uninstall"))).unwrap_or(false);
     // Without a window (Windows' «QuietUninstallString»): the program goes,
     // the viewer's data stays.
     if removing && std::env::args().any(|a| a == "--quiet") {

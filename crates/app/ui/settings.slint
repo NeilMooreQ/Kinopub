@@ -1,5 +1,6 @@
 // «Настройки»: a sheet over the app, grouped as on Apple TV — privacy,
 // playback, the library, the account.
+import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 import { Pill } from "parts.slint";
 
@@ -247,16 +248,25 @@ export component SettingsSheet inherits Rectangle {
                             height: 32px;
                             border-radius: 8px;
                             background: Theme.surface-hover;
-                            dir := TextInput {
-                                x: 10px;
-                                width: parent.width - 20px;
-                                height: parent.height;
-                                text <=> root.preload-dir;
-                                color: Theme.text;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                                single-line: true;
-                                accepted => { root.set-preload-dir(self.text); }
+                            EditKeys {
+                                has-text: root.preload-dir != "";
+                                cut => { dir.cut(); }
+                                copy => { dir.copy(); }
+                                paste => { dir.paste(); }
+                                select-all => { dir.select-all(); }
+                                undo => { dir.undo(); }
+                                redo => { dir.redo(); }
+                                dir := TextInput {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: parent.height;
+                                    text <=> root.preload-dir;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accepted => { root.set-preload-dir(self.text); }
+                                }
                             }
                         }
                     }

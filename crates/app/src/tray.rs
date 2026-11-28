@@ -171,16 +171,19 @@ pub fn quit(app: &Rc<App>) {
     let _ = slint::quit_event_loop();
 }
 
-/// A new version waits (quiet updates) and nobody looks: start it now,
-/// hidden as this one, and leave.
-pub fn restart_if_idle(app: &Rc<App>) {
-    if !hidden() || crate::player::playing(app) {
+/// A new version waits (quiet updates) and nobody looks (or the app has
+/// only just started, nothing played yet): start it now, hidden or shown
+/// as this one, and leave.
+pub fn restart_if_idle(app: &Rc<App>, just_started: bool) {
+    if !(hidden() || just_started) || crate::player::playing(app) {
         return;
     }
-    let started = std::process::Command::new(crate::update::app_path())
-        .args(["--hidden", "--after", &std::process::id().to_string()])
-        .spawn()
-        .is_ok();
+    let pid = std::process::id().to_string();
+    let mut args = vec!["--after", pid.as_str()];
+    if hidden() {
+        args.push("--hidden");
+    }
+    let started = std::process::Command::new(crate::update::app_path()).args(&args).spawn().is_ok();
     if started {
         quit(app);
     }

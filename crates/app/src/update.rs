@@ -1,7 +1,8 @@
 //! Quiet updates: now and then the newest release is looked up on GitHub;
 //! a newer one is downloaded next to the exe, checked (size, SHA-256) and
-//! put in place of the files of this one, to start with the next launch.
-//! Nothing is asked and nothing interrupts the film.
+//! put in place of the files of this one. Looked for first at launch: then
+//! the new version starts at once; later (every 6 h) it starts when the app
+//! sits in the tray with nothing playing. Nothing interrupts the film.
 //!
 //! Windows lets a running exe (or a loaded dll) be renamed, not
 //! overwritten: the current file becomes `<name>.old`, the new one takes its
@@ -146,10 +147,23 @@ pub fn start() {
         return;
     }
     let _ = std::thread::Builder::new().name("update".into()).spawn(|| {
-        std::thread::sleep(Duration::from_secs(30));
+        // At launch, first: a newer version is put in place and started at
+        // once (unless something already plays).
+        std::thread::sleep(Duration::from_secs(2));
+        let began = std::time::Instant::now();
+        match once() {
+            Ok(()) if READY.lock().unwrap().is_some() => {
+                let _ = slint::invoke_from_event_loop(|| crate::with_app(|app| crate::tray::restart_if_idle(app, true)));
+            }
+            Ok(()) => {}
+            Err(e) => eprintln!("update: {e}"),
+        }
+        std::thread::sleep(Duration::from_secs(30).saturating_sub(began.elapsed()));
         settle();
+        let mut first = true;
         loop {
-            if READY.lock().unwrap().is_none()
+            if !std::mem::take(&mut first)
+                && READY.lock().unwrap().is_none()
                 && let Err(e) = once()
             {
                 eprintln!("update: {e}");
@@ -161,7 +175,7 @@ pub fn start() {
                 std::thread::sleep(Duration::from_secs(60));
                 waited += Duration::from_secs(60);
                 if READY.lock().unwrap().is_some() {
-                    let _ = slint::invoke_from_event_loop(|| crate::with_app(crate::tray::restart_if_idle));
+                    let _ = slint::invoke_from_event_loop(|| crate::with_app(|app| crate::tray::restart_if_idle(app, false)));
                 }
             }
         }

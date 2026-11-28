@@ -1,6 +1,7 @@
 // «Вместе»: rooms to watch together through the household server — the
 // rooms' list, then a room: who is in, what is suggested (votes), what plays,
 // and everyone's pointers over the page.
+import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 import { Pill, Card, PosterCard, Wheel } from "parts.slint";
 
@@ -175,16 +176,25 @@ export component TogetherView inherits Rectangle {
                             vertical-alignment: center;
                             height: parent.height;
                         }
-                        TextInput {
-                            x: 18px;
-                            width: parent.width - 36px;
-                            height: parent.height;
-                            text <=> Together.new-title;
-                            color: Theme.text;
-                            font-size: Theme.size-body;
-                            vertical-alignment: center;
-                            single-line: true;
-                            accepted => { Together.create(self.text); }
+                        EditKeys {
+                            has-text: Together.new-title != "";
+                            cut => { title-input.cut(); }
+                            copy => { title-input.copy(); }
+                            paste => { title-input.paste(); }
+                            select-all => { title-input.select-all(); }
+                            undo => { title-input.undo(); }
+                            redo => { title-input.redo(); }
+                            title-input := TextInput {
+                                x: 18px;
+                                width: parent.width - 36px;
+                                height: parent.height;
+                                text <=> Together.new-title;
+                                color: Theme.text;
+                                font-size: Theme.size-body;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => { Together.create(self.text); }
+                            }
                         }
                     }
                     Pill {

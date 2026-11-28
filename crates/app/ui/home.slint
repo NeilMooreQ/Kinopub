@@ -1,3 +1,4 @@
+import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 import { TogetherView, Together } from "together.slint";
 import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard } from "parts.slint";
@@ -539,16 +540,25 @@ component SearchView inherits Rectangle {
             vertical-alignment: center;
             height: parent.height;
         }
-        field := TextInput {
-            x: 50px;
-            width: parent.width - 66px;
-            height: parent.height;
-            text <=> root.query;
-            color: Theme.text;
-            font-size: 17px;
-            vertical-alignment: center;
-            single-line: true;
-            edited => { root.edited(self.text); }
+        EditKeys {
+            has-text: root.query != "";
+            cut => { field.cut(); }
+            copy => { field.copy(); }
+            paste => { field.paste(); }
+            select-all => { field.select-all(); }
+            undo => { field.undo(); }
+            redo => { field.redo(); }
+            field := TextInput {
+                x: 50px;
+                width: parent.width - 66px;
+                height: parent.height;
+                text <=> root.query;
+                color: Theme.text;
+                font-size: 17px;
+                vertical-alignment: center;
+                single-line: true;
+                edited => { root.edited(self.text); }
+            }
         }
     }
     // What kind.

@@ -1,5 +1,6 @@
 // The hidden «Мой сервер» sheet (Ctrl+Shift+K): the API through the
 // household's relay: a key, and any name as a label.
+import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 import { Pill } from "parts.slint";
 import { Toggle, Row, Group } from "settings.slint";
@@ -22,17 +23,27 @@ component Field inherits Rectangle {
         font-size: 12px;
         vertical-alignment: center;
     }
-    TextInput {
-        x: 10px;
-        width: parent.width - 20px;
-        height: parent.height;
-        text <=> root.text;
-        color: Theme.text;
-        font-size: 12px;
-        vertical-alignment: center;
-        single-line: true;
-        input-type: root.secret ? InputType.password : InputType.text;
-        accepted => { root.accepted(); }
+    EditKeys {
+        secret: root.secret;
+        has-text: root.text != "";
+        cut => { input.cut(); }
+        copy => { input.copy(); }
+        paste => { input.paste(); }
+        select-all => { input.select-all(); }
+        undo => { input.undo(); }
+        redo => { input.redo(); }
+        input := TextInput {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text <=> root.text;
+            color: Theme.text;
+            font-size: 12px;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.secret ? InputType.password : InputType.text;
+            accepted => { root.accepted(); }
+        }
     }
 }
 
