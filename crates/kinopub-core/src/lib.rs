@@ -7,6 +7,7 @@
 pub mod api;
 pub mod auth;
 pub mod cache;
+pub mod extras;
 pub mod library;
 pub mod model;
 pub mod release;

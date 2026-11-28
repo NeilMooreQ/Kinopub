@@ -20,6 +20,8 @@ pub struct State {
     want: Option<Want>,
     /// The viewer picked a season (a refresh keeps it).
     season_picked: bool,
+    /// The open databases' and TMDB's extras of the title, once here.
+    extras: Option<crate::extras::Extras>,
 }
 
 /// What a play button asked for.
@@ -44,6 +46,7 @@ pub fn open(app: &Rc<App>, id: i64) {
         s.want = None;
         s.episodes = None;
         s.season_picked = false;
+        s.extras = None;
         s.generation
     };
     crate::nav::visit(app, crate::nav::Place::Title(id));
@@ -307,6 +310,28 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     extras(app, generation, &extra_item);
 }
 
+/// An episode's name: kino.pub's, unless it says nothing and TMDB knows
+/// the Russian one.
+fn episode_title(extra: &Option<kinopub_core::extras::EpisodeInfo>, e: &Video) -> String {
+    let kino = e.title.trim();
+    let plain = kino.is_empty() || kinopub_core::extras::plain_episode_name(kino);
+    match extra {
+        Some(x) if plain && !kinopub_core::extras::plain_episode_name(&x.title) => x.title.clone(),
+        _ if kino.is_empty() => format!("Серия {}", e.number),
+        _ => kino.to_string(),
+    }
+}
+
+/// «2026-12-12» → «12 декабря 2026».
+pub fn ru_date(date: &str) -> String {
+    const MONTHS: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+    let mut it = date.split('-').map(|p| p.parse::<usize>().ok());
+    match (it.next().flatten(), it.next().flatten(), it.next().flatten()) {
+        (Some(y), Some(m), Some(d)) if (1..=12).contains(&m) => format!("{d} {} {y}", MONTHS[m - 1]),
+        _ => date.to_string(),
+    }
+}
+
 /// The viewer picked a season.
 pub fn pick_season(app: &Rc<App>, index: i32) {
     app.detail.borrow_mut().season_picked = true;
@@ -322,6 +347,8 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
         let Some(season) = s.item.as_ref().and_then(|i| i.seasons.get(index.max(0) as usize)).cloned() else { return };
         (s.generation, season)
     };
+    let known = app.detail.borrow().extras.as_ref().map(|x| x.episodes.clone()).unwrap_or_default();
+    let extra_of = |season: i32, number: i32| known.iter().find(|x| x.season == season && x.number == number).cloned();
     ui.set_season(index);
     let model = Rc::new(VecModel::from(
         season
@@ -330,7 +357,7 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
             .map(|e| Episode {
                 season: season.number,
                 number: e.number,
-                title: if e.title.trim().is_empty() { format!("Серия {}", e.number) } else { e.title.clone() }.into(),
+                title: episode_title(&extra_of(season.number, e.number), e).into(),
                 info: episode_info(e).into(),
                 thumb: Default::default(),
                 loaded: false,
@@ -350,7 +377,9 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
     ui.set_episode_focus_tick(ui.get_episode_focus_tick().wrapping_add(1));
     for (i, e) in season.episodes.iter().enumerate() {
         let weak = app.ui.clone();
-        app.images.load(&e.thumbnail, 576, move |px| {
+        let still = extra_of(season.number, e.number).map(|x| x.still).filter(|s| !s.is_empty());
+        let thumb = if e.thumbnail.is_empty() { still.unwrap_or_default() } else { e.thumbnail.clone() };
+        app.images.load(&thumb, 576, move |px| {
             on_ui(&weak, move |_| {
                 with_app(|app| {
                     let s = app.detail.borrow();
@@ -764,6 +793,22 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
     if app.detail.borrow().generation != generation {
         return;
     }
+    let had_episodes = app.detail.borrow().extras.as_ref().is_some_and(|x| !x.episodes.is_empty());
+    app.detail.borrow_mut().extras = Some(e.clone());
+    // The season shown again with TMDB's names and stills.
+    if !had_episodes && !e.episodes.is_empty() && app.detail.borrow().episodes.is_some() {
+        show_season(app, ui.get_season(), None);
+    }
+    // TMDB's recommendations kino.pub has, after its own similar ones.
+    if !e.similar.is_empty() {
+        let found = app.library.items_by_imdb(&e.similar);
+        let model = app.detail.borrow().similar.clone();
+        if let Some(model) = model {
+            let have: std::collections::HashSet<i32> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|c| c.id).collect();
+            let more: Vec<_> = found.iter().filter(|i| i.id != app.detail.borrow().id && !have.contains(&(i.id as i32))).map(|i| crate::home::card(i, false)).collect();
+            crate::home::fill(app, &model, more, false, crate::home::Target::Similar { generation });
+        }
+    }
     let pic = |url: &str, width: u32, put: Box<dyn Fn(&crate::AppWindow, slint::Image) + Send>| {
         let weak = app.ui.clone();
         app.images.load(url, width, move |px| {
@@ -840,6 +885,15 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
     }
     if let Some(f) = fact("Награды", e.awards.clone()) {
         rows.push(f);
+    }
+    if let Some(f) = fact("Статус", e.status.clone()) {
+        rows.push(f);
+    }
+    if let Some(n) = &e.next {
+        let title = if n.title.is_empty() || kinopub_core::extras::plain_episode_name(&n.title) { String::new() } else { format!(" «{}»", n.title) };
+        if let Some(f) = fact("Следующая серия", format!("С{} Э{}{title} — {}", n.season, n.number, ru_date(&n.date))) {
+            rows.push(f);
+        }
     }
     ui.set_facts(ModelRc::from(Rc::new(VecModel::from(rows))));
 }

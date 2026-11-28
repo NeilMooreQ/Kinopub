@@ -443,6 +443,21 @@ impl Library {
         st.query_map(params![fetched, id, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
+    /// Catalog titles by IMDb number (those kino.pub has), in the order asked.
+    pub fn items_by_imdb(&self, ids: &[i64]) -> Vec<Item> {
+        if ids.is_empty() {
+            return vec![];
+        }
+        let db = self.db.lock().unwrap();
+        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let Ok(mut st) = db.prepare(&format!("SELECT json FROM items WHERE json_extract(json, '$.imdb') IN ({list})")) else { return vec![] };
+        let found: Vec<Item> = st
+            .query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().filter_map(|j| serde_json::from_str(&j).ok()).collect())
+            .unwrap_or_default();
+        ids.iter().filter_map(|n| found.iter().find(|i| i.imdb == *n).cloned()).collect()
+    }
+
     /// A title page as kept, raw, with when it was fetched (unix s).
     pub fn detail_raw(&self, id: i64) -> Option<(String, i64)> {
         let db = self.db.lock().unwrap();

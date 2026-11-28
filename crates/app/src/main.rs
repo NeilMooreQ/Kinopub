@@ -113,6 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         with_app(tray::hide);
         slint::CloseRequestResponse::HideWindow
     });
+    extras::set_client(client.clone());
     let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {

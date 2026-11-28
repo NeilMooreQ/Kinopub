@@ -374,10 +374,13 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
         let n = news.get(&id);
         item.new = n.map_or(0, |n| n.0 as i32);
         let mut c = card(&item, wide);
-        if let Some((count, Some((s, e)))) = n
+        if let Some((count, Some((s, e)), _)) = n
             && wide
         {
             c.subtitle = format!("Новых серий: {count} · дальше С{s} Э{e}");
+        } else if let Some((_, _, Some(air))) = n {
+            // When the next one comes out (TMDB, through the server).
+            c.subtitle = air.clone();
         }
         Some(c)
     };
@@ -418,14 +421,17 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
 /// The followed series' news: id → (new episodes, the next to watch).
 /// Through the household server its count (it reads kino.pub every half
 /// hour); else from the title pages kept here.
-fn news(app: &Rc<App>) -> std::collections::HashMap<i64, (usize, Option<(i64, i64)>)> {
+fn news(app: &Rc<App>) -> std::collections::HashMap<i64, (usize, Option<(i64, i64)>, Option<String>)> {
     let mut out = std::collections::HashMap::new();
     if app.client.via().is_some() {
         let v: serde_json::Value = app.library.meta("me_follows").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         for f in v["items"].as_array().into_iter().flatten() {
             let Some(id) = f["item"].as_i64() else { continue };
             let next = f["next"]["season"].as_i64().zip(f["next"]["number"].as_i64());
-            out.insert(id, (f["new"].as_u64().unwrap_or(0) as usize, next));
+            let air = f["air"]["date"].as_str().filter(|d| !d.is_empty()).map(|d| {
+                format!("С{} Э{} — {}", f["air"]["season"].as_i64().unwrap_or(0), f["air"]["number"].as_i64().unwrap_or(0), crate::detail::ru_date(d))
+            });
+            out.insert(id, (f["new"].as_u64().unwrap_or(0) as usize, next, air));
         }
         return out;
     }
@@ -440,7 +446,7 @@ fn news(app: &Rc<App>) -> std::collections::HashMap<i64, (usize, Option<(i64, i6
             Some(i) => episodes.get(i + 1).copied(),
             None => episodes.first().copied(),
         };
-        out.insert(id, (last.map_or(0, |i| episodes.len() - i - 1), next));
+        out.insert(id, (last.map_or(0, |i| episodes.len() - i - 1), next, None));
     }
     out
 }

@@ -40,12 +40,15 @@ Taken from the `mpv-dev-x86_64-<date>-git-<hash>.7z` of
 `KINOPUB_SHOT_SCROLL` px) saves the window and quits; in the player it saves the frame as drawn and,
 beside it, mpv's own picture of the decoded frame.
 
-Релиз: `powershell -File scriptselease.ps1 -Version X.Y.Z -Notes "…"` (версия, сборки, тег, GitHub release).
+Релиз: `powershell -File scripts
+elease.ps1 -Version X.Y.Z -Notes "…"` (версия, сборки, тег, GitHub release).
 
 ## Лицензии
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
 
 Интерфейс сделан на [Slint](https://slint.dev) (Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0). Видео играет [mpv](https://mpv.io) (`libmpv-2.dll`, сборка [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake), GPL-2.0-or-later). Шрифт [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1).
+
+Сведения о фильмах и сериалах дополняют IMDb, Wikidata, Cinemeta и [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Код — GPL-3.0-only (`LICENSE`), сторонние части — `THIRD_PARTY.md`.
