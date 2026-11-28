@@ -1295,6 +1295,7 @@ pub fn close(app: &Rc<App>) {
     // The page's progress and «continue» are stale now: read them again.
     crate::detail::refresh(app);
     crate::home::progress_changed(app);
+    crate::library_sync::mine();
 }
 
 pub fn next(app: &Rc<App>) {
@@ -1391,6 +1392,9 @@ fn keep(app: &Rc<App>, t: f64, watched: bool) {
         watched: done,
         changed: kinopub_core::library::now(),
     });
+    if watched {
+        crate::library_sync::mine();
+    }
 }
 
 /// The position to kino.pub, through the outbox (it waits for the network).

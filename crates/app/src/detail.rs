@@ -110,6 +110,7 @@ pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bo
     let generation = app.detail.borrow().generation;
     show(app, generation, item, true);
     crate::home::progress_changed(app);
+    crate::library_sync::mine();
 }
 
 /// Saved on disk by hand: an episode, a season (`number` none), the film
@@ -243,7 +244,7 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
         series: item.is_series(),
         play_label: next.as_ref().map(|n| n.label.clone()).unwrap_or_default().into(),
         play_note: next.as_ref().map(|n| n.note.clone()).unwrap_or_default().into(),
-        saved: !app.library.folders_of(item.id).is_empty(),
+        saved: app.library.is_listed(if item.is_series() { "follows" } else { "saved" }, item.id),
         watched: !item.is_series() && !item.videos.is_empty() && item.videos.iter().all(watched),
         logo: if again { old.logo.clone() } else { Default::default() },
         has_logo: again && old.has_logo,
@@ -431,24 +432,19 @@ fn overlay(app: &Rc<App>, item: &mut Item, fresh: bool) {
     }
 }
 
-/// «+» / «✓»: in the bookmarks or out. One folder: toggled; several: the
-/// folders to pick from.
+/// «+» / «✓»: a series followed (its new episodes in «Моё»), a film kept
+/// for later — the viewer's own lists, not kino.pub's bookmarks.
 pub fn save(app: &Rc<App>) {
-    let Some(ui) = app.ui.upgrade() else { return };
-    let id = app.detail.borrow().id;
-    let folders = app.library.folders();
-    match folders.len() {
-        0 => ui.set_detail_error("Папок закладок нет: создайте папку на kino.pub, откройте «Закладки»".into()),
-        1 => toggle(app, folders[0].0, id),
-        _ => {
-            let inside = app.library.folders_of(id);
-            let rows: Vec<crate::SaveFolder> = folders
-                .iter()
-                .map(|(f, title)| crate::SaveFolder { title: title.as_str().into(), on: inside.contains(f) })
-                .collect();
-            ui.set_save_folders(ModelRc::from(Rc::new(VecModel::from(rows))));
-            ui.set_save_open(true);
-        }
+    let Some(item) = item(app) else { return };
+    let list = if item.is_series() { "follows" } else { "saved" };
+    let on = !app.library.is_listed(list, item.id);
+    app.library.set_listed(list, item.id, on);
+    crate::library_sync::mine();
+    crate::home::bookmarks_changed(app);
+    if let Some(ui) = app.ui.upgrade() {
+        let mut d = ui.get_detail();
+        d.saved = on;
+        ui.set_detail(d);
     }
 }
 

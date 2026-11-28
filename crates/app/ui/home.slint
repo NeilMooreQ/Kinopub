@@ -725,7 +725,7 @@ export component HomePage inherits Rectangle {
     in property <string> error;
     in-out property <int> hero-index;
     in-out property <length> scroll <=> page.content-y;
-    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Закладки, 4 Поиск.
+    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск.
     in property <int> tab;
     in property <[Card]> results;
     in property <string> search-status;
@@ -902,7 +902,7 @@ export component HomePage inherits Rectangle {
             padding-left: Theme.side;
             padding-right: Theme.side;
             spacing: 22px;
-            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Аниме", "Закладки", "Поиск"]: Rectangle {
+            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск"]: Rectangle {
                 width: tt.preferred-width + 24px;
                 height: 34px;
                 y: (64px - 34px) / 2;

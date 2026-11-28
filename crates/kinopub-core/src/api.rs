@@ -161,7 +161,7 @@ impl Client {
     }
 
     /// Asks the relay who the nickname and key are: its answer
-    /// (`{"name", "owner"}`), or why not.
+    /// (`{"name"}`), or why not.
     pub fn ping(&self, via: &Via) -> Result<serde_json::Value> {
         let mut resp = self
             .agent
@@ -175,6 +175,24 @@ impl Client {
         match status {
             200 => serde_json::from_str(&body).map_err(|e| Error::Format(e.to_string())),
             s => Err(Error::Status(s, short(&body))),
+        }
+    }
+
+    /// The household server's own calls (`me/sync`, `me/follows`): JSON
+    /// posted when `body` is given; only through a relay.
+    pub fn me(&self, path: &str, body: Option<&serde_json::Value>) -> Result<serde_json::Value> {
+        let via = self.via().ok_or(Error::LoggedOut)?;
+        let url = format!("{}/{path}", via.base);
+        let resp = match body {
+            Some(b) => self.agent.post(&url).header("X-Nick", nick_header(&via.nick)).header("X-Key", &via.key).send_json(b),
+            None => self.agent.get(&url).header("X-Nick", nick_header(&via.nick)).header("X-Key", &via.key).call(),
+        };
+        let mut resp = resp.map_err(|e| Error::Network(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| Error::Network(e.to_string()))?;
+        match status {
+            200 => serde_json::from_str(&text).map_err(|e| Error::Format(e.to_string())),
+            s => Err(Error::Status(s, short(&text))),
         }
     }
 

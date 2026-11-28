@@ -1,5 +1,7 @@
 //! The pages under the top bar: Главная, Фильмы, Сериалы — a banner of what
-//! is watched now, then shelves — and Закладки, a shelf per folder. Each
+//! is watched now, then shelves — and Моё: what the viewer watches, follows
+//! and keeps for later (their own, on this computer or on the household
+//! server), then kino.pub's bookmark folders when not anonymous. Each
 //! shelf shows what was kept from the last time at once, then the fresh list
 //! from its own worker (replacing the cards only if the list changed); art
 //! follows, card by card. A page stays loaded: going back to it is instant.
@@ -322,10 +324,14 @@ fn load_tab(app: &Rc<App>, tab: usize) {
             Err(e) => failed(&weak, tab, e),
         }));
     }
-    // Bookmarks: from the library at once, then kino.pub's folders and
-    // titles into it.
+    // Моё: from the library at once; kino.pub's bookmark folders after,
+    // when not anonymous.
     if tab == BOOKMARKS {
-        show_folders(app, generation, false);
+        let anonymous = crate::settings::anonymous();
+        show_mine(app, generation, anonymous);
+        if anonymous {
+            return;
+        }
         let lib = app.library.clone();
         worker(Box::new(move |client, weak| {
             let r = (|| -> kinopub_core::Result<()> {
@@ -345,24 +351,94 @@ fn load_tab(app: &Rc<App>, tab: usize) {
                 Ok(())
             })();
             match r {
-                Ok(()) => on_ui(&weak, move |_| with_app(|app| show_folders(app, generation, true))),
+                Ok(()) => on_ui(&weak, move |_| with_app(|app| show_mine(app, generation, true))),
                 Err(e) => failed(&weak, BOOKMARKS, e),
             }
         }));
     }
 }
 
-/// The bookmark folders and their titles as the library has them.
-fn show_folders(app: &Rc<App>, generation: u64, done: bool) {
-    let folders = app.library.folders();
-    let ids: Vec<i64> = folders.iter().map(|f| f.0).collect();
-    add_folders(app, generation, folders);
+/// «Моё»: what is being watched, the followed series' new episodes, the
+/// followed, the saved for later, the films watched; then kino.pub's
+/// bookmark folders (not when anonymous). Empty shelves are left out.
+fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
+    let lib = &app.library;
+    let item_of = |id: i64| lib.detail(id).or_else(|| lib.item(id));
+    let news = news(app);
+    let with_news = |id: i64, wide: bool| -> Option<CardData> {
+        let mut item = item_of(id)?;
+        let n = news.get(&id);
+        item.new = n.map_or(0, |n| n.0 as i32);
+        let mut c = card(&item, wide);
+        if let Some((count, Some((s, e)))) = n
+            && wide
+        {
+            c.subtitle = format!("Новых серий: {count} · дальше С{s} Э{e}");
+        }
+        Some(c)
+    };
     let server = fetch_cached(&app.client, Source::Watching).unwrap_or_default();
-    show_shelf(app, BOOKMARKS, generation, 0, continue_cards(app, &server), true);
-    for (n, id) in ids.into_iter().enumerate() {
-        let cards: Vec<CardData> = app.library.folder_items(id).iter().map(|i| card(i, false)).collect();
-        show_shelf(app, BOOKMARKS, generation, n + 1, cards, done);
+    let mut rows: Vec<(String, i32, Vec<CardData>)> = vec![("Продолжить просмотр".into(), WIDE, continue_cards(app, &server))];
+    let mut fresh: Vec<(i64, usize)> = news.iter().filter(|(_, n)| n.0 > 0).map(|(id, n)| (*id, n.0)).collect();
+    fresh.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    rows.push(("Новые серии".into(), WIDE, fresh.iter().filter_map(|(id, _)| with_news(*id, true)).collect()));
+    rows.push(("Отслеживаю".into(), POSTERS, lib.listed("follows").into_iter().filter_map(|id| with_news(id, false)).collect()));
+    rows.push(("Хочу посмотреть".into(), POSTERS, lib.listed("saved").into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
+    rows.push(("Просмотрено".into(), POSTERS, lib.watched_films(60).into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
+    if !crate::settings::anonymous() {
+        for (id, title) in lib.folders() {
+            rows.push((title, POSTERS, lib.folder_items(id).iter().map(|i| card(i, false)).collect()));
+        }
     }
+    rows.retain(|r| !r.2.is_empty());
+    {
+        let mut m = app.home.borrow_mut();
+        let p = &mut m.pages[BOOKMARKS];
+        if p.generation != generation {
+            return;
+        }
+        let Some(shelves) = p.shelves.clone() else { return };
+        p.cards.clear();
+        shelves.set_vec(vec![]);
+        for (title, style, _) in &rows {
+            let cards = Rc::new(VecModel::<Card>::default());
+            p.cards.push(cards.clone());
+            shelves.push(Shelf { title: title.as_str().into(), wide: *style == WIDE, loading: !done, cards: ModelRc::from(cards), style: *style });
+        }
+    }
+    for (n, (_, _, cards)) in rows.into_iter().enumerate() {
+        show_shelf(app, BOOKMARKS, generation, n, cards, done);
+    }
+}
+
+/// The followed series' news: id → (new episodes, the next to watch).
+/// Through the household server its count (it reads kino.pub every half
+/// hour); else from the title pages kept here.
+fn news(app: &Rc<App>) -> std::collections::HashMap<i64, (usize, Option<(i64, i64)>)> {
+    let mut out = std::collections::HashMap::new();
+    if app.client.via().is_some() {
+        let v: serde_json::Value = app.library.meta("me_follows").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        for f in v["items"].as_array().into_iter().flatten() {
+            let Some(id) = f["item"].as_i64() else { continue };
+            let next = f["next"]["season"].as_i64().zip(f["next"]["number"].as_i64());
+            out.insert(id, (f["new"].as_u64().unwrap_or(0) as usize, next));
+        }
+        return out;
+    }
+    for id in app.library.listed("follows") {
+        let Some(item) = app.library.detail(id) else { continue };
+        let mut episodes: Vec<(i64, i64)> = item.seasons.iter().flat_map(|s| s.episodes.iter().map(move |e| (s.number as i64, e.number as i64))).collect();
+        episodes.sort();
+        let watched: std::collections::HashSet<(i64, i64)> =
+            app.library.progress(id).into_iter().filter(|p| p.watched).map(|p| (p.season as i64, p.video as i64)).collect();
+        let last = episodes.iter().rposition(|e| watched.contains(e));
+        let next = match last {
+            Some(i) => episodes.get(i + 1).copied(),
+            None => episodes.first().copied(),
+        };
+        out.insert(id, (last.map_or(0, |i| episodes.len() - i - 1), next));
+    }
+    out
 }
 
 /// After playing: «Продолжить просмотр» again from the library.
@@ -380,36 +456,20 @@ pub fn progress_changed(app: &Rc<App>) {
     show_shelf(app, HOME, generation, 0, cards, true);
 }
 
-/// The bookmarks page is rebuilt from the library next time it shows.
+/// The «Моё» page is rebuilt from the library next time it shows.
 pub fn bookmarks_changed(app: &Rc<App>) {
     let mut m = app.home.borrow_mut();
     m.pages[BOOKMARKS].loaded = false;
 }
 
-/// Bookmarks: an empty shelf per folder, filled as each comes. The same
-/// folders again (kept, then fresh) keep their shelves.
-fn add_folders(app: &Rc<App>, generation: u64, folders: Vec<(i64, String)>) {
-    let mut m = app.home.borrow_mut();
-    let p = &mut m.pages[BOOKMARKS];
-    if p.generation != generation {
-        return;
-    }
-    let Some(shelves) = p.shelves.clone() else { return };
-    let ids: Vec<i64> = folders.iter().map(|f| f.0).collect();
-    if !p.folders.is_empty() && p.folders == ids {
-        return;
-    }
-    p.folders = ids;
-    p.cards.clear();
-    shelves.set_vec(vec![]);
-    // What is being watched comes first.
-    let watching = Rc::new(VecModel::<Card>::default());
-    p.cards.push(watching.clone());
-    shelves.push(Shelf { title: "Смотрю".into(), wide: true, loading: true, cards: ModelRc::from(watching), style: WIDE });
-    for (_, title) in folders {
-        let cards = Rc::new(VecModel::<Card>::default());
-        p.cards.push(cards.clone());
-        shelves.push(Shelf { title: title.into(), wide: false, loading: true, cards: ModelRc::from(cards), style: POSTERS });
+/// The viewer's own changed elsewhere (another computer, the server's
+/// news): «Продолжить просмотр» and «Моё» again (at once if it is shown).
+pub fn mine_changed(app: &Rc<App>) {
+    progress_changed(app);
+    bookmarks_changed(app);
+    let shown = app.ui.upgrade().is_some_and(|ui| ui.get_tab() == BOOKMARKS as i32 && ui.get_screen() == 1);
+    if shown {
+        pick_tab(app, BOOKMARKS);
     }
 }
 

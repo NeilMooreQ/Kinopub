@@ -20,6 +20,8 @@ enum Wake {
     Outbox,
     /// «Обновить»: the catalog now.
     Now,
+    /// The viewer's own changed (a place, a list): to the server soon.
+    Mine,
 }
 
 /// Starts the background sync (once).
@@ -35,6 +37,13 @@ pub fn start(client: Arc<Client>, lib: Arc<Library>, ui: slint::Weak<AppWindow>)
         lib.fill_tags();
         run(&client, &lib, &ui, &rx)
     });
+}
+
+/// The viewer's own places and lists to the household server soon.
+pub fn mine() {
+    if let Some(tx) = WAKE.get() {
+        let _ = tx.lock().unwrap().send(Wake::Mine);
+    }
 }
 
 /// The catalog now (the settings' «Обновить»).
@@ -59,6 +68,7 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
     let stop = AtomicBool::new(false);
     loop {
         flush(client, lib);
+        me_sync(client, lib, ui);
         let count = lib.count();
         let mut done_pages = 0u32;
         let mut report = |kind: &str, page: u32, pages: u32| {
@@ -75,23 +85,88 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
             Err(Error::LoggedOut) => {}
             Err(e) => status(ui, format!("В библиотеке {} тайтлов · не обновилась: {e}", fmt(count))),
         }
-        // Until the next round, send what gets queued.
+        // Until the next round, send what gets queued; through the
+        // household server, the viewer's own every minute too.
         let mut left = Duration::from_secs(20 * 60);
         loop {
             let t = std::time::Instant::now();
-            match rx.recv_timeout(left) {
+            match rx.recv_timeout(left.min(Duration::from_secs(60))) {
                 Ok(Wake::Outbox) => {
                     // A moment for more to queue (a mark, then a toggle).
                     std::thread::sleep(Duration::from_millis(500));
                     while rx.try_recv().is_ok() {}
                     flush(client, lib);
-                    left = left.saturating_sub(t.elapsed());
+                }
+                Ok(Wake::Mine) => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    while rx.try_recv().is_ok() {}
+                    me_sync(client, lib, ui);
                 }
                 Ok(Wake::Now) => break,
-                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Timeout) => me_sync(client, lib, ui),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+            left = left.saturating_sub(t.elapsed());
+            if left.is_zero() {
+                break;
+            }
         }
+    }
+}
+
+/// The viewer's own (places, «watched», the followed and saved lists) to the
+/// household server and back: what changed here since the last time goes,
+/// what changed elsewhere (another computer of the same name) comes; the
+/// later change wins. Then the followed series' news.
+pub fn me_sync(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) {
+    use serde_json::{Value, json};
+    if client.via().is_none() {
+        return;
+    }
+    let pushed: i64 = lib.meta("me_pushed").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let pulled: i64 = lib.meta("me_pulled").and_then(|v| v.parse().ok()).unwrap_or(0);
+    // Changes of this very second may still come: sent again next time.
+    let upto = kinopub_core::library::now() - 1;
+    let progress: Vec<Value> = lib
+        .progress_since(pushed)
+        .iter()
+        .map(|p| json!({ "item": p.item, "season": p.season, "video": p.video, "time": p.time, "duration": p.duration, "watched": p.watched, "changed": p.changed }))
+        .collect();
+    let list = |name: &str| -> Vec<Value> { lib.list_since(name, pushed).iter().map(|(item, present, changed)| json!({ "item": item, "present": present, "changed": changed })).collect() };
+    let body = json!({ "since": pulled, "progress": progress, "follows": list("follows"), "saved": list("saved") });
+    let Ok(answer) = client.me("me/sync", Some(&body)) else { return };
+    let mut changed = false;
+    for p in answer["progress"].as_array().into_iter().flatten() {
+        let (Some(item), Some(at)) = (p["item"].as_i64(), p["changed"].as_i64()) else { continue };
+        changed |= lib.put_progress_newer(&kinopub_core::library::Progress {
+            item,
+            season: p["season"].as_i64().unwrap_or(0) as i32,
+            video: p["video"].as_i64().unwrap_or(0) as i32,
+            time: p["time"].as_f64().unwrap_or(0.) as i64,
+            duration: p["duration"].as_f64().unwrap_or(0.) as i64,
+            watched: p["watched"].as_bool().unwrap_or(false),
+            changed: at,
+        });
+    }
+    for name in ["follows", "saved"] {
+        for e in answer[name].as_array().into_iter().flatten() {
+            let (Some(item), Some(at)) = (e["item"].as_i64(), e["changed"].as_i64()) else { continue };
+            changed |= lib.put_listed_newer(name, item, e["present"].as_bool().unwrap_or(true), at);
+        }
+    }
+    lib.set_meta("me_pushed", &upto.max(pushed).to_string());
+    if let Some(now) = answer["now"].as_i64() {
+        lib.set_meta("me_pulled", &now.to_string());
+    }
+    if let Ok(f) = client.me("me/follows", None) {
+        let f = f.to_string();
+        if lib.meta("me_follows").as_deref() != Some(f.as_str()) {
+            lib.set_meta("me_follows", &f);
+            changed = true;
+        }
+    }
+    if changed {
+        on_ui(ui, |_| crate::with_app(crate::home::mine_changed));
     }
 }
 

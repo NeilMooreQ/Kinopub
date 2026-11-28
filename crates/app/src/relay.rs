@@ -46,8 +46,7 @@ pub fn check(app: &Rc<App>, nick: &str, key: &str) {
     std::thread::spawn(move || {
         let text = match client.ping(&via) {
             Ok(v) => {
-                let name = v["name"].as_str().unwrap_or("?").to_string();
-                if v["owner"].as_bool() == Some(true) { format!("Вы — {name}, владелец") } else { format!("Вы — {name}") }
+                format!("Вы — {}", v["name"].as_str().unwrap_or("?"))
             }
             Err(Error::Status(401, _)) => "Ключ не подошёл".into(),
             Err(Error::Status(429, _)) => "Слишком много попыток: подождите 5 минут".into(),
@@ -66,6 +65,9 @@ pub fn done(app: &Rc<App>, on: bool, nick: &str, key: &str) {
     s.server_nick = nick.trim().to_string();
     s.server_key = key.trim().to_string();
     let changed = was != (s.server_on, s.server_nick.clone(), s.server_key.clone());
+    // Someone else (another name): their own places and lists, not the last
+    // person's.
+    let other = was.0 && s.server_on && !was.1.trim().is_empty() && !s.server_nick.trim().eq_ignore_ascii_case(was.1.trim());
     settings::set(s);
     if let Some(ui) = app.ui.upgrade() {
         ui.set_relay_open(false);
@@ -73,7 +75,11 @@ pub fn done(app: &Rc<App>, on: bool, nick: &str, key: &str) {
     if !changed {
         return;
     }
+    if other {
+        app.library.clear_mine();
+    }
     app.client.set_via(via());
+    crate::library_sync::mine();
     restart(app);
 }
 

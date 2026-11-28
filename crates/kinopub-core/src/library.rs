@@ -114,7 +114,7 @@ impl Library {
         {
             let db = fresh.db.lock().unwrap();
             if db.execute("ATTACH DATABASE ?1 AS old", params![old.to_string_lossy()]).is_ok() {
-                for t in ["progress", "folders", "folder_items", "outbox", "details", "posters"] {
+                for t in ["progress", "folders", "folder_items", "outbox", "details", "posters", "lists", "meta"] {
                     if let Err(e) = db.execute(&format!("INSERT OR IGNORE INTO main.{t} SELECT * FROM old.{t}"), []) {
                         eprintln!("library: {t} not saved: {e}");
                     }
@@ -154,7 +154,9 @@ impl Library {
                  PRIMARY KEY(kind, tag, item)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS prefs(item INTEGER PRIMARY KEY, voice TEXT NOT NULL, quality TEXT NOT NULL, sub TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS posters(imdb INTEGER PRIMARY KEY, url TEXT NOT NULL, fetched INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS lists(list TEXT NOT NULL, item INTEGER NOT NULL, present INTEGER NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY(list, item));
+             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(db_err)?;
         Ok(Self { db: Mutex::new(db) })
@@ -505,6 +507,110 @@ impl Library {
         .unwrap_or_default()
     }
 
+    /// Places changed after `t` (unix s; marks copied from kino.pub, changed
+    /// 0, never).
+    pub fn progress_since(&self, t: i64) -> Vec<Progress> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT item, season, video, time, duration, watched, changed FROM progress WHERE changed > ?1 AND changed > 0") else {
+            return vec![];
+        };
+        st.query_map(params![t], |r| {
+            Ok(Progress {
+                item: r.get(0)?,
+                season: r.get(1)?,
+                video: r.get(2)?,
+                time: r.get(3)?,
+                duration: r.get(4)?,
+                watched: r.get::<_, i64>(5)? != 0,
+                changed: r.get(6)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// A place from elsewhere (the household server), kept only if newer
+    /// than this computer's: true if it was.
+    pub fn put_progress_newer(&self, p: &Progress) -> bool {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO progress(item, season, video, time, duration, watched, changed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(item, season, video) DO UPDATE SET time = ?4, duration = ?5, watched = ?6, changed = ?7
+             WHERE ?7 > progress.changed",
+            params![p.item, p.season, p.video, p.time, p.duration, p.watched as i64, p.changed],
+        )
+        .unwrap_or(0)
+            > 0
+    }
+
+    /// In the viewer's own list (`follows`: series followed, `saved`:
+    /// for later) or out of it.
+    pub fn set_listed(&self, list: &str, item: i64, present: bool) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO lists(list, item, present, changed) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(list, item) DO UPDATE SET present = ?3, changed = max(?4, lists.changed + 1)",
+            params![list, item, present as i64, now()],
+        );
+    }
+
+    /// A list's titles, the last added first.
+    pub fn listed(&self, list: &str) -> Vec<i64> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT item FROM lists WHERE list = ?1 AND present = 1 ORDER BY changed DESC") else { return vec![] };
+        st.query_map(params![list], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn is_listed(&self, list: &str, item: i64) -> bool {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT present FROM lists WHERE list = ?1 AND item = ?2", params![list, item], |r| r.get::<_, i64>(0)).is_ok_and(|p| p != 0)
+    }
+
+    /// A list's changes after `t`: (item, present, changed).
+    pub fn list_since(&self, list: &str, t: i64) -> Vec<(i64, bool, i64)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT item, present, changed FROM lists WHERE list = ?1 AND changed > ?2") else { return vec![] };
+        st.query_map(params![list, t], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// A list's entry from elsewhere, kept only if newer: true if it was.
+    pub fn put_listed_newer(&self, list: &str, item: i64, present: bool, changed: i64) -> bool {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO lists(list, item, present, changed) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(list, item) DO UPDATE SET present = ?3, changed = ?4 WHERE ?4 > lists.changed",
+            params![list, item, present as i64, changed],
+        )
+        .unwrap_or(0)
+            > 0
+    }
+
+    /// Films watched to the end, the last first.
+    pub fn watched_films(&self, limit: usize) -> Vec<i64> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut st) = db.prepare("SELECT item FROM progress WHERE season = 0 AND watched = 1 AND changed > 0 GROUP BY item ORDER BY max(changed) DESC LIMIT ?1") else {
+            return vec![];
+        };
+        st.query_map(params![limit as i64], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn meta(&self, key: &str) -> Option<String> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute("INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", params![key, value]);
+    }
+
+    /// Someone else at this computer (another name on the household
+    /// server): the places, the lists and what was synced go.
+    pub fn clear_mine(&self) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute_batch("DELETE FROM progress; DELETE FROM lists; DELETE FROM meta WHERE key LIKE 'me_%';");
+    }
+
     /// Titles watched on this computer, newest first (each once, its last
     /// video); marks copied from kino.pub (changed 0) are not among them.
     pub fn recent(&self, limit: usize) -> Vec<(i64, Progress)> {
@@ -686,6 +792,31 @@ fn fts_query(text: &str) -> String {
 
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod mine_tests {
+    use super::*;
+
+    #[test]
+    fn lists_and_places_merge_by_the_later_change() {
+        let lib = Library::in_memory().unwrap();
+        lib.set_listed("follows", 5, true);
+        assert!(lib.is_listed("follows", 5));
+        assert_eq!(lib.listed("follows"), vec![5]);
+        // An older change from elsewhere loses; a newer one wins.
+        assert!(!lib.put_listed_newer("follows", 5, false, 1));
+        assert!(lib.put_listed_newer("follows", 5, false, now() + 100));
+        assert!(lib.listed("follows").is_empty());
+        let p = Progress { item: 1, season: 1, video: 2, time: 300, duration: 1500, watched: false, changed: 50 };
+        assert!(lib.put_progress_newer(&p));
+        assert!(!lib.put_progress_newer(&Progress { time: 10, changed: 40, ..p.clone() }));
+        assert_eq!(lib.progress(1)[0].time, 300);
+        assert_eq!(lib.progress_since(49).len(), 1);
+        assert!(lib.progress_since(50).is_empty());
+        lib.clear_mine();
+        assert!(lib.progress(1).is_empty());
+    }
 }
 
 #[cfg(test)]

@@ -73,8 +73,10 @@ pub fn set(s: Settings) {
     *SETTINGS.write().unwrap() = Some(s);
 }
 
+/// Nothing about what is watched goes to kino.pub: the setting, and always
+/// through the household server (it keeps each person's own instead).
 pub fn anonymous() -> bool {
-    get().anonymous
+    get().anonymous || crate::relay::via().is_some()
 }
 
 /// The screen's switches from the settings.
