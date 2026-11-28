@@ -176,7 +176,9 @@ export component TogetherView inherits Rectangle {
                             vertical-alignment: center;
                             height: parent.height;
                         }
-                        EditKeys {
+                        title-input-keys := EditKeys {
+                            width: parent.width;
+                            height: parent.height;
                             has-text: Together.new-title != "";
                             cut => { title-input.cut(); }
                             copy => { title-input.copy(); }
@@ -184,17 +186,18 @@ export component TogetherView inherits Rectangle {
                             select-all => { title-input.select-all(); }
                             undo => { title-input.undo(); }
                             redo => { title-input.redo(); }
-                            title-input := TextInput {
-                                x: 18px;
-                                width: parent.width - 36px;
-                                height: parent.height;
-                                text <=> Together.new-title;
-                                color: Theme.text;
-                                font-size: Theme.size-body;
-                                vertical-alignment: center;
-                                single-line: true;
-                                accepted => { Together.create(self.text); }
-                            }
+                        }
+                        title-input := TextInput {
+                            x: 18px;
+                            width: parent.width - 36px;
+                            height: parent.height;
+                            text <=> Together.new-title;
+                            color: Theme.text;
+                            font-size: Theme.size-body;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => { Together.create(self.text); }
+                            key-pressed(e) => { return title-input-keys.key(e); }
                         }
                     }
                     Pill {

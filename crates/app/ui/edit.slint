@@ -1,7 +1,9 @@
 // Around a TextInput: the editing keys on any layout (Slint knows Ctrl+C
 // only by the Latin letter, so on the Russian one Ctrl+С did nothing) and
-// the right-click menu. The field wires the callbacks to its TextInput:
-//   EditKeys { copy => { f.copy(); } … f := TextInput { … } }
+// the right-click menu. The field wires its TextInput to it:
+//   keys := EditKeys { copy => { f.copy(); } … }
+//   f := TextInput { key-pressed(e) => { keys.key(e) } }
+// (EditKeys lies under the field, the same size: the menu opens on it.)
 export component EditKeys {
     /// A password: nothing to copy or cut.
     in property <bool> secret;
@@ -13,6 +15,53 @@ export component EditKeys {
     callback select-all();
     callback undo();
     callback redo();
+
+    /// The field's keys: the editing ones handled, the rest left to it.
+    public function key(e: KeyEvent) -> EventResult {
+        // Ctrl+Insert, Shift+Insert, Shift+Delete.
+        if e.text == Key.Insert && e.modifiers.control && !e.modifiers.shift {
+            if !root.secret { root.copy(); }
+            return accept;
+        }
+        if e.text == Key.Insert && e.modifiers.shift && !e.modifiers.control {
+            root.paste();
+            return accept;
+        }
+        if e.text == Key.Delete && e.modifiers.shift && !e.modifiers.control {
+            if !root.secret { root.cut(); }
+            return accept;
+        }
+        if !e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+            return reject;
+        }
+        // The letter on any layout: Latin, Russian, either case.
+        if e.text == "c" || e.text == "C" || e.text == "с" || e.text == "С" {
+            if !root.secret { root.copy(); }
+            return accept;
+        }
+        if e.text == "x" || e.text == "X" || e.text == "ч" || e.text == "Ч" {
+            if !root.secret { root.cut(); }
+            return accept;
+        }
+        if e.text == "v" || e.text == "V" || e.text == "м" || e.text == "М" {
+            root.paste();
+            return accept;
+        }
+        if e.text == "a" || e.text == "A" || e.text == "ф" || e.text == "Ф" {
+            root.select-all();
+            return accept;
+        }
+        if e.text == "z" || e.text == "Z" || e.text == "я" || e.text == "Я" {
+            if e.modifiers.shift { root.redo(); } else { root.undo(); }
+            return accept;
+        }
+        if e.text == "y" || e.text == "Y" || e.text == "н" || e.text == "Н" {
+            root.redo();
+            return accept;
+        }
+        reject
+    }
+
     ContextMenuArea {
         Menu {
             MenuItem {
@@ -43,55 +92,6 @@ export component EditKeys {
                 enabled: root.has-text;
                 activated => { root.select-all(); }
             }
-        }
-        FocusScope {
-            focus-on-click: false;
-            focus-on-tab-navigation: false;
-            capture-key-pressed(e) => {
-                // Ctrl+Insert, Shift+Insert, Shift+Delete.
-                if e.text == Key.Insert && e.modifiers.control && !e.modifiers.shift {
-                    if !root.secret { root.copy(); }
-                    return accept;
-                }
-                if e.text == Key.Insert && e.modifiers.shift && !e.modifiers.control {
-                    root.paste();
-                    return accept;
-                }
-                if e.text == Key.Delete && e.modifiers.shift && !e.modifiers.control {
-                    if !root.secret { root.cut(); }
-                    return accept;
-                }
-                if !e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
-                    return reject;
-                }
-                // The letter on any layout: Latin, Russian, either case.
-                if e.text == "c" || e.text == "C" || e.text == "с" || e.text == "С" {
-                    if !root.secret { root.copy(); }
-                    return accept;
-                }
-                if e.text == "x" || e.text == "X" || e.text == "ч" || e.text == "Ч" {
-                    if !root.secret { root.cut(); }
-                    return accept;
-                }
-                if e.text == "v" || e.text == "V" || e.text == "м" || e.text == "М" {
-                    root.paste();
-                    return accept;
-                }
-                if e.text == "a" || e.text == "A" || e.text == "ф" || e.text == "Ф" {
-                    root.select-all();
-                    return accept;
-                }
-                if e.text == "z" || e.text == "Z" || e.text == "я" || e.text == "Я" {
-                    if e.modifiers.shift { root.redo(); } else { root.undo(); }
-                    return accept;
-                }
-                if e.text == "y" || e.text == "Y" || e.text == "н" || e.text == "Н" {
-                    root.redo();
-                    return accept;
-                }
-                reject
-            }
-            @children
         }
     }
 }

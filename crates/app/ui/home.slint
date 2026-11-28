@@ -540,7 +540,9 @@ component SearchView inherits Rectangle {
             vertical-alignment: center;
             height: parent.height;
         }
-        EditKeys {
+        field-keys := EditKeys {
+            width: parent.width;
+            height: parent.height;
             has-text: root.query != "";
             cut => { field.cut(); }
             copy => { field.copy(); }
@@ -548,17 +550,18 @@ component SearchView inherits Rectangle {
             select-all => { field.select-all(); }
             undo => { field.undo(); }
             redo => { field.redo(); }
-            field := TextInput {
-                x: 50px;
-                width: parent.width - 66px;
-                height: parent.height;
-                text <=> root.query;
-                color: Theme.text;
-                font-size: 17px;
-                vertical-alignment: center;
-                single-line: true;
-                edited => { root.edited(self.text); }
-            }
+        }
+        field := TextInput {
+            x: 50px;
+            width: parent.width - 66px;
+            height: parent.height;
+            text <=> root.query;
+            color: Theme.text;
+            font-size: 17px;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.edited(self.text); }
+            key-pressed(e) => { return field-keys.key(e); }
         }
     }
     // What kind.

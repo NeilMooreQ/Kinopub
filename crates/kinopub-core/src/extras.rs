@@ -118,6 +118,17 @@ pub fn imdb(agent: &ureq::Agent, query: &str, variables: Value) -> Option<Value>
 }
 
 /// An IMDb picture `width` px wide (Amazon's image server scales it).
+/// The household server's extras without a key (`{base}/extras/…`): TMDB
+/// with its token, gathered once for everyone.
+pub fn from_server(base: &str, path: &str) -> Option<Value> {
+    let mut resp = agent(20).get(format!("{}/{path}", base.trim_end_matches('/'))).call().ok()?;
+    if resp.status().as_u16() != 200 {
+        return None;
+    }
+    let text = resp.body_mut().with_config().limit(16 << 20).read_to_string().ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 pub fn imdb_image(url: &str, width: u32) -> String {
     match url.rfind("._V1_") {
         Some(at) => format!("{}._V1_QL80_UX{width}_.jpg", &url[..at]),

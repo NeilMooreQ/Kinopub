@@ -243,6 +243,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_hero_hidden, player::hero_hidden);
     settings::wire(&ui, &app);
     relay::wire(&ui, &app);
+    // KINOPUB_RELAY=1: the «Мой сервер» sheet open (checks).
+    if std::env::var_os("KINOPUB_RELAY").is_some() {
+        relay::open(&app);
+    }
     together::wire(&ui, &app);
     together::start(&app);
     update::start();

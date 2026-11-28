@@ -1,7 +1,7 @@
 //! What kino.pub lacks, by the title's IMDb number (gathered in
-//! `kinopub_core::extras`): through the household server from it (it
-//! gathers once for everyone and adds TMDB with its key), else here from
-//! the open databases. Kept on disk (%LOCALAPPDATA%\Kinopub\extras): a
+//! `kinopub_core::extras`): from the household server (it gathers once for
+//! everyone and adds TMDB with its key; with the relay off it answers
+//! without one), else here from the open databases. Kept on disk (%LOCALAPPDATA%\Kinopub\extras): a
 //! month for a film, a day for a series (its next episode). Off with the
 //! settings' «Сведения из открытых баз».
 pub use kinopub_core::extras::{Actor, Extras, imdb_image};
@@ -22,11 +22,20 @@ fn relay() -> Option<&'static Arc<Client>> {
     CLIENT.get().filter(|c| c.via().is_some())
 }
 
+/// From the household server: with the key when the relay is on, else
+/// without one (it answers the extras to anyone).
+fn ask(path: &str) -> Option<serde_json::Value> {
+    match relay() {
+        Some(c) => c.me(path, None).ok(),
+        None => kinopub_core::extras::from_server(&crate::relay::base(), path),
+    }
+}
+
 /// Titles' extras seen this run (pages opened again show them at once).
 static MEMORY: std::sync::Mutex<Option<std::collections::HashMap<i64, Extras>>> = std::sync::Mutex::new(None);
 
 fn file_of(imdb: i64) -> std::path::PathBuf {
-    crate::data_dir().join("extras").join(format!("{}.v3.json", kinopub_core::extras::imdb_id(imdb)))
+    crate::data_dir().join("extras").join(format!("{}.v4.json", kinopub_core::extras::imdb_id(imdb)))
 }
 
 /// How long kept extras hold.
@@ -70,10 +79,10 @@ pub fn get(imdb: i64, series: bool) -> Option<Extras> {
     if let Some(e) = kept(imdb) {
         return Some(e);
     }
-    let e = match relay() {
-        Some(c) => serde_json::from_value(c.me(&format!("extras/{imdb}?series={}", series as u8), None).ok()?).ok()?,
-        None => kinopub_core::extras::gather(imdb, series, None),
-    };
+    // The server (with TMDB), else here from the open databases.
+    let e = ask(&format!("extras/{imdb}?series={}", series as u8))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_else(|| kinopub_core::extras::gather(imdb, series, None));
     let file = file_of(imdb);
     if e != Extras::default() {
         let _ = std::fs::create_dir_all(file.parent()?);
@@ -88,16 +97,9 @@ pub fn get(imdb: i64, series: bool) -> Option<Extras> {
 /// IMDb's posters of titles (blocking): IMDb number → the picture's url,
 /// empty when IMDb has none. Through the household server, its kept ones.
 pub fn posters(ids: &[i64]) -> Vec<(i64, String)> {
-    if let Some(c) = relay() {
-        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        return c
-            .me(&format!("extras/posters?ids={list}"), None)
-            .ok()
-            .and_then(|v| v["posters"].as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|p| Some((p["imdb"].as_i64()?, p["url"].as_str().unwrap_or("").to_string())))
-            .collect();
+    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    match ask(&format!("extras/posters?ids={list}")).and_then(|v| v["posters"].as_array().cloned()) {
+        Some(found) => found.iter().filter_map(|p| Some((p["imdb"].as_i64()?, p["url"].as_str().unwrap_or("").to_string()))).collect(),
+        None => kinopub_core::extras::posters(ids),
     }
-    kinopub_core::extras::posters(ids)
 }

@@ -10,7 +10,8 @@ use std::rc::Rc;
 /// The server (`KINOPUB_SERVER` overrides it, for checks).
 const SERVER: &str = "http://95.111.255.44:7490";
 
-fn base() -> String {
+/// The household server's address.
+pub fn base() -> String {
     std::env::var("KINOPUB_SERVER").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| SERVER.into()).trim_end_matches('/').to_string()
 }
 

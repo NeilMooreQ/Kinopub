@@ -23,7 +23,9 @@ component Field inherits Rectangle {
         font-size: 12px;
         vertical-alignment: center;
     }
-    EditKeys {
+    input-keys := EditKeys {
+        width: parent.width;
+        height: parent.height;
         secret: root.secret;
         has-text: root.text != "";
         cut => { input.cut(); }
@@ -32,18 +34,19 @@ component Field inherits Rectangle {
         select-all => { input.select-all(); }
         undo => { input.undo(); }
         redo => { input.redo(); }
-        input := TextInput {
-            x: 10px;
-            width: parent.width - 20px;
-            height: parent.height;
-            text <=> root.text;
-            color: Theme.text;
-            font-size: 12px;
-            vertical-alignment: center;
-            single-line: true;
-            input-type: root.secret ? InputType.password : InputType.text;
-            accepted => { root.accepted(); }
-        }
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: 12px;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accepted => { root.accepted(); }
+        key-pressed(e) => { return input-keys.key(e); }
     }
 }
 

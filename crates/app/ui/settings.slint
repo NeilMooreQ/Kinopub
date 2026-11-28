@@ -248,7 +248,9 @@ export component SettingsSheet inherits Rectangle {
                             height: 32px;
                             border-radius: 8px;
                             background: Theme.surface-hover;
-                            EditKeys {
+                            dir-keys := EditKeys {
+                                width: parent.width;
+                                height: parent.height;
                                 has-text: root.preload-dir != "";
                                 cut => { dir.cut(); }
                                 copy => { dir.copy(); }
@@ -256,17 +258,18 @@ export component SettingsSheet inherits Rectangle {
                                 select-all => { dir.select-all(); }
                                 undo => { dir.undo(); }
                                 redo => { dir.redo(); }
-                                dir := TextInput {
-                                    x: 10px;
-                                    width: parent.width - 20px;
-                                    height: parent.height;
-                                    text <=> root.preload-dir;
-                                    color: Theme.text;
-                                    font-size: 12px;
-                                    vertical-alignment: center;
-                                    single-line: true;
-                                    accepted => { root.set-preload-dir(self.text); }
-                                }
+                            }
+                            dir := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text <=> root.preload-dir;
+                                color: Theme.text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => { root.set-preload-dir(self.text); }
+                                key-pressed(e) => { return dir-keys.key(e); }
                             }
                         }
                     }
