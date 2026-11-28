@@ -229,6 +229,39 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
     .map_err(Clone::clone)
 }
 
+/// The window goes (into the tray, or the app ends): out of full screen and
+/// picture in picture, the film's place kept and paused, a trailer stopped.
+pub fn before_hide(app: &Rc<App>) {
+    crate::pip::leave(app);
+    if let Some(ui) = app.ui.upgrade()
+        && ui.get_player_fullscreen()
+    {
+        toggle_fullscreen(app);
+    }
+    if playing(app) {
+        save_position(app);
+        send(|mpv| mpv.set("pause", "yes"));
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_player_paused(true);
+        }
+    }
+    stop_trailer(app);
+}
+
+/// A film or an episode is open in the player.
+pub fn playing(app: &Rc<App>) -> bool {
+    app.player.now.borrow().is_some()
+}
+
+/// Loads libmpv (122 MB) and starts mpv in the background, so the first
+/// trailer or film does not wait for it on the UI thread.
+pub fn warm_up() {
+    let _ = std::thread::Builder::new().name("mpv warm-up".into()).spawn(|| {
+        let _ = mpv_get();
+        crate::timing("mpv ready");
+    });
+}
+
 /// Starts mpv and its two threads (once); an error says why it can't play.
 fn start() -> Result<(), String> {
     let mpv = mpv_get()?;
@@ -268,6 +301,8 @@ pub fn attach(ui: &AppWindow) {
         use slint::{GraphicsAPI, RenderingState};
         with_app(|app| match state {
             RenderingState::BeforeRendering => {
+                static FIRST: std::sync::Once = std::sync::Once::new();
+                FIRST.call_once(|| crate::timing("first frame"));
                 let Some(ui) = weak.upgrade() else { return };
                 let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
                 keep_and_clear(app, &ui);

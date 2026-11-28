@@ -84,7 +84,11 @@ impl Loader {
         let _ = std::fs::create_dir_all(&dir);
         {
             let dir = dir.clone();
-            std::thread::spawn(move || trim(&dir, DISK_MAX, DISK_AFTER_TRIM));
+            // Later: the first posters come off the same disk.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(30));
+                trim(&dir, DISK_MAX, DISK_AFTER_TRIM)
+            });
         }
         let memory = Arc::new(Mutex::new(Memory::default()));
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();

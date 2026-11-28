@@ -34,6 +34,11 @@ fn dir() -> Option<PathBuf> {
     exe()?.parent().map(Path::to_path_buf)
 }
 
+/// The app's file (also after a quiet update renamed the running one).
+pub fn app_path() -> PathBuf {
+    dir().map(|d| d.join(APP)).unwrap_or_else(|| PathBuf::from(APP))
+}
+
 fn enabled() -> bool {
     if std::env::var_os("KINOPUB_NO_UPDATE").is_some() {
         return false;
@@ -149,7 +154,16 @@ pub fn start() {
             {
                 eprintln!("update: {e}");
             }
-            std::thread::sleep(EVERY);
+            // Ready: started anew as soon as the app sits unseen in the
+            // tray with nothing playing (else it would wait for weeks).
+            let mut waited = Duration::ZERO;
+            while waited < EVERY {
+                std::thread::sleep(Duration::from_secs(60));
+                waited += Duration::from_secs(60);
+                if READY.lock().unwrap().is_some() {
+                    let _ = slint::invoke_from_event_loop(|| crate::with_app(crate::tray::restart_if_idle));
+                }
+            }
         }
     });
 }

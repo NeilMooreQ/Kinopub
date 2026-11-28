@@ -269,6 +269,22 @@ pub fn set_full(full: bool) {
     }
 }
 
+/// The window in front (back from the tray, or asked by a second start):
+/// restored if minimized.
+pub fn bring_forward() {
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    if h.is_null() {
+        return;
+    }
+    // SAFETY: our own window.
+    unsafe {
+        if IsIconic(h) != 0 {
+            ShowWindow(h, SW_RESTORE);
+        }
+        SetForegroundWindow(h);
+    }
+}
+
 /// The window in the middle of its screen's usable part.
 pub fn centre() {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};

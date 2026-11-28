@@ -72,11 +72,18 @@ impl Library {
     /// the viewer's own (progress, folders, the outbox, title pages, posters)
     /// — the catalog comes again from kino.pub.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_checked(path, true)
+    }
+
+    /// As `open`, the whole-file check only when `check` (it reads every
+    /// page: seconds for a large catalog on a cold disk — the app asks for
+    /// it after a run that did not end cleanly).
+    pub fn open_checked(path: &Path, check: bool) -> Result<Self> {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let db = Connection::open(path).map_err(db_err)?;
-        if !Self::sound(&db) {
+        if check && !Self::sound(&db) {
             drop(db);
             return Self::rebuild(path);
         }
@@ -335,22 +342,37 @@ impl Library {
 
     /// Genres and countries of a catalog kept before they had their own
     /// table: filled once (a few seconds; in the background).
+    /// In slices of ids, the library let go between them (the UI reads it
+    /// meanwhile).
     pub fn fill_tags(&self) {
-        let db = self.db.lock().unwrap();
-        let empty: bool = db.query_row("SELECT NOT EXISTS (SELECT 1 FROM item_tags)", [], |r| r.get(0)).unwrap_or(false);
+        let (empty, top): (bool, i64) = {
+            let db = self.db.lock().unwrap();
+            (
+                db.query_row("SELECT NOT EXISTS (SELECT 1 FROM item_tags)", [], |r| r.get(0)).unwrap_or(false),
+                db.query_row("SELECT COALESCE(MAX(id), 0) FROM items", [], |r| r.get(0)).unwrap_or(0),
+            )
+        };
         if !empty {
             return;
         }
-        let _ = db.execute_batch(
-            "BEGIN;
-             INSERT OR IGNORE INTO item_tags(kind, tag, item)
-                 SELECT 0, json_extract(value, '$.title'), items.id FROM items, json_each(items.json, '$.genres')
-                 WHERE json_extract(value, '$.title') IS NOT NULL AND json_extract(value, '$.title') != '';
-             INSERT OR IGNORE INTO item_tags(kind, tag, item)
-                 SELECT 1, json_extract(value, '$.title'), items.id FROM items, json_each(items.json, '$.countries')
-                 WHERE json_extract(value, '$.title') IS NOT NULL AND json_extract(value, '$.title') != '';
-             COMMIT;",
-        );
+        const SLICE: i64 = 2000;
+        let mut from = 0;
+        while from <= top {
+            let to = from + SLICE - 1;
+            let db = self.db.lock().unwrap();
+            let _ = db.execute_batch(&format!(
+                "BEGIN;
+                 INSERT OR IGNORE INTO item_tags(kind, tag, item)
+                     SELECT 0, json_extract(value, '$.title'), items.id FROM items, json_each(items.json, '$.genres')
+                     WHERE items.id BETWEEN {from} AND {to} AND json_extract(value, '$.title') IS NOT NULL AND json_extract(value, '$.title') != '';
+                 INSERT OR IGNORE INTO item_tags(kind, tag, item)
+                     SELECT 1, json_extract(value, '$.title'), items.id FROM items, json_each(items.json, '$.countries')
+                     WHERE items.id BETWEEN {from} AND {to} AND json_extract(value, '$.title') IS NOT NULL AND json_extract(value, '$.title') != '';
+                 COMMIT;"
+            ));
+            drop(db);
+            from += SLICE;
+        }
     }
 
     /// The newest of a kind (by kino.pub's update time).

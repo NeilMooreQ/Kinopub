@@ -83,7 +83,7 @@ fn main() -> Result<(), slint::PlatformError> {
 /// Puts the files in place, makes the shortcuts and the «Apps» entry.
 fn install(desktop: bool, report: &impl Fn(f32, String)) -> Result<String, String> {
     if running() {
-        return Err("Закройте Kinopub и нажмите «Ещё раз».".into());
+        return Err("Закройте Kinopub (значок в трее → «Выход») и нажмите «Ещё раз».".into());
     }
     let dir = folder();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Папка не создаётся: {e}"))?;
@@ -163,7 +163,7 @@ fn running() -> bool {
 
 fn uninstall(wipe: bool) -> Result<String, String> {
     if running() {
-        return Err("Закройте Kinopub и нажмите «Ещё раз».".into());
+        return Err("Закройте Kinopub (значок в трее → «Выход») и нажмите «Ещё раз».".into());
     }
     let _ = std::fs::remove_file(start_menu()?.join(format!("{NAME}.lnk")));
     let _ = std::fs::remove_file(desktop_dir()?.join(format!("{NAME}.lnk")));

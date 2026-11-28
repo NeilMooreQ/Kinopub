@@ -30,6 +30,8 @@ pub fn start(client: Arc<Client>, lib: Arc<Library>, ui: slint::Weak<AppWindow>)
     let (tx, rx) = channel();
     let _ = WAKE.set(Mutex::new(tx));
     std::thread::spawn(move || {
+        // After the first pages are up: they read the same library.
+        std::thread::sleep(std::time::Duration::from_secs(3));
         lib.fill_tags();
         run(&client, &lib, &ui, &rx)
     });

@@ -18,6 +18,7 @@ mod player;
 mod search;
 mod update;
 mod settings;
+mod tray;
 
 use kinopub_core::{Client, library::Library, store::CredentialStore};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -54,15 +55,63 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
     }
 }
 
+/// How long the start takes, step by step: `start.log` in the data folder
+/// (the last start only; KINOPUB_TIMING=<file> appends elsewhere instead).
+pub fn timing(step: &str) {
+    use std::{io::Write, sync::OnceLock, time::Instant};
+    static START: OnceLock<Instant> = OnceLock::new();
+    let first = START.get().is_none();
+    let start = *START.get_or_init(Instant::now);
+    let (path, fresh) = match std::env::var_os("KINOPUB_TIMING") {
+        Some(p) => (std::path::PathBuf::from(p), false),
+        None => (data_dir().join("start.log"), first),
+    };
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true);
+    if fresh {
+        o.write(true).truncate(true);
+    } else {
+        o.append(true);
+    }
+    if let Ok(mut f) = o.open(path) {
+        let _ = writeln!(f, "{:>6} ms  {step}", start.elapsed().as_millis());
+    }
+}
+
+/// Set while the app runs: left behind by a crash, it asks for the
+/// library's whole-file check on the next start.
+fn running_mark() -> std::path::PathBuf {
+    data_dir().join("running")
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    timing("start");
+    // --after <pid>: started by a quiet update; the old copy ends first.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
+        wait_for(pid);
+    }
+    let start_hidden = args.iter().any(|a| a == "--hidden");
     if !only_copy() {
         return Ok(());
     }
     update::guard();
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
     client.set_via(relay::via());
-    let library = Arc::new(Library::open(&data_dir().join("library.db"))?);
+    timing("client");
+    let unclean = running_mark().exists();
+    let _ = std::fs::create_dir_all(data_dir());
+    let _ = std::fs::write(running_mark(), b"");
+    let library = Arc::new(Library::open_checked(&data_dir().join("library.db"), unclean)?);
+    timing("library");
     let ui = AppWindow::new()?;
+    timing("window built");
+    tray::install(start_hidden);
+    // The close button (and Alt+F4): into the tray; «Выход» there ends it.
+    ui.window().on_close_requested(|| {
+        with_app(tray::hide);
+        slint::CloseRequestResponse::HideWindow
+    });
     let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     {
@@ -197,6 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if app.client.logged_in() {
         library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());
         home::load(&app);
+        timing("home loaded");
         // KINOPUB_TAB=<n>, KINOPUB_QUERY=<text>: a tab, a search (checks).
         if let Some(tab) = std::env::var("KINOPUB_TAB").ok().and_then(|s| s.parse::<usize>().ok()) {
             home::pick_tab(&app, tab);
@@ -260,7 +310,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     shot_later(&ui);
-    ui.run()?;
+    timing("event loop");
+    // libmpv once the window is up (not on the UI thread at the first trailer).
+    slint::Timer::single_shot(std::time::Duration::from_millis(1500), player::warm_up);
+    if !start_hidden {
+        ui.show()?;
+    }
+    // Runs on with the window hidden in the tray, until «Выход».
+    slint::run_event_loop_until_quit()?;
+    let _ = std::fs::remove_file(running_mark());
     Ok(())
 }
 
@@ -339,26 +397,46 @@ fn only_copy() -> bool {
     use windows_sys::Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
         System::Threading::CreateMutexW,
-        UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow},
+        UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW},
     };
     let name: Vec<u16> = format!("Local\\Kinopub-{:x}", kinopub_core::cache::fnv(&data_dir().to_string_lossy()))
         .encode_utf16()
         .chain([0])
         .collect();
-    // SAFETY: a named mutex kept for the process's life.
+    // SAFETY: a named mutex kept for the process's life; a message to the
+    // first copy's tray window (found by its class, per data folder).
     unsafe {
         let m = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if !m.is_null() && GetLastError() != ERROR_ALREADY_EXISTS {
             return true;
         }
-        let title: Vec<u16> = "Kinopub".encode_utf16().chain([0]).collect();
-        let w = FindWindowW(std::ptr::null(), title.as_ptr());
+        let class = tray::class_name();
+        let w = FindWindowW(class.as_ptr(), std::ptr::null());
         if !w.is_null() {
-            ShowWindow(w, SW_RESTORE);
-            SetForegroundWindow(w);
+            // It may take the foreground (Windows lets only the active app).
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(w, &mut pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(w, tray::WM_SHOW, 0, 0);
         }
     }
     false
+}
+
+/// Waits (up to 15 s) for the process `pid` to end.
+fn wait_for(pid: u32) {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    };
+    // SAFETY: a handle opened, waited on and closed here.
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !h.is_null() {
+            WaitForSingleObject(h, 15_000);
+            CloseHandle(h);
+        }
+    }
 }
 
 /// Runs `f` with the window on the UI thread, from any thread.

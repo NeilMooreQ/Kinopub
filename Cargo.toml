@@ -29,6 +29,11 @@ opt-level = 2
 [profile.dev.package.kinopub]
 opt-level = 2
 
+# The core's serde and library code run at start: unoptimized it slowed
+# checks in debug builds.
+[profile.dev.package.kinopub-core]
+opt-level = 2
+
 # A small, quick release: one optimized unit, no symbols, no unwinding.
 [profile.release]
 opt-level = 3
