@@ -5,6 +5,7 @@
 // episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
 import { Card, Pill, Arrow, Wheel, PosterCard } from "parts.slint";
+import { Together } from "together.slint";
 
 /// A title's page head.
 export struct Detail {
@@ -614,6 +615,11 @@ export component DetailPage inherits Rectangle {
                                 }
                                 accessible-role: button;
                                 accessible-label: root.detail.saved ? "В моём списке" : "В мой список";
+                            }
+                            // Into the room this app is in (watching together).
+                            if Together.suggest-label != "": Pill {
+                                label: Together.suggest-label;
+                                clicked => { Together.suggest(); }
                             }
                             // More: download, watched marks.
                             Rectangle {

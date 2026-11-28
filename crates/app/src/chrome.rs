@@ -285,6 +285,30 @@ pub fn bring_forward() {
     }
 }
 
+/// The pointer over the window, as shares of its client area (none when
+/// outside it).
+pub fn pointer_share() -> Option<(f32, f32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    if h.is_null() {
+        return None;
+    }
+    // SAFETY: our own window's geometry.
+    unsafe {
+        let mut p = POINT { x: 0, y: 0 };
+        let mut r: RECT = std::mem::zeroed();
+        if GetCursorPos(&mut p) == 0 || GetClientRect(h, &mut r) == 0 {
+            return None;
+        }
+        ScreenToClient(h, &mut p);
+        let (w, hh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        if w <= 0. || hh <= 0. || p.x < 0 || p.y < 0 || p.x as f32 > w || p.y as f32 > hh {
+            return None;
+        }
+        Some((p.x as f32 / w, p.y as f32 / hh))
+    }
+}
+
 /// The window in the middle of its screen's usable part.
 pub fn centre() {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};

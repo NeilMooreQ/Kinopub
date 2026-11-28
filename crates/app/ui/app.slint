@@ -1,15 +1,16 @@
 // Inter (OFL): the app's face, close to Apple's own; built into the exe.
 import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero, Held } from "parts.slint";
+import { Card, Shelf, Hero, Held, Pill } from "parts.slint";
 import { HomePage } from "home.slint";
 import { LoginPage } from "login.slint";
 import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.slint";
 import { PlayerPage } from "player.slint";
 import { SettingsSheet } from "settings.slint";
 import { RelaySheet } from "relay.slint";
+import { Together, RoomRow, Member, RoomPick, Pointer } from "together.slint";
 
-export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact }
+export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact, Together, RoomRow, Member, RoomPick, Pointer }
 
 export component AppWindow inherits Window {
     title: "Kinopub";
@@ -504,6 +505,60 @@ export component AppWindow inherits Window {
             clear => { root.settings-clear(); }
             sync => { root.settings-sync(); }
             logout => { root.settings-logout(); }
+        }
+        // Someone in the room starts something: join it?
+        if Together.invite != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 74px;
+            width: min(parent.width - 48px, inv.preferred-width + 40px);
+            height: 64px;
+            border-radius: self.height / 2;
+            background: Theme.surface;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000090;
+            inv := HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 10px;
+                spacing: 10px;
+                Text {
+                    text: Together.invite;
+                    color: Theme.text;
+                    font-size: Theme.size-body;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        label: "Присоединиться";
+                        primary: true;
+                        clicked => { Together.accept-invite(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        label: "Не сейчас";
+                        clicked => { Together.dismiss-invite(); }
+                    }
+                }
+            }
+        }
+        // Over the player: what the room does («Нил поставил паузу»).
+        if root.screen == 3 && Together.note != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 24px;
+            width: note.preferred-width + 36px;
+            height: 40px;
+            border-radius: self.height / 2;
+            background: #000000b0;
+            note := Text {
+                text: Together.note;
+                color: Theme.text;
+                font-size: Theme.size-body;
+                font-weight: 600;
+            }
         }
         if root.relay-open: RelaySheet {
             on <=> root.relay-on;

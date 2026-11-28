@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { TogetherView, Together } from "together.slint";
 import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard } from "parts.slint";
 
 /// A titled row of cards that pages sideways with the arrows.
@@ -725,7 +726,7 @@ export component HomePage inherits Rectangle {
     in property <string> error;
     in-out property <int> hero-index;
     in-out property <length> scroll <=> page.content-y;
-    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск.
+    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск, 6 Вместе.
     in property <int> tab;
     in property <[Card]> results;
     in property <string> search-status;
@@ -765,7 +766,7 @@ export component HomePage inherits Rectangle {
     callback tall-shown(int, bool);
     /// The banner's height (Rust fits the trailer to it).
     out property <length> hero-height: round(clamp(root.height * 0.74, 440px, 860px) / 1px) * 1px;
-    property <bool> trailer-shown: root.trailer && root.card-trailer == 0 && root.tab != 5 && page.content-y > -6px;
+    property <bool> trailer-shown: root.trailer && root.card-trailer == 0 && root.tab < 5 && page.content-y > -6px;
     background: Theme.bg;
     // A tab comes in from its side (right if further on), fading.
     property <int> last-tab;
@@ -785,7 +786,7 @@ export component HomePage inherits Rectangle {
         triggered => { root.settled = true; }
     }
     page := Flickable {
-        visible: root.tab != 5;
+        visible: root.tab < 5;
         opacity: root.settled ? 1 : 0;
         x: root.settled ? 0 : root.from-side * 48px;
         animate opacity { duration: root.settled ? 280ms : 0ms; easing: ease-out; }
@@ -869,19 +870,23 @@ export component HomePage inherits Rectangle {
         filter => { root.search-filter(); }
         open(id) => { root.open(id); }
     }
+    if root.tab == 6: TogetherView {
+        width: root.width;
+        height: root.height;
+    }
     // The page sinks into its own colour under the bar once scrolled; at
     // the top of a picture only a light shade (the bar reads on it).
     Rectangle {
         y: 0;
         height: 116px;
-        opacity: (root.tab == 5 || page.content-y < -40px) ? 1 : 0;
+        opacity: (root.tab >= 5 || page.content-y < -40px) ? 1 : 0;
         animate opacity { duration: 220ms; }
         background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, #1c1c1e00 100%);
     }
     Rectangle {
         y: 0;
         height: 110px;
-        opacity: (root.tab == 5 || page.content-y < -40px) ? 0 : 1;
+        opacity: (root.tab >= 5 || page.content-y < -40px) ? 0 : 1;
         animate opacity { duration: 220ms; }
         background: @linear-gradient(180deg, #00000070 0%, #00000000 100%);
     }
@@ -902,7 +907,7 @@ export component HomePage inherits Rectangle {
             padding-left: Theme.side;
             padding-right: Theme.side;
             spacing: 22px;
-            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск"]: Rectangle {
+            for tab[i] in (Together.on ? ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск", "Вместе"] : ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск"]): Rectangle {
                 width: tt.preferred-width + 24px;
                 height: 34px;
                 y: (64px - 34px) / 2;
@@ -933,7 +938,7 @@ export component HomePage inherits Rectangle {
         width: 34px;
         height: 34px;
         border-radius: 17px;
-        opacity: root.tab == 5 || page.content-y > -40px ? 1 : 0;
+        opacity: root.tab >= 5 || page.content-y > -40px ? 1 : 0;
         visible: self.opacity > 0.01;
         animate opacity { duration: 200ms; }
         background: ga.has-hover ? Theme.glass-hover : #00000040;

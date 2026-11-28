@@ -80,6 +80,7 @@ pub fn done(app: &Rc<App>, on: bool, nick: &str, key: &str) {
     }
     app.client.set_via(via());
     crate::library_sync::mine();
+    crate::together::start(app);
     restart(app);
 }
 

@@ -28,6 +28,8 @@ pub enum Want {
     /// Where the viewer goes on («Продолжить», «Смотреть»).
     Next,
     Episode(i32, i32),
+    /// A room's playback: season (0: a film), episode, at s.
+    At(i64, i64, i64),
 }
 
 pub fn open(app: &Rc<App>, id: i64) {
@@ -291,8 +293,10 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     } else {
         set_item(app, item, fresh);
     }
-    // Play asked for while only the kept item was there.
-    if fresh && let Some(want) = app.detail.borrow_mut().want.take() {
+    // Play asked for while only the kept item was there. (Taken first: the
+    // borrow must end before `play` looks at the page again.)
+    let want = if fresh { app.detail.borrow_mut().want.take() } else { None };
+    if let Some(want) = want {
         play(app, want);
     }
     if autoplay && fresh {
@@ -384,15 +388,25 @@ pub fn play(app: &Rc<App>, want: Want) {
         return;
     }
     let Some(item) = item(app) else { return };
+    // In a room («Вместе»): it starts there, for everyone.
+    let start = |season: Option<i32>, number: i32, resume: i64| {
+        if crate::together::in_room() {
+            crate::together::start_here(app, item.id, season, number, resume);
+        }
+        crate::player::play(app, &item, season, number, resume);
+    };
     match want {
         Want::Next => {
             if let Some((_, season, number, resume)) = play_target(app) {
-                crate::player::play(app, &item, season, number, resume);
+                start(season, number, resume);
             }
         }
         Want::Episode(s, e) => {
             let resume = resume_of(&item, s, e);
-            crate::player::play(app, &item, Some(s), e, resume);
+            start(Some(s), e, resume);
+        }
+        Want::At(s, e, at) => {
+            crate::player::play(app, &item, (s > 0).then_some(s as i32), e as i32, at);
         }
     }
 }
@@ -470,6 +484,16 @@ fn toggle(app: &Rc<App>, folder: i64, item: i64) {
         d.saved = !app.library.folders_of(item).is_empty();
         ui.set_detail(d);
     }
+}
+
+/// A room's playback here: the title opened (fresh links) and played at
+/// `at` s.
+pub fn play_at(app: &Rc<App>, id: i64, season: i64, episode: i64, at: i64) {
+    let open_here = app.detail.borrow().id == id;
+    if !open_here {
+        open(app, id);
+    }
+    play(app, Want::At(season, episode, at));
 }
 
 /// The open title.

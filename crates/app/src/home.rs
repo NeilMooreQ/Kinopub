@@ -131,7 +131,7 @@ pub struct Models {
 pub struct CardData {
     id: i64,
     title: String,
-    subtitle: String,
+    pub subtitle: String,
     art: String,
     badge: String,
     rank: i32,
@@ -165,6 +165,10 @@ pub fn pick_tab(app: &Rc<App>, tab: usize) {
     ui.set_tab(tab as i32);
     if tab == SEARCH {
         crate::search::load_facets(app);
+        return;
+    }
+    // «Вместе»: its own page (the rooms), not shelves.
+    if tab >= crate::together::TAB {
         return;
     }
     app.home.borrow_mut().tab = tab;
@@ -714,6 +718,8 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
 pub enum Target {
     Shelf { tab: usize, generation: u64, n: usize },
     Search { generation: u64 },
+    /// A room's suggestions («Вместе»).
+    Room { generation: u64 },
     /// «Похожее» on a title's page.
     Similar { generation: u64 },
 }
@@ -729,6 +735,7 @@ impl Target {
             }
             Target::Search { generation } => crate::search::cards(app, generation),
             Target::Similar { generation } => crate::detail::similar_cards(app, generation),
+            Target::Room { generation } => crate::together::cards(app, generation),
         }
     }
 }
@@ -811,7 +818,7 @@ fn art(app: &Rc<App>, url: &str, width: u32, target: Target, i: usize) {
 }
 
 /// «Дом дракона / House of the Dragon» → «Дом дракона».
-fn local_title(title: &str) -> &str {
+pub fn local_title(title: &str) -> &str {
     title.split(" / ").next().unwrap_or(title).trim()
 }
 

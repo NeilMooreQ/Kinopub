@@ -18,6 +18,7 @@ mod player;
 mod search;
 mod update;
 mod settings;
+mod together;
 mod tray;
 
 use kinopub_core::{Client, library::Library, store::CredentialStore};
@@ -241,6 +242,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     wire!(on_hero_hidden, player::hero_hidden);
     settings::wire(&ui, &app);
     relay::wire(&ui, &app);
+    together::wire(&ui, &app);
+    together::start(&app);
     update::start();
     player::attach(&ui);
     if app.client.logged_in() {

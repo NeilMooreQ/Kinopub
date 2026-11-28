@@ -196,6 +196,49 @@ impl Client {
         }
     }
 
+    /// The household server's rooms: a command for the stream `conn`.
+    pub fn room(&self, path: &str, body: &serde_json::Value, conn: u64) -> Result<serde_json::Value> {
+        let via = self.via().ok_or(Error::LoggedOut)?;
+        let mut resp = self
+            .agent
+            .post(format!("{}/{path}", via.base))
+            .header("X-Nick", nick_header(&via.nick))
+            .header("X-Key", &via.key)
+            .header("X-Conn", conn.to_string())
+            .send_json(body)
+            .map_err(|e| Error::Network(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().read_to_string().map_err(|e| Error::Network(e.to_string()))?;
+        match status {
+            200 => Ok(serde_json::from_str(&text).unwrap_or_default()),
+            s => Err(Error::Status(s, short(&text))),
+        }
+    }
+
+    /// The household server's event stream (`/live`): lines as they come,
+    /// for as long as it stays open (its own agent: no limit on the body;
+    /// the server pings every 15 s, the app starts anew after 45 s of
+    /// silence).
+    pub fn live(&self) -> Result<Box<dyn std::io::BufRead + Send>> {
+        let via = self.via().ok_or(Error::LoggedOut)?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_recv_response(Some(Duration::from_secs(15)))
+            .user_agent(USER_AGENT)
+            .build()
+            .into();
+        let resp = agent
+            .get(format!("{}/live", via.base))
+            .header("X-Nick", nick_header(&via.nick))
+            .header("X-Key", &via.key)
+            .call()
+            .map_err(|e| Error::Network(e.to_string()))?;
+        if resp.status().as_u16() != 200 {
+            return Err(Error::Status(resp.status().as_u16(), String::new()));
+        }
+        Ok(Box::new(std::io::BufReader::new(resp.into_body().into_reader())))
+    }
+
     // ---- login ----
 
     /// A code for the user to enter at `verification_uri`.
