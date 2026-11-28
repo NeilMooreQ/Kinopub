@@ -121,9 +121,16 @@ pub fn drag(app: &Rc<App>, dx: f32, dy: f32) {
 /// Let go: the video glides into the nearest corner.
 pub fn dropped(app: &Rc<App>) {
     let Some(ui) = app.ui.upgrade() else { return };
-    let Some(from) = crate::chrome::rect() else { return };
+    let Some(mut from) = crate::chrome::rect() else { return };
     let Some(work) = work_area(from) else { return };
-    let to = corner(work, (from.2, from.3), ui.window().scale_factor(), middle(from));
+    let k = ui.window().scale_factor();
+    // Larger than the screen leaves room for (its margins): smaller, its shape kept.
+    let fit = fit((from.2, from.3), work, k);
+    if fit != (from.2, from.3) {
+        let m = middle(from);
+        from = (m.0 - fit.0 / 2, m.1 - fit.1 / 2, fit.0, fit.1);
+    }
+    let to = corner(work, (from.2, from.3), k, middle(from));
     let start = std::time::Instant::now();
     app.pip.settle.start(slint::TimerMode::Repeated, Duration::from_millis(8), move || {
         let t = (start.elapsed().as_secs_f32() / 0.22).min(1.);
@@ -135,6 +142,19 @@ pub fn dropped(app: &Rc<App>) {
             crate::with_app(|app| app.pip.settle.stop());
         }
     });
+}
+
+/// `size` brought within `work` (left, top, right, bottom) less the
+/// margins, its shape kept.
+fn fit(size: (i32, i32), work: (i32, i32, i32, i32), k: f32) -> (i32, i32) {
+    let m = 2 * (MARGIN * k) as i32;
+    let (room_w, room_h) = ((work.2 - work.0 - m).max(1), (work.3 - work.1 - m).max(1));
+    let (w, h) = size;
+    if w <= room_w && h <= room_h {
+        return size;
+    }
+    let s = (room_w as f32 / w as f32).min(room_h as f32 / h as f32);
+    ((w as f32 * s).round() as i32, (h as f32 * s).round() as i32)
 }
 
 /// The middle of a rect (left, top, width, height).
@@ -182,5 +202,9 @@ mod tests {
         assert_eq!(corner(work, size, 1., (100, 100)), (20, 20));
         assert_eq!(corner(work, size, 1., (1500, 900)), (1420, 750));
         assert_eq!(corner(work, size, 1., (1500, 100)), (1420, 20));
+        // Stretched past the screen: back within it, the same shape.
+        assert_eq!(fit((480, 270), work, 1.), (480, 270));
+        let big = fit((3200, 1800), work, 1.);
+        assert!(big.0 <= work.2 - 40 && big.1 <= work.3 - 40 && (big.0 * 9 - big.1 * 16).abs() < 20);
     }
 }

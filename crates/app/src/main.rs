@@ -319,6 +319,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             player::pick_audio(app, i);
                         } else if step == "pip" {
                             pip::toggle(app);
+                        } else if let Some(r) = step.strip_prefix("stretch:") {
+                            // `stretch:x/y/w/h`: as if the viewer resized the
+                            // window to there by its edge.
+                            let v: Vec<i32> = r.split('/').filter_map(|n| n.parse().ok()).collect();
+                            if let [x, y, w, h] = v[..] {
+                                chrome::resized_to(x, y, w, h);
+                            }
                         } else if step == "full" {
                             player::toggle_fullscreen(app);
                         } else if step == "dl" {

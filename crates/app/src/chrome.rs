@@ -100,7 +100,8 @@ unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> u32 {
             };
         }
     }
-    if unsafe { IsZoomed(hwnd) } != 0 {
+    // Maximized or full screen: no edges to resize by.
+    if unsafe { IsZoomed(hwnd) } != 0 || FULL.load(Ordering::Relaxed) {
         return HTCLIENT;
     }
     let e = (5. * k) as i32;
@@ -281,6 +282,11 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 shaped(&mut *(l as *mut RECT), w as u32, f32::from_bits(SHAPE.load(Ordering::Relaxed)));
                 return 1;
             }
+            // Picture in picture resized: back into its corner, whole on
+            // the screen (stretched past an edge, it hung off it).
+            WM_EXITSIZEMOVE if SHAPE.load(Ordering::Relaxed) != 0 => {
+                slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(|app| crate::pip::dropped(app)));
+            }
             // winit recomputes styles (maximize, focus): keep the frame's.
             WM_STYLECHANGING if w as i32 == GWL_STYLE && !FULL.load(Ordering::Relaxed) => {
                 let s = &mut *(l as *mut STYLESTRUCT);
@@ -453,6 +459,15 @@ pub fn place(x: i32, y: i32, w: i32, h: i32) {
     }
     // SAFETY: this window.
     unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+}
+
+/// As if the viewer resized the window to this rect (checks): placed, then
+/// the end of a resize told.
+pub fn resized_to(x: i32, y: i32, w: i32, h: i32) {
+    place(x, y, w, h);
+    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
+    // SAFETY: this window.
+    unsafe { SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0) };
 }
 
 /// The window's outer rect (left, top, width, height), px.
