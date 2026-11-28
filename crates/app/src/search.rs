@@ -97,6 +97,7 @@ pub fn load_facets(app: &Rc<App>) {
 }
 
 pub fn edited(app: &Rc<App>, text: &str) {
+    let _t = kinopub_core::trace::span("search::edited");
     let text = text.trim().to_string();
     let weak_app = Rc::downgrade(app);
     let f = filter(app);

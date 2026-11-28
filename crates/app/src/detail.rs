@@ -35,6 +35,7 @@ pub enum Want {
 }
 
 pub fn open(app: &Rc<App>, id: i64) {
+    let _t = kinopub_core::trace::span("detail::open");
     let Some(ui) = app.ui.upgrade() else { return };
     crate::player::stop_trailer(app);
     let generation = {
@@ -210,6 +211,7 @@ pub fn retry(app: &Rc<App>) {
 }
 
 fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
+    let _t = kinopub_core::trace::span("detail::show");
     let Some(ui) = app.ui.upgrade() else { return };
     if app.detail.borrow().generation != generation {
         return;
@@ -789,6 +791,7 @@ fn extras(app: &Rc<App>, generation: u64, item: &Item) {
 }
 
 fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directors: &str) {
+    let _t = kinopub_core::trace::span("detail::show_extras");
     let Some(ui) = app.ui.upgrade() else { return };
     if app.detail.borrow().generation != generation {
         return;
@@ -800,14 +803,26 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
         show_season(app, ui.get_season(), None);
     }
     // TMDB's recommendations kino.pub has, after its own similar ones.
+    // Looked up off the UI thread (the catalog, by IMDb number).
     if !e.similar.is_empty() {
-        let found = app.library.items_by_imdb(&e.similar);
-        let model = app.detail.borrow().similar.clone();
-        if let Some(model) = model {
-            let have: std::collections::HashSet<i32> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|c| c.id).collect();
-            let more: Vec<_> = found.iter().filter(|i| i.id != app.detail.borrow().id && !have.contains(&(i.id as i32))).map(|i| crate::home::card(i, false)).collect();
-            crate::home::fill(app, &model, more, false, crate::home::Target::Similar { generation });
-        }
+        let (lib, weak, wanted) = (app.library.clone(), app.ui.clone(), e.similar.clone());
+        std::thread::spawn(move || {
+            let found = lib.items_by_imdb(&wanted);
+            on_ui(&weak, move |_| {
+                with_app(|app| {
+                    if app.detail.borrow().generation != generation {
+                        return;
+                    }
+                    let model = app.detail.borrow().similar.clone();
+                    if let Some(model) = model {
+                        let have: std::collections::HashSet<i32> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|c| c.id).collect();
+                        let me = app.detail.borrow().id;
+                        let more: Vec<_> = found.iter().filter(|i| i.id != me && !have.contains(&(i.id as i32))).map(|i| crate::home::card(i, false)).collect();
+                        crate::home::fill(app, &model, more, false, crate::home::Target::Similar { generation });
+                    }
+                })
+            });
+        });
     }
     let pic = |url: &str, width: u32, put: Box<dyn Fn(&crate::AppWindow, slint::Image) + Send>| {
         let weak = app.ui.clone();
@@ -900,6 +915,7 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
 
 /// «Похожее»: kino.pub's similar titles, from the answer cache at once.
 fn similar(app: &Rc<App>, generation: u64, id: i64) {
+    let _t = kinopub_core::trace::span("detail::similar");
     let Some(ui) = app.ui.upgrade() else { return };
     let model = Rc::new(VecModel::<crate::Card>::default());
     ui.set_similar(ModelRc::from(model.clone()));
@@ -922,6 +938,7 @@ fn similar(app: &Rc<App>, generation: u64, id: i64) {
 }
 
 fn show_similar(app: &Rc<App>, generation: u64, items: Vec<Item>) {
+    let _t = kinopub_core::trace::span("detail::show_similar");
     let model = {
         let s = app.detail.borrow();
         if s.generation != generation {

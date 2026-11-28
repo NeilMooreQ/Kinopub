@@ -100,11 +100,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
     client.set_via(relay::via());
     timing("client");
-    let unclean = running_mark().exists();
+    // Checked (and rebuilt when damaged) after a run that did not end well,
+    // or when the last run's look found damage.
+    let damaged = data_dir().join("library.damaged");
+    let unclean = running_mark().exists() || damaged.exists();
     let _ = std::fs::create_dir_all(data_dir());
     let _ = std::fs::write(running_mark(), b"");
     let library = Arc::new(Library::open_checked(&data_dir().join("library.db"), unclean)?);
+    let _ = std::fs::remove_file(&damaged);
     timing("library");
+    // In the background, a while after the start: the IMDb index (once), and
+    // a look at the file (damage is mended at the next start).
+    {
+        let lib = library.clone();
+        let _ = std::thread::Builder::new().name("library check".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            lib.index_imdb();
+            std::thread::sleep(std::time::Duration::from_secs(40));
+            if !Library::check_file(&data_dir().join("library.db")) {
+                eprintln!("library: damaged; mended at the next start");
+                let _ = std::fs::write(data_dir().join("library.damaged"), b"");
+            }
+        });
+    }
     let ui = AppWindow::new()?;
     timing("window built");
     tray::install(start_hidden);
@@ -268,6 +286,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(id) = std::env::var("KINOPUB_OPEN").ok().and_then(|s| s.parse().ok()) {
             detail::open(&app, id);
         }
+        // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
+        // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `back`.
+        if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
+            let steps: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            for (i, step) in steps.into_iter().enumerate() {
+                slint::Timer::single_shot(std::time::Duration::from_secs(4 * (i as u64 + 1)), move || {
+                    kinopub_core::trace::note(&format!("-- {step}"), std::time::Duration::ZERO);
+                    with_app(|app| {
+                        let Some(ui) = app.ui.upgrade() else { return };
+                        if let Some(n) = step.strip_prefix("tab:").and_then(|n| n.parse().ok()) {
+                            home::pick_tab(app, n);
+                        } else if let Some(q) = step.strip_prefix("q:") {
+                            home::pick_tab(app, home::SEARCH);
+                            ui.set_query(q.into());
+                            search::edited(app, q);
+                        } else if step == "back" {
+                            detail::back(app);
+                        } else if let Ok(id) = step.parse() {
+                            detail::open(app, id);
+                        }
+                    });
+                });
+            }
+        }
     } else {
         login::start(&app);
     }
@@ -318,6 +360,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     shot_later(&ui);
+    // KINOPUB_TRACE: the UI thread's stalls over 50 ms.
+    if kinopub_core::trace::on() {
+        std::thread::spawn(|| loop {
+            let sent = std::time::Instant::now();
+            let (tx, rx) = std::sync::mpsc::channel();
+            if slint::invoke_from_event_loop(move || {
+                let _ = tx.send(());
+            })
+            .is_err()
+            {
+                return;
+            }
+            let _ = rx.recv();
+            let took = sent.elapsed();
+            if took >= std::time::Duration::from_millis(50) {
+                kinopub_core::trace::note("UI STALL", took);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        });
+    }
     timing("event loop");
     // libmpv once the window is up (not on the UI thread at the first trailer).
     slint::Timer::single_shot(std::time::Duration::from_millis(1500), player::warm_up);

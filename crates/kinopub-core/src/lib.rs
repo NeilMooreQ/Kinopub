@@ -13,6 +13,7 @@ pub mod model;
 pub mod release;
 pub mod store;
 pub mod sync;
+pub mod trace;
 
 pub use api::{Client, ContentType, Feed, Via};
 pub use auth::{DeviceCode, Poll, Token};

@@ -214,6 +214,7 @@ pub fn load(app: &Rc<App>) {
 }
 
 fn load_tab(app: &Rc<App>, tab: usize) {
+    let _t = kinopub_core::trace::span("home::load_tab");
     let Some(ui) = app.ui.upgrade() else { return };
     crate::nav::visit(app, crate::nav::Place::Tab(tab));
     ui.set_home_error("".into());
@@ -260,11 +261,14 @@ fn load_tab(app: &Rc<App>, tab: usize) {
                 lists.into_iter().map(|l| l.into_iter().filter(|i| !i.posters.wide.is_empty()).take(per).collect()).collect();
             (0..per).flat_map(|i| lists.iter().filter_map(move |l| l.get(i)).map(move |it| hero(it, i))).collect()
         };
-        let kept: Option<Vec<Vec<Item>>> = kinds.iter().map(|k| app.client.feed_cached(Feed::Hot, *k, 1).map(|p| p.items)).collect();
-        if let Some(lists) = kept {
-            show_heroes(app, tab, generation, pick(lists));
-        }
         worker(Box::new(move |client, weak| {
+            // The kept answers first (read and parsed here, not on the UI
+            // thread), then the fresh ones.
+            let kept: Option<Vec<Vec<Item>>> = kinds.iter().map(|k| client.feed_cached(Feed::Hot, *k, 1).map(|p| p.items)).collect();
+            if let Some(lists) = kept {
+                let heroes = pick(lists);
+                on_ui(&weak, move |_| with_app(|app| show_heroes(app, tab, generation, heroes)));
+            }
             let mut lists = vec![];
             for k in &kinds {
                 match client.feed(Feed::Hot, *k, 1) {
@@ -310,22 +314,32 @@ fn load_tab(app: &Rc<App>, tab: usize) {
             continue;
         }
         let local_first = matches!(source, Source::Watching);
-        let kept = fetch_cached(&app.client, source);
-        if local_first {
-            show_shelf(app, tab, generation, n, continue_cards(app, kept.as_deref().unwrap_or(&[])), false);
-        } else if let Some(items) = kept {
-            let cards: Vec<CardData> = items.iter().map(|i| card(i, wide)).collect();
-            show_shelf(app, tab, generation, n, cards, false);
-        }
-        worker(Box::new(move |client, weak| match fetch(client, source) {
-            Ok(items) => on_ui(&weak, move |_| {
-                with_app(|app| {
-                    let cards: Vec<CardData> =
-                        if local_first { continue_cards(app, &items) } else { items.iter().map(|i| card(i, wide)).collect() };
-                    show_shelf(app, tab, generation, n, cards, true)
-                })
-            }),
-            Err(e) => failed(&weak, tab, e),
+        worker(Box::new(move |client, weak| {
+            // The kept answer first (read and parsed here, not on the UI
+            // thread), then the fresh one.
+            let kept = fetch_cached(client, source);
+            if local_first || kept.is_some() {
+                on_ui(&weak, move |_| {
+                    with_app(|app| {
+                        let cards: Vec<CardData> = if local_first {
+                            continue_cards(app, kept.as_deref().unwrap_or(&[]))
+                        } else {
+                            kept.iter().flatten().map(|i| card(i, wide)).collect()
+                        };
+                        show_shelf(app, tab, generation, n, cards, false)
+                    })
+                });
+            }
+            match fetch(client, source) {
+                Ok(items) => on_ui(&weak, move |_| {
+                    with_app(|app| {
+                        let cards: Vec<CardData> =
+                            if local_first { continue_cards(app, &items) } else { items.iter().map(|i| card(i, wide)).collect() };
+                        show_shelf(app, tab, generation, n, cards, true)
+                    })
+                }),
+                Err(e) => failed(&weak, tab, e),
+            }
         }));
     }
     // Моё: from the library at once; kino.pub's bookmark folders after,
@@ -750,6 +764,7 @@ impl Target {
 /// and cleaner; asked once per title, kept in the library), kino.pub's where
 /// IMDb has none or the open databases are off in the settings.
 pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide: bool, target: Target) {
+    let _t = kinopub_core::trace::span("home::fill");
     let first = model.row_count();
     let width = if wide { 640 } else { 340 };
     let imdb = !wide && crate::settings::get().extras;
