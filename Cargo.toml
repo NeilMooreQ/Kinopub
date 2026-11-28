@@ -6,7 +6,7 @@ members = ["crates/kinopub-core", "crates/kp", "crates/app", "crates/setup"]
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-only"
-version = "0.6.2"
+version = "0.6.3"
 
 [workspace.dependencies]
 # Each pinned after a look at who published it and when (no release under
