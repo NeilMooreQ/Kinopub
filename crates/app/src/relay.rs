@@ -1,6 +1,7 @@
 //! The own relay (a hidden setting, Ctrl+Shift+K): the API through the
 //! household's server, which holds the kino.pub login, instead of kino.pub
-//! itself. The person is a nickname and a key the server knows. The video
+//! itself. A key the server knows (one for the household) and any name, only
+//! a label. The video
 //! still comes straight from kino.pub's CDN.
 use crate::{App, AppWindow, on_ui, settings};
 use kinopub_core::{Error, Via};
@@ -20,7 +21,7 @@ fn make(nick: &str, key: &str) -> Via {
 /// The relay from the settings, if on.
 pub fn via() -> Option<Via> {
     let s = settings::get();
-    (s.server_on && !s.server_nick.trim().is_empty() && !s.server_key.trim().is_empty()).then(|| make(&s.server_nick, &s.server_key))
+    (s.server_on && !s.server_key.trim().is_empty()).then(|| make(&s.server_nick, &s.server_key))
 }
 
 pub fn open(app: &Rc<App>) {
@@ -36,8 +37,8 @@ pub fn open(app: &Rc<App>) {
 /// Asks the server who this is (in the background).
 pub fn check(app: &Rc<App>, nick: &str, key: &str) {
     let Some(ui) = app.ui.upgrade() else { return };
-    if nick.trim().is_empty() || key.trim().is_empty() {
-        ui.set_relay_status("Введите никнейм и ключ".into());
+    if key.trim().is_empty() {
+        ui.set_relay_status("Введите ключ".into());
         return;
     }
     ui.set_relay_status("Проверяем…".into());

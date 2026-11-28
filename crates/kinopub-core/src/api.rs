@@ -84,6 +84,12 @@ pub struct Via {
     pub key: String,
 }
 
+/// The name for the relay's header: percent-encoded (headers are ASCII;
+/// «Лина» must arrive whole).
+fn nick_header(nick: &str) -> String {
+    nick.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_. ".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 /// Where a request goes: kino.pub with the access token, or the relay.
 enum To {
     Kinopub(String),
@@ -101,7 +107,7 @@ impl To {
     fn sign<B>(&self, req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
         match self {
             To::Kinopub(t) => req.header("Authorization", format!("Bearer {t}")),
-            To::Relay(v) => req.header("X-Nick", &v.nick).header("X-Key", &v.key),
+            To::Relay(v) => req.header("X-Nick", nick_header(&v.nick)).header("X-Key", &v.key),
         }
     }
 }
@@ -160,7 +166,7 @@ impl Client {
         let mut resp = self
             .agent
             .get(format!("{}/ping", via.base))
-            .header("X-Nick", &via.nick)
+            .header("X-Nick", nick_header(&via.nick))
             .header("X-Key", &via.key)
             .call()
             .map_err(|e| Error::Network(e.to_string()))?;
@@ -477,6 +483,12 @@ fn short(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_go_as_ascii() {
+        assert_eq!(super::nick_header("Mom 2"), "Mom 2");
+        assert_eq!(super::nick_header("Ли+"), "%D0%9B%D0%B8%2B");
+    }
 
     #[test]
     fn kinds_round_trip() {

@@ -213,6 +213,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         login::start(&app);
     }
+    // KINOPUB_FULL=1: full screen after 4 s; =back: and out of it after 8 s
+    // (checks).
+    if let Ok(v) = std::env::var("KINOPUB_FULL") {
+        slint::Timer::single_shot(std::time::Duration::from_secs(4), || with_app(player::toggle_fullscreen));
+        if v == "back" {
+            slint::Timer::single_shot(std::time::Duration::from_secs(8), || with_app(player::toggle_fullscreen));
+        }
+    }
     // KINOPUB_SIZE=<w>x<h>: the window's size, logical px (checks).
     if let Some((w, h)) = std::env::var("KINOPUB_SIZE").ok().and_then(|v| {
         let (w, h) = v.split_once('x')?;

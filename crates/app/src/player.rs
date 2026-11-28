@@ -1228,11 +1228,7 @@ pub fn toggle_fullscreen(app: &Rc<App>) {
     if let Some(ui) = app.ui.upgrade() {
         let on = !ui.get_player_fullscreen();
         crate::chrome::set_bare(on);
-        crate::chrome::set_full(on);
-        ui.window().set_fullscreen(on);
-        if on {
-            crate::chrome::strip_frame();
-        }
+        crate::chrome::full_screen(on);
         ui.set_player_fullscreen(on);
     }
 }
@@ -1256,8 +1252,7 @@ pub fn close(app: &Rc<App>) {
     if let Some(ui) = app.ui.upgrade() {
         if ui.get_player_fullscreen() {
             crate::chrome::set_bare(false);
-            crate::chrome::set_full(false);
-            ui.window().set_fullscreen(false);
+            crate::chrome::full_screen(false);
             ui.set_player_fullscreen(false);
         }
         ui.set_screen(2);

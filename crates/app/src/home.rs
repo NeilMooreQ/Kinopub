@@ -189,6 +189,11 @@ pub fn load(app: &Rc<App>) {
     if let Some(ui) = app.ui.upgrade() {
         ui.set_screen(1);
         ui.set_tab(tab as i32);
+        // Through the own relay: the person's nickname, not the account's.
+        if let Some(via) = app.client.via() {
+            ui.set_user(if via.nick.is_empty() { "Kinopub".into() } else { via.nick.as_str().into() });
+            return load_tab(app, tab);
+        }
         if let Some(u) = app.client.user_cached() {
             ui.set_user(u.username.into());
         }

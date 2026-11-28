@@ -1,5 +1,5 @@
 // The hidden «Мой сервер» sheet (Ctrl+Shift+K): the API through the
-// household's relay, by nickname and key.
+// household's relay: a key, and any name as a label.
 import { Theme } from "theme.slint";
 import { Pill } from "parts.slint";
 import { Toggle, Row, Group } from "settings.slint";
@@ -97,15 +97,16 @@ export component RelaySheet inherits Rectangle {
                     }
                 }
                 Row {
-                    title: "Никнейм";
+                    title: "Имя";
+                    sub: "Любое — так вас подпишет приложение.";
                     Field {
                         text <=> root.nick;
-                        placeholder: "Neil";
+                        placeholder: "Lina";
                     }
                 }
                 Row {
                     title: "Ключ";
-                    sub: "Его выдаёт владелец сервера.";
+                    sub: "Один на всю семью, его выдаёт владелец сервера.";
                     last: true;
                     Field {
                         text <=> root.key;

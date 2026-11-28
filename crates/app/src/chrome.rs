@@ -127,6 +127,10 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // Maximized: exactly the monitor's usable part (the frame Windows
             // hangs off the screen is per monitor DPI; this needs no maths).
             WM_NCCALCSIZE if w != 0 => {
+                // Full screen: the whole window is client (the monitor).
+                if FULL.load(Ordering::Relaxed) {
+                    return 0;
+                }
                 if IsZoomed(hwnd) != 0 {
                     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
                     let p = &mut *(l as *mut NCCALCSIZE_PARAMS);
@@ -287,17 +291,45 @@ pub fn centre() {
     }
 }
 
-/// Full screen: no caption or frame styles at all (a plain popup over the
-/// whole monitor, as Windows' own full screen apps).
-pub fn strip_frame() {
+/// The window's style and place before full screen.
+static SAVED: std::sync::Mutex<Option<(isize, WINDOWPLACEMENT)>> = std::sync::Mutex::new(None);
+
+/// Real full screen (as a browser's): a popup over the whole monitor,
+/// taskbar included, whatever the window was (a maximized one kept to the
+/// usable part before); back, the window returns as and where it was.
+pub fn full_screen(on: bool) {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
     let h = HWND_.load(Ordering::Relaxed) as HWND;
-    if h.is_null() || !FULL.load(Ordering::Relaxed) {
+    if h.is_null() {
         return;
     }
+    // SAFETY: this window's own style and placement.
     unsafe {
-        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
-        SetWindowLongPtrW(h, GWL_STYLE, ((style & !FRAME_STYLE) | WS_POPUP) as isize);
-        SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if on {
+            if FULL.load(Ordering::Relaxed) && SAVED.lock().unwrap().is_some() {
+                return;
+            }
+            let style = GetWindowLongPtrW(h, GWL_STYLE);
+            let mut place: WINDOWPLACEMENT = std::mem::zeroed();
+            place.length = size_of::<WINDOWPLACEMENT>() as u32;
+            GetWindowPlacement(h, &mut place);
+            *SAVED.lock().unwrap() = Some((style, place));
+            set_full(true);
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+                return;
+            }
+            let m = info.rcMonitor;
+            SetWindowLongPtrW(h, GWL_STYLE, ((style as u32 & !(FRAME_STYLE | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE) as isize);
+            SetWindowPos(h, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        } else {
+            set_full(false);
+            let Some((style, place)) = SAVED.lock().unwrap().take() else { return };
+            SetWindowLongPtrW(h, GWL_STYLE, style);
+            SetWindowPlacement(h, &place);
+            SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        }
     }
 }
 
