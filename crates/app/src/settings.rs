@@ -169,17 +169,14 @@ pub fn preload_dir(app: &Rc<App>, dir: &str) {
 /// The answers, the posters and the read-ahead removed (the library and
 /// what is the viewer's own stay).
 pub fn clear_caches(app: &Rc<App>) {
-    let size = |d: &std::path::Path| -> u64 {
-        std::fs::read_dir(d).map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
-    };
-    let dirs = [crate::data_dir().join("api"), crate::data_dir().join("images"), PathBuf::from(get().preload_dir)];
+    let dirs = [crate::data_dir().join("api"), crate::data_dir().join("images"), PathBuf::from(get().preload_dir), crate::downloads::dir()];
     let mut freed = 0;
     for d in &dirs {
-        freed += size(d);
         if let Ok(rd) = std::fs::read_dir(d) {
             for e in rd.flatten() {
-                if e.path().is_file() {
-                    let _ = std::fs::remove_file(e.path());
+                let size = e.metadata().map_or(0, |m| m.len());
+                if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
+                    freed += size;
                 }
             }
         }

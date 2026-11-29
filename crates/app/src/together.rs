@@ -61,6 +61,8 @@ struct State {
 
 thread_local! {
     static ST: RefCell<State> = RefCell::new(State::default());
+    /// Ten times a second while in a room: the pointer over its page.
+    static POINTER: slint::Timer = slint::Timer::default();
 }
 
 fn local_ms() -> i64 {
@@ -515,6 +517,14 @@ fn enter(app: &Rc<App>, room: i64) {
         s.items.clear();
         s.pointers.clear();
     });
+    POINTER.with(|t| {
+        if room == 0 {
+            t.stop();
+        } else if !t.running() {
+            let a = app.clone();
+            t.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || send_pointer(&a));
+        }
+    });
     if let Some(ui) = app.ui.upgrade() {
         let g = ui.global::<Together>();
         g.set_room(room as i32);
@@ -670,10 +680,7 @@ pub fn wire(ui: &crate::AppWindow, app: &Rc<App>) {
             }
         }
     });
-    // Timers for the life of the app.
-    let pointer = Box::leak(Box::new(slint::Timer::default()));
-    let a = app.clone();
-    pointer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || send_pointer(&a));
+    // For the life of the app (notes end outside a room too).
     let second = Box::leak(Box::new(slint::Timer::default()));
     let a = app.clone();
     second.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || upkeep(&a));

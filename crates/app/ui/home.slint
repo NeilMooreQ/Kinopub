@@ -157,6 +157,8 @@ component ShelfRow inherits Rectangle {
 /// The banner: titles taking turns, art behind (or the trailer, which mpv
 /// draws under the UI: the art steps aside), what it is at the bottom left.
 component HeroBanner inherits Rectangle {
+    /// The page shows (under a title or the player the banner rests).
+    in property <bool> live: true;
     in property <[Hero]> heroes;
     in-out property <int> current;
     /// The trailer plays here (and shows: the page is at its top).
@@ -406,7 +408,7 @@ component HeroBanner inherits Rectangle {
         // Turns every 9 s; a trailer plays to its end first.
         Timer {
             interval: 9s;
-            running: root.heroes.length > 1 && !root.trailer;
+            running: root.live && root.heroes.length > 1 && !root.trailer;
             triggered => { root.current = mod(root.current + 1, root.heroes.length); }
         }
     }
@@ -733,6 +735,8 @@ component SearchView inherits Rectangle {
 /// The app's pages under one bar: Главная, Фильмы, Сериалы, Закладки (a
 /// banner, then shelves) and Поиск.
 export component HomePage inherits Rectangle {
+    /// On screen (not kept under a title's page or the player).
+    in property <bool> live: true;
     in property <[Hero]> heroes;
     in property <[Shelf]> shelves;
     in property <string> user;
@@ -818,6 +822,7 @@ export component HomePage inherits Rectangle {
                 // No banner (bookmarks): room for the bar.
                 if root.heroes.length == 0: Rectangle { height: 86px; }
                 if root.heroes.length > 0: HeroBanner {
+                    live: root.live && root.tab < 5;
                     height: root.hero-height;
                     trailer: root.trailer-shown;
                     video: root.video;

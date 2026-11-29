@@ -404,7 +404,7 @@ export component PlayerPage inherits Rectangle {
     }
     Timer {
         interval: 1s;
-        running: true;
+        running: root.idle < 3;
         triggered => { root.idle += 1; }
     }
     // A press held on the picture: twice as fast until let go.

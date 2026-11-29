@@ -187,6 +187,7 @@ fn fetch(app: &Rc<App>, generation: u64, id: i64) {
 
 pub fn back(app: &Rc<App>) {
     app.detail.borrow_mut().generation += 1;
+    app.detail.borrow().downloads.stop();
     let Some(ui) = app.ui.upgrade() else { return };
     if ui.get_detail_leaving() {
         return;

@@ -40,8 +40,8 @@ pub struct State {
     /// then the texture to drop (a new video starts black, not with the
     /// old one's last frame).
     still_key: RefCell<Option<String>>,
-    /// The stream tried now: 0 the voice's own (hls), 1 the master with
-    /// every voice (hls4), 2 the plain file (http). Some titles' own
+    /// The stream tried now: 0 the master with every voice (hls4), 1 the
+    /// voice's own (hls), 2 the plain file (http), 9 the saved file. Some titles' own
     /// streams answer 403 while the others play (as on the site).
     fallback: Cell<u8>,
     clear_frame: Cell<bool>,
@@ -979,6 +979,7 @@ fn event(app: &Rc<App>, ev: Ev) {
         // Not opened: the next kind of stream, then the error.
         Ev::Failed => {
             if !fall_back(app) {
+                WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
                 switch_reset(app);
                 show_error(&ui, "поток не открылся");
             }
@@ -1053,9 +1054,8 @@ fn fall_back(app: &Rc<App>) -> bool {
     true
 }
 
-/// Every voice of the stream as a track (from the full master's audio
-/// playlists of this quality), so a voice switches at once. On a slow
-/// thread: each voice's playlist is a request.
+/// The voices that are tracks of the stream playing (the full master and
+/// the plain file carry every voice), so such a voice switches at once.
 fn join_voices(app: &Rc<App>) {
     app.player.voice_tracks.borrow_mut().clear();
     let level = app.player.fallback.get();
@@ -1411,6 +1411,7 @@ pub fn close(app: &Rc<App>) {
         ui.window().request_redraw();
     }
     app.player.pending.borrow_mut().take();
+    WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
     send(|mpv| {
         let _ = mpv.command(&["stop"]);
     });
@@ -1730,6 +1731,7 @@ fn next_card(app: &Rc<App>, missed: bool) {
 pub fn stop_trailer(app: &Rc<App>) {
     app.player.trailer_wait.stop();
     if app.player.trailer.replace(false) {
+        WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
         send(|mpv| {
             let _ = mpv.command(&["stop"]);
         });

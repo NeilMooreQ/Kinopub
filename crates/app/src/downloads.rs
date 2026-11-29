@@ -127,7 +127,7 @@ static PENDING: Mutex<Option<HashSet<Key>>> = Mutex::new(None);
 /// Downloading now (not evicted for room).
 static ACTIVE: Mutex<Option<Key>> = Mutex::new(None);
 
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     Path::new(&crate::settings::get().preload_dir).join("videos")
 }
 

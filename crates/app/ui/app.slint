@@ -350,6 +350,7 @@ export component AppWindow inherits Window {
         }
         if root.screen >= 1: HomePage {
             visible: root.screen == 1 || root.home-peek || root.detail-leaving;
+            live: root.screen == 1;
             heroes: root.heroes;
             shelves: root.shelves;
             user: root.user;

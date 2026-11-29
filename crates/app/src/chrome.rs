@@ -466,6 +466,9 @@ pub fn place(x: i32, y: i32, w: i32, h: i32) {
 pub fn resized_to(x: i32, y: i32, w: i32, h: i32) {
     place(x, y, w, h);
     let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() {
+        return;
+    }
     // SAFETY: this window.
     unsafe { SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0) };
 }
