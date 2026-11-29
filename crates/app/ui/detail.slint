@@ -74,6 +74,16 @@ export struct Fact {
     value: string,
 }
 
+/// A menu's sheet: dark, with a hairline and a shadow.
+component Sheet inherits Rectangle {
+    border-radius: 12px;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.hairline;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: Theme.menu-shadow;
+}
+
 /// An episode: the still on top, «СЕРИЯ 3», its name and length below, all
 /// in one card.
 /// A row of a small menu (the episode's): a label, hover highlight.
@@ -265,14 +275,7 @@ component EpisodeCard inherits Rectangle {
         y: root.menu-y;
         width: 250px;
         height: ml.preferred-height;
-        Rectangle {
-            border-radius: 12px;
-            background: Theme.menu;
-            border-width: 1px;
-            border-color: Theme.hairline;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: Theme.menu-shadow;
-        }
+        Sheet { }
         ml := VerticalLayout {
             padding: 6px;
             spacing: 2px;
@@ -396,6 +399,53 @@ component Heading inherits Text {
     color: Theme.text;
     font-size: Theme.size-shelf;
     font-weight: 700;
+}
+
+/// Someone of the cast or the crew: a round photo (or initials), the name,
+/// the role.
+component PersonCard inherits VerticalLayout {
+    in property <Person> person;
+    width: 104px;
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 92px;
+            height: 92px;
+            border-radius: self.height / 2;
+            clip: true;
+            background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
+            Text {
+                text: root.person.initials;
+                color: Theme.card-title;
+                font-size: 28px;
+                font-weight: 600;
+            }
+            Image {
+                source: root.person.photo;
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+                opacity: root.person.has-photo ? 1 : 0;
+                animate opacity { duration: 300ms; }
+            }
+        }
+    }
+    Text {
+        text: root.person.name;
+        color: Theme.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        text: root.person.role;
+        color: Theme.muted;
+        font-size: 11px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
 }
 
 export component DetailPage inherits Rectangle {
@@ -676,14 +726,7 @@ export component DetailPage inherits Rectangle {
                                     y: parent.height + 6px;
                                     width: 270px;
                                     height: ml2.preferred-height;
-                                    Rectangle {
-                                        border-radius: 12px;
-                                        background: Theme.menu;
-                                        border-width: 1px;
-                                        border-color: Theme.hairline;
-                                        drop-shadow-blur: 24px;
-                                        drop-shadow-color: Theme.menu-shadow;
-                                    }
+                                    Sheet { }
                                     ml2 := VerticalLayout {
                                         padding: 6px;
                                         spacing: 2px;
@@ -900,49 +943,7 @@ export component DetailPage inherits Rectangle {
                         gap: 22px;
                         height: 92px + 50px;
                         arrow-y: 46px - 20px;
-                        for p in root.people: VerticalLayout {
-                            width: 104px;
-                            spacing: 6px;
-                            HorizontalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 92px;
-                                    height: 92px;
-                                    border-radius: self.height / 2;
-                                    clip: true;
-                                    background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
-                                    Text {
-                                        text: p.initials;
-                                        color: Theme.card-title;
-                                        font-size: 28px;
-                                        font-weight: 600;
-                                    }
-                                    Image {
-                                        source: p.photo;
-                                        width: parent.width;
-                                        height: parent.height;
-                                        image-fit: cover;
-                                        opacity: p.has-photo ? 1 : 0;
-                                        animate opacity { duration: 300ms; }
-                                    }
-                                }
-                            }
-                            Text {
-                                text: p.name;
-                                color: Theme.text;
-                                font-size: 12px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: p.role;
-                                color: Theme.muted;
-                                font-size: 11px;
-                                horizontal-alignment: center;
-                                overflow: elide;
-                            }
-                        }
+                        for p in root.people: PersonCard { person: p; }
                     }
                 }
                 // «О фильме»: a card.

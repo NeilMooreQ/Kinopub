@@ -19,7 +19,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
         detail::open(app, id);
     }
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
-    // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `back`;
+    // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `scroll:<px>`, `back`;
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>`
     // (picked from the player's menu), `pip`, `full`, `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
@@ -37,6 +37,13 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         home::pick_tab(app, home::SEARCH);
                         ui.set_query(q.into());
                         search::edited(app, q);
+                    } else if let Some(px) = step.strip_prefix("scroll:").and_then(|n| n.parse::<f32>().ok()) {
+                        // `scroll:<px>`: the page shown, that far down.
+                        if ui.get_screen() == 2 {
+                            ui.set_detail_scroll(-px);
+                        } else {
+                            ui.set_home_scroll(-px);
+                        }
                     } else if step == "back" {
                         detail::back(app);
                     } else if step == "play" {
