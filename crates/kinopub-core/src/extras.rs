@@ -312,6 +312,18 @@ fn pick(list: &Value, lang: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `f` for each of `items`, six at a time, answers in the items' order.
+fn side_by_side<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let mut out = Vec::with_capacity(items.len());
+    for group in items.chunks(6) {
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = group.iter().map(|t| s.spawn(|| f(t))).collect();
+            out.extend(jobs.into_iter().filter_map(|j| j.join().ok()));
+        });
+    }
+    out
+}
+
 fn tmdb(agent: &ureq::Agent, token: &str, imdb: &str, series: bool, e: &mut Extras) {
     let Some(found) = tmdb_get(agent, token, &format!("find/{imdb}"), &[("external_source", "imdb_id")]) else { return };
     let first = |k: &str| found[k].as_array().and_then(|a| a.first()).and_then(|t| t["id"].as_i64());
@@ -374,8 +386,9 @@ fn tmdb(agent: &ureq::Agent, token: &str, imdb: &str, series: bool, e: &mut Extr
             });
         }
         let seasons: Vec<i64> = d["seasons"].as_array().into_iter().flatten().filter_map(|s| s["season_number"].as_i64()).filter(|n| *n > 0).take(40).collect();
-        for s in seasons {
-            let Some(sv) = tmdb_get(agent, token, &format!("tv/{id}/season/{s}"), &[("language", "ru-RU")]) else { continue };
+        let answers = side_by_side(&seasons, |s| tmdb_get(agent, token, &format!("tv/{id}/season/{s}"), &[("language", "ru-RU")]));
+        for (s, sv) in seasons.into_iter().zip(answers) {
+            let Some(sv) = sv else { continue };
             for ep in sv["episodes"].as_array().into_iter().flatten() {
                 e.episodes.push(EpisodeInfo {
                     season: s as i32,
@@ -389,14 +402,15 @@ fn tmdb(agent: &ureq::Agent, token: &str, imdb: &str, series: bool, e: &mut Extr
         }
     }
     // Recommendations by IMDb number (to be found in kino.pub's catalog).
-    for r in d["recommendations"]["results"].as_array().into_iter().flatten().take(12) {
-        let (Some(rid), rkind) = (r["id"].as_i64(), r["media_type"].as_str().unwrap_or(kind)) else { continue };
-        if let Some(ids) = tmdb_get(agent, token, &format!("{rkind}/{rid}/external_ids"), &[])
-            && let Some(n) = ids["imdb_id"].as_str().and_then(|s| s.strip_prefix("tt")).and_then(|s| s.parse().ok())
-        {
-            e.similar.push(n);
-        }
-    }
+    let recs: Vec<(i64, String)> = d["recommendations"]["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(12)
+        .filter_map(|r| Some((r["id"].as_i64()?, r["media_type"].as_str().unwrap_or(kind).to_string())))
+        .collect();
+    let ids = side_by_side(&recs, |(rid, rkind)| tmdb_get(agent, token, &format!("{rkind}/{rid}/external_ids"), &[]));
+    e.similar.extend(ids.into_iter().flatten().filter_map(|v| v["imdb_id"].as_str().and_then(|s| s.strip_prefix("tt")).and_then(|s| s.parse::<i64>().ok())));
 }
 
 /// A TMDB episode name that says nothing («Эпизод 3», «Episode 3»).
@@ -408,6 +422,12 @@ pub fn plain_episode_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_by_side_keeps_the_order() {
+        let items: Vec<u32> = (0..20).collect();
+        assert_eq!(side_by_side(&items, |n| n * 2), items.iter().map(|n| n * 2).collect::<Vec<_>>());
+    }
 
     #[test]
     fn imdb_numbers() {

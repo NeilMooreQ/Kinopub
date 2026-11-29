@@ -74,6 +74,21 @@ struct Job {
 pub struct Loader {
     tx: Sender<Job>,
     memory: Arc<Mutex<Memory>>,
+    /// The window's scale ×100 (see `fit`).
+    scale: Arc<std::sync::atomic::AtomicU32>,
+}
+
+/// The widths asked for are for a screen at 200 % (a card twice its size
+/// in pixels). On a screen at 100 % that is four times the memory for
+/// nothing: cards' pictures (not the banners, as wide as the window) are
+/// decoded for the scale there is, a little over for the card grown under
+/// the pointer, in steps of 20 px.
+fn fit(width: u32, scale: u32) -> u32 {
+    if width > 1000 || scale >= 200 {
+        return width;
+    }
+    let w = (width * scale.max(100) * 11).div_ceil(2000);
+    w.div_ceil(20) * 20
 }
 
 impl Loader {
@@ -96,7 +111,12 @@ impl Loader {
             let (rx, dir, agent, memory) = (rx.clone(), dir.clone(), agent.clone(), memory.clone());
             std::thread::spawn(move || work(&rx, &dir, &agent, &memory));
         }
-        Self { tx, memory }
+        Self { tx, memory, scale: Arc::new(std::sync::atomic::AtomicU32::new(200)) }
+    }
+
+    /// The window's scale (1.0 at 100 %), as it becomes known or changes.
+    pub fn set_scale(&self, scale: f32) {
+        self.scale.store((scale * 100.).round() as u32, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Loads `url` at most `width` px wide and calls `done` (on a worker:
@@ -105,6 +125,7 @@ impl Loader {
         if url.is_empty() {
             return;
         }
+        let width = fit(width, self.scale.load(std::sync::atomic::Ordering::Relaxed));
         // Decoded before: no worker, no disk.
         let hit = self.memory.lock().unwrap().get(&(url.to_string(), width));
         if let Some(px) = hit {
@@ -164,8 +185,9 @@ fn trim(dir: &Path, max: u64, to: u64) {
 fn fetch(url: &str, dir: &std::path::Path, agent: &ureq::Agent) -> Result<Vec<u8>, String> {
     let path = dir.join(format!("{:016x}", fnv(url)));
     if let Ok(b) = std::fs::read(&path) {
-        // Used now: the trim keeps it.
-        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+        // Used now: the trim keeps it (marked once a day, not every read).
+        let old = std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > Duration::from_secs(24 * 3600)));
+        if old && let Ok(f) = std::fs::File::options().write(true).open(&path) {
             let _ = f.set_modified(SystemTime::now());
         }
         return Ok(b);
@@ -188,7 +210,7 @@ fn decode(bytes: &[u8], width: u32) -> Result<Pixels, String> {
     } else {
         img
     };
-    let rgba = img.to_rgba8();
+    let rgba = img.into_rgba8();
     Ok(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
 }
 
@@ -204,6 +226,17 @@ fn fnv(s: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_pictures_follow_the_screens_scale() {
+        // 200 %: as asked. 100 %: half and a little, in steps of 20.
+        assert_eq!(fit(340, 200), 340);
+        assert_eq!(fit(340, 100), 200);
+        assert_eq!(fit(640, 100), 360);
+        assert_eq!(fit(340, 150), 300);
+        // A banner is as wide as the window whatever the scale.
+        assert_eq!(fit(1920, 100), 1920);
+    }
 
     #[test]
     fn memory_drops_the_least_recent() {

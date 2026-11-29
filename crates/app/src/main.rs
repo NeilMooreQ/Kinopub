@@ -135,6 +135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     extras::set_client(client.clone());
     let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    // Pictures for this screen's scale (the window's own once it is up).
+    app.images.set_scale(chrome::system_scale());
     {
         let app = app.clone();
         ui.on_login_retry(move || login::start(&app));
@@ -388,6 +390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && chrome::install(ui.window())
             {
                 timer.stop();
+                with_app(|app| app.images.set_scale(chrome::system_scale().max(ui.window().scale_factor())));
                 // In the middle of the screen (unless a check placed it).
                 if std::env::var_os("KINOPUB_SIZE").is_none() {
                     chrome::centre();

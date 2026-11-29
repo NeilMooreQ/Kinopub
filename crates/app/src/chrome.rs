@@ -461,6 +461,12 @@ pub fn place(x: i32, y: i32, w: i32, h: i32) {
     unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
 }
 
+/// The main screen's scale (1.0 at 100 %): known before the window is up.
+pub fn system_scale() -> f32 {
+    // SAFETY: no arguments, no pointers.
+    unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96. }
+}
+
 /// As if the viewer resized the window to this rect (checks): placed, then
 /// the end of a resize told.
 pub fn resized_to(x: i32, y: i32, w: i32, h: i32) {

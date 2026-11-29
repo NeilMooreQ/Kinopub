@@ -438,9 +438,10 @@ fn mark_downloads(app: &Rc<App>) -> bool {
     let s = app.detail.borrow();
     let (Some(item), Some(model)) = (s.item.as_ref(), s.episodes.as_ref()) else { return false };
     let mut busy = false;
-    for i in 0..model.row_count() {
-        let Some(mut row) = model.row_data(i) else { continue };
-        let (dl, p) = crate::downloads::state_of(&format!("{}-{}-{}-", item.id, row.season, row.number)).code();
+    let rows: Vec<_> = (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
+    let states = crate::downloads::states_of(&rows.iter().map(|r| format!("{}-{}-{}-", item.id, r.season, r.number)).collect::<Vec<_>>());
+    for (i, (mut row, state)) in rows.into_iter().zip(states).enumerate() {
+        let (dl, p) = state.code();
         busy |= dl == 1 || dl == 2;
         if row.dl != dl || (row.dl_progress - p).abs() > 0.005 {
             row.dl = dl;

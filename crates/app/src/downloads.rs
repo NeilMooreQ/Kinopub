@@ -60,9 +60,9 @@ impl Dl {
 
 /// The saved videos' names, read again at most every two seconds (each
 /// episode card asks).
-static SAVED: Mutex<Option<(std::time::Instant, Vec<String>)>> = Mutex::new(None);
+static SAVED: Mutex<Option<(std::time::Instant, std::sync::Arc<Vec<String>>)>> = Mutex::new(None);
 
-fn saved_names() -> Vec<String> {
+fn saved_names() -> std::sync::Arc<Vec<String>> {
     let mut s = SAVED.lock().unwrap();
     if let Some((at, names)) = s.as_ref()
         && at.elapsed() < Duration::from_secs(2)
@@ -77,16 +77,20 @@ fn saved_names() -> Vec<String> {
         .filter(|p| p.extension().is_some_and(|x| x == "ts"))
         .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
         .collect();
+    let names = std::sync::Arc::new(names);
     *s = Some((std::time::Instant::now(), names.clone()));
     names
 }
 
-/// A video's state by its key's start («82354-1-2-»: title, season, episode).
-pub fn state_of(prefix: &str) -> Dl {
+/// The videos' states by their keys' starts («82354-1-2-»: title, season,
+/// episode), for a season's episodes at once (one look at what downloads,
+/// waits and is saved for all of them).
+pub fn states_of(prefixes: &[String]) -> Vec<Dl> {
     let active = ACTIVE.lock().unwrap().clone();
     let progress = active.as_deref().and_then(|a| PROGRESS.lock().unwrap().as_ref().and_then(|p| p.get(a).copied()));
     let pending: Vec<Key> = PENDING.lock().unwrap().iter().flatten().cloned().collect();
-    state_in(prefix, active.as_deref(), progress, &pending, &saved_names())
+    let saved = saved_names();
+    prefixes.iter().map(|p| state_in(p, active.as_deref(), progress, &pending, &saved)).collect()
 }
 
 fn state_in(prefix: &str, active: Option<&str>, progress: Option<(usize, usize)>, pending: &[Key], saved: &[String]) -> Dl {
@@ -248,13 +252,18 @@ fn download(agent: &ureq::Agent, job: &Job) -> Result<(), String> {
     let mut out = std::fs::File::options().create(true).write(true).truncate(false).open(&part).map_err(|e| e.to_string())?;
     out.set_len(bytes_done).map_err(|e| e.to_string())?;
     std::io::Seek::seek(&mut out, std::io::SeekFrom::End(0)).map_err(|e| e.to_string())?;
+    let mut checked = None;
     while done < segs.len() {
         if !job.forced && !crate::settings::get().preload {
             return Ok(());
         }
         PROGRESS.lock().unwrap().get_or_insert_with(Default::default).insert(job.key.clone(), (done, segs.len()));
-        if !room() {
-            return Err("no room left (the settings' size)".into());
+        // The folder's size: looked at every half a minute, not a segment.
+        if checked.is_none_or(|t: std::time::Instant| t.elapsed() > Duration::from_secs(30)) {
+            if !room() {
+                return Err("no room left (the settings' size)".into());
+            }
+            checked = Some(std::time::Instant::now());
         }
         let mut tries = 0;
         let bytes = loop {
