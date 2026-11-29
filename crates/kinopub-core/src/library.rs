@@ -337,6 +337,12 @@ impl Library {
         serde_json::from_str(&json).ok()
     }
 
+    /// A title's IMDb number from its card (0: none), without reading the
+    /// whole card.
+    pub fn imdb_of(&self, id: i64) -> i64 {
+        self.reader().query_row("SELECT CAST(json_extract(json, '$.imdb') AS INTEGER) FROM items WHERE id = ?1", params![id], |r| r.get::<_, Option<i64>>(0)).ok().flatten().unwrap_or(0)
+    }
+
     /// Titles by words of their name (or their people's), each word as a
     /// prefix: «дом дра» finds «Дом дракона». Popular first.
     pub fn search(&self, text: &str, limit: usize) -> Vec<Item> {
@@ -1090,6 +1096,7 @@ mod tests {
         assert_eq!(lib.put_items(&[entry(1, "Дом", "movie", 10), entry(2, "Сад 2", "movie", 21)]).unwrap(), 1);
         assert_eq!(lib.changes_since(top, 10).len(), 1);
         assert_eq!(lib.item(2).unwrap().title, "Сад 2");
+        assert_eq!(lib.imdb_of(2), 0);
     }
 
     #[test]

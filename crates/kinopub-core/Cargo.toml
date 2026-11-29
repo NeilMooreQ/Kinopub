@@ -10,8 +10,11 @@ version.workspace = true
 ureq.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-windows-sys.workspace = true
 rusqlite.workspace = true
+
+# The token in Windows' credential store (elsewhere: the caller's own store).
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [lints]
 workspace = true
