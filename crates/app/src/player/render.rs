@@ -20,15 +20,15 @@ pub fn attach(ui: &AppWindow) {
                 let Some(ui) = weak.upgrade() else { return };
                 let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
                 keep_and_clear(app, &ui);
-                if ui.get_screen() != 3 && !app.player.trailer.get() {
+                if ui.get_screen() != 3 && !app.player.trailers.trailer.get() {
                     return;
                 }
-                let mut gl = app.player.gl.borrow_mut();
+                let mut gl = app.player.draw.gl.borrow_mut();
                 if gl.is_none() {
                     *gl = crate::gl::Gl::load(get_proc_address);
                 }
                 let Some(gl) = gl.as_ref() else { return };
-                let mut render = app.player.render.borrow_mut();
+                let mut render = app.player.draw.render.borrow_mut();
                 if render.is_none()
                     && let Ok(mpv) = mpv_get()
                 {
@@ -41,12 +41,12 @@ pub fn attach(ui: &AppWindow) {
                     }
                 }
                 let Some(r) = render.as_ref() else { return };
-                if let Some(url) = app.player.pending.borrow_mut().take() {
+                if let Some(url) = app.player.draw.pending.borrow_mut().take() {
                     load(url);
                 }
                 // The texture as big as where the video shows, in pixels.
                 let (w, h) = video_size(&ui, app);
-                let mut frame = app.player.frame.borrow_mut();
+                let mut frame = app.player.draw.frame.borrow_mut();
                 let new = frame.as_ref().is_none_or(|f| f.w != w || f.h != h);
                 if new {
                     if let Some(f) = frame.take() {
@@ -61,21 +61,21 @@ pub fn attach(ui: &AppWindow) {
                     crate::gl::around(gl, || r.draw(f.fbo, w as i32, h as i32));
                     fps_note(t0.elapsed());
                     // A card's cached layer is redrawn by this (see TallCard).
-                    if app.player.trailer.get() && app.player.trailer_screen.get() == 4 {
+                    if app.player.trailers.trailer.get() && app.player.trailers.trailer_screen.get() == 4 {
                         ui.set_video_tick(ui.get_video_tick().wrapping_add(1));
                     }
-                    app.player.drawn.set(true);
+                    app.player.draw.drawn.set(true);
                     if new {
-                        app.player.bars.borrow_mut().clear();
+                        app.player.draw.bars.borrow_mut().clear();
                         ui.set_video_crop_top(0);
                         ui.set_video_crop_bottom(0);
                     }
                     // A trailer's baked-in bars: looked for once a second,
                     // cut off as the last three looks agree (the smallest).
-                    let due = app.player.bars_at.get().is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1));
-                    if app.player.trailer.get() && due {
-                        app.player.bars_at.set(Some(std::time::Instant::now()));
-                        let mut seen = app.player.bars.borrow_mut();
+                    let due = app.player.draw.bars_at.get().is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1));
+                    if app.player.trailers.trailer.get() && due {
+                        app.player.draw.bars_at.set(Some(std::time::Instant::now()));
+                        let mut seen = app.player.draw.bars.borrow_mut();
                         seen.push_back(crate::gl::bars(gl, f));
                         if seen.len() > 3 {
                             seen.pop_front();
@@ -98,12 +98,12 @@ pub fn attach(ui: &AppWindow) {
             }
             RenderingState::AfterRendering => {
                 fps_note(std::time::Duration::ZERO);
-                if app.player.drawn.replace(false)
-                    && let Some(r) = app.player.render.borrow().as_ref()
+                if app.player.draw.drawn.replace(false)
+                    && let Some(r) = app.player.draw.render.borrow().as_ref()
                 {
                     r.swapped();
                 }
-                let active = weak.upgrade().is_some_and(|ui| ui.get_screen() == 3) || app.player.trailer.get();
+                let active = weak.upgrade().is_some_and(|ui| ui.get_screen() == 3) || app.player.trailers.trailer.get();
                 if active && WAITING.load(std::sync::atomic::Ordering::Relaxed) {
                     let w = weak.clone();
                     slint::Timer::single_shot(std::time::Duration::from_millis(8), move || {
@@ -126,11 +126,11 @@ pub fn attach(ui: &AppWindow) {
                 }
             }
             RenderingState::RenderingTeardown => {
-                if let (Some(gl), Some(f)) = (app.player.gl.borrow().as_ref(), app.player.frame.borrow_mut().take()) {
+                if let (Some(gl), Some(f)) = (app.player.draw.gl.borrow().as_ref(), app.player.draw.frame.borrow_mut().take()) {
                     f.delete(gl);
                 }
-                app.player.render.borrow_mut().take();
-                app.player.gl.borrow_mut().take();
+                app.player.draw.render.borrow_mut().take();
+                app.player.draw.gl.borrow_mut().take();
             }
             _ => {}
         })
@@ -143,28 +143,28 @@ pub fn attach(ui: &AppWindow) {
 /// After the player closed (or before a new video): the last frame saved as
 /// the video's still, the texture dropped.
 pub(super) fn keep_and_clear(app: &Rc<App>, ui: &AppWindow) {
-    let key = app.player.still_key.borrow_mut().take();
-    if key.is_none() && !app.player.clear_frame.get() {
+    let key = app.player.draw.still_key.borrow_mut().take();
+    if key.is_none() && !app.player.draw.clear_frame.get() {
         return;
     }
-    let gl = app.player.gl.borrow();
+    let gl = app.player.draw.gl.borrow();
     let Some(gl) = gl.as_ref() else {
-        app.player.clear_frame.set(false);
+        app.player.draw.clear_frame.set(false);
         return;
     };
     if let Some(key) = key
-        && let Some(f) = app.player.frame.borrow().as_ref()
+        && let Some(f) = app.player.draw.frame.borrow().as_ref()
     {
         let (px, w, h) = (crate::gl::read_rgba(gl, f), f.w, f.h);
         std::thread::spawn(move || save_still(&key, px, w, h));
     }
-    if app.player.clear_frame.replace(false) {
-        if let Some(f) = app.player.frame.borrow_mut().take() {
+    if app.player.draw.clear_frame.replace(false) {
+        if let Some(f) = app.player.draw.frame.borrow_mut().take() {
             f.delete(gl);
         }
         ui.set_video_frame(Default::default());
-        app.player.video_w.set(0.);
-        app.player.video_h.set(0.);
+        app.player.draw.video_w.set(0.);
+        app.player.draw.video_h.set(0.);
     }
 }
 
@@ -195,12 +195,12 @@ pub(super) fn fps_note(draw: std::time::Duration) {
 /// banner crops it to fill). Never past 1920 wide: lighter.
 pub(super) fn video_size(ui: &AppWindow, app: &Rc<App>) -> (u32, u32) {
     let win = ui.window().size();
-    let (vw, vh) = (app.player.video_w.get(), app.player.video_h.get());
+    let (vw, vh) = (app.player.draw.video_w.get(), app.player.draw.video_h.get());
     let aspect = if vw > 0. && vh > 0. { vw / vh } else { 16. / 9. };
     let (ww, wh) = (win.width.max(1) as f32, win.height.max(1) as f32);
-    let (w, h) = if ui.get_screen() == 3 && !app.player.trailer.get() {
+    let (w, h) = if ui.get_screen() == 3 && !app.player.trailers.trailer.get() {
         if ww / wh > aspect { (wh * aspect, wh) } else { (ww, ww / aspect) }
-    } else if app.player.trailer_screen.get() == 4 {
+    } else if app.player.trailers.trailer_screen.get() == 4 {
         // A card (300 × 380 px, cropped): enough for it at 200 %.
         let h = 760. * ui.window().scale_factor().min(2.) / 2.;
         (h * aspect, h)

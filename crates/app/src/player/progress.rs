@@ -7,8 +7,8 @@ use super::*;
 pub(super) fn progress(app: &Rc<App>, t: f64) {
     // How much of it is saved on disk (the seek bar's faint part), now and
     // then.
-    if (t - app.player.saved_at.get()).abs() >= 2. {
-        app.player.saved_at.set(t);
+    if (t - app.player.place.saved_at.get()).abs() >= 2. {
+        app.player.place.saved_at.set(t);
         let saved = if app.player.fallback.get() == LOCAL {
             1.
         } else {
@@ -18,22 +18,22 @@ pub(super) fn progress(app: &Rc<App>, t: f64) {
             ui.set_player_saved(saved);
         }
     }
-    if (t - app.player.kept.get()).abs() >= 5. {
-        app.player.kept.set(t);
+    if (t - app.player.place.kept.get()).abs() >= 5. {
+        app.player.place.kept.set(t);
         keep(app, t, false);
     }
-    if (t - app.player.marked.get()).abs() >= 30. {
-        app.player.marked.set(t);
+    if (t - app.player.place.marked.get()).abs() >= 30. {
+        app.player.place.marked.set(t);
         send_mark(app, t);
     }
     let watched = {
         let now = app.player.now.borrow();
         let Some(now) = now.as_ref() else { return };
         let d = now.video.duration as f64;
-        !app.player.watched_sent.get() && d > 0. && t >= d * 0.9
+        !app.player.place.watched_sent.get() && d > 0. && t >= d * 0.9
     };
     if watched {
-        app.player.watched_sent.set(true);
+        app.player.place.watched_sent.set(true);
         keep(app, t, true);
         let now = app.player.now.borrow();
         let Some(now) = now.as_ref() else { return };
@@ -63,7 +63,7 @@ pub(super) fn save_position(app: &Rc<App>) {
 pub(super) fn keep(app: &Rc<App>, t: f64, watched: bool) {
     let now = app.player.now.borrow();
     let Some(now) = now.as_ref() else { return };
-    let done = watched || app.player.watched_sent.get() && now.video.watched == 1;
+    let done = watched || app.player.place.watched_sent.get() && now.video.watched == 1;
     app.library.put_progress(&kinopub_core::library::Progress {
         item: now.item.id,
         season: now.season.unwrap_or(0),

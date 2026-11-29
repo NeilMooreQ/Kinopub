@@ -32,6 +32,24 @@ pub use {engine::*, names::*, render::*, stills::*, switch::*, trailers::*};
 
 #[derive(Default)]
 pub struct State {
+    /// The stream tried now: 0 the master with every voice (hls4), 1 the
+    /// voice's own (hls), 2 the plain file (http), 9 the saved file. Some titles' own
+    /// streams answer 403 while the others play (as on the site).
+    fallback: Cell<u8>,
+    now: RefCell<Option<Now>>,
+    /// The episode queued after this one in mpv's playlist (preloaded near
+    /// the end): (season, number).
+    queued: Cell<Option<(Option<i32>, i32)>>,
+    draw: Draw,
+    place: Place,
+    subs: Subs,
+    pick: Pick,
+    trailers: Trailers,
+}
+
+/// The picture: mpv's renderer, the texture, what is known of the video's shape.
+#[derive(Default)]
+struct Draw {
     render: RefCell<Option<mpv::Render>>,
     gl: RefCell<Option<crate::gl::Gl>>,
     frame: RefCell<Option<crate::gl::Frame>>,
@@ -41,13 +59,7 @@ pub struct State {
     /// then the texture to drop (a new video starts black, not with the
     /// old one's last frame).
     still_key: RefCell<Option<String>>,
-    /// The stream tried now: 0 the master with every voice (hls4), 1 the
-    /// voice's own (hls), 2 the plain file (http), 9 the saved file. Some titles' own
-    /// streams answer 403 while the others play (as on the site).
-    fallback: Cell<u8>,
     clear_frame: Cell<bool>,
-    /// When the saved part was last looked at (s of the video).
-    saved_at: Cell<f64>,
     /// A trailer's black bars as last looked at (top, bottom; the latest
     /// three), and when.
     bars: RefCell<std::collections::VecDeque<(u32, u32)>>,
@@ -58,35 +70,36 @@ pub struct State {
     /// A file to load once the render context exists (mpv's video output
     /// needs it from the start).
     pending: RefCell<Option<String>>,
-    now: RefCell<Option<Now>>,
+}
+
+/// Where the viewer is, as last kept and told.
+#[derive(Default)]
+struct Place {
+    /// When the saved part was last looked at (s of the video).
+    saved_at: Cell<f64>,
     /// Where kino.pub was last told the viewer is, s.
     marked: Cell<f64>,
     /// Where the library was last told, s.
     kept: Cell<f64>,
     /// Told it was watched (once per video).
     watched_sent: Cell<bool>,
+}
+
+/// The subtitles added as tracks, and the one on.
+#[derive(Default)]
+struct Subs {
     /// mpv's ids of kino.pub's subtitles, in the menu's order.
     sub_ids: RefCell<Vec<i64>>,
     /// The subtitles picked (menu index, 0 off): kept over reloads.
     sub: Cell<i32>,
+}
+
+/// The voice and the quality: picked, and a switch under way.
+#[derive(Default)]
+struct Pick {
     /// The voices joined as tracks for switching without a reload: kino.pub's
     /// audio index → mpv's track id (the stream's own voice included).
     voice_tracks: RefCell<std::collections::HashMap<i32, i64>>,
-    /// The episode queued after this one in mpv's playlist (preloaded near
-    /// the end): (season, number).
-    queued: Cell<Option<(Option<i32>, i32)>>,
-    /// mpv plays a banner's trailer (not a title): silent, in the banner.
-    trailer: Cell<bool>,
-    /// A row of big cards in sight: its titles, whose trailers take turns,
-    /// and the one now; titles found without a trailer in a row.
-    card_queue: RefCell<Vec<i64>>,
-    card_at: Cell<usize>,
-    card_misses: Cell<usize>,
-    /// The banner title waited on (a trailer starts after a moment on it).
-    trailer_wait: slint::Timer,
-    trailer_for: Cell<i64>,
-    /// The screen the trailer belongs to: 1 the home banner, 2 a title's page.
-    trailer_screen: Cell<i32>,
     /// What the viewer chose last: the voice's studio and the quality, for
     /// the next episodes too.
     voice: RefCell<String>,
@@ -101,6 +114,23 @@ pub struct State {
     /// Where the video was when the switching began (the time shown while
     /// a stream opens is not where the viewer was).
     switch_at: Cell<Option<f32>>,
+}
+
+/// A trailer in the banner or in a card.
+#[derive(Default)]
+struct Trailers {
+    /// mpv plays a banner's trailer (not a title): silent, in the banner.
+    trailer: Cell<bool>,
+    /// A row of big cards in sight: its titles, whose trailers take turns,
+    /// and the one now; titles found without a trailer in a row.
+    card_queue: RefCell<Vec<i64>>,
+    card_at: Cell<usize>,
+    card_misses: Cell<usize>,
+    /// The banner title waited on (a trailer starts after a moment on it).
+    trailer_wait: slint::Timer,
+    trailer_for: Cell<i64>,
+    /// The screen the trailer belongs to: 1 the home banner, 2 a title's page.
+    trailer_screen: Cell<i32>,
 }
 
 /// What plays.
@@ -231,10 +261,10 @@ pub fn playing(app: &Rc<App>) -> bool {
 impl State {
     /// The picture's shown size (0 until known).
     pub fn video_w(&self) -> f32 {
-        self.video_w.get()
+        self.draw.video_w.get()
     }
     pub fn video_h(&self) -> f32 {
-        self.video_h.get()
+        self.draw.video_h.get()
     }
 }
 
@@ -248,8 +278,8 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
     }
     let Some(url) = begin(app, item, season, number, resume) else { return };
     let start_at = if resume > 5 { (resume - 3).to_string() } else { "none".into() };
-    app.player.trailer.set(false);
-    app.player.trailer_wait.stop();
+    app.player.trailers.trailer.set(false);
+    app.player.trailers.trailer_wait.stop();
     ui.set_trailer(false);
     let settings = crate::settings::get();
     // The viewer's own sound (a trailer may have left mpv muted);
@@ -262,11 +292,11 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
         mpv.set("start", &start_at);
         mpv.set("end", "none");
     });
-    if app.player.render.borrow().is_some() {
+    if app.player.draw.render.borrow().is_some() {
         load(url);
     } else {
         // The first play: the render context comes with the next frame.
-        *app.player.pending.borrow_mut() = Some(url);
+        *app.player.draw.pending.borrow_mut() = Some(url);
         ui.window().request_redraw();
     }
 }
@@ -292,10 +322,10 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     let mut sub_name = None;
     if let Some((voice, quality, sub)) = app.library.pref(item.id) {
         if !voice.is_empty() {
-            *app.player.voice.borrow_mut() = voice;
+            *app.player.pick.voice.borrow_mut() = voice;
         }
         if !quality.is_empty() {
-            *app.player.quality.borrow_mut() = quality;
+            *app.player.pick.quality.borrow_mut() = quality;
         }
         sub_name = Some(sub);
     }
@@ -303,7 +333,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     // A film's only video whatever number was asked.
     let video = video_of(item, season, number).or(if season.is_none() { item.videos.first() } else { None }).cloned()?;
     // The quality and the voice chosen before, where this video has them.
-    let now = Now::of(item, season, video.clone(), &app.player.quality.borrow(), &app.player.voice.borrow());
+    let now = Now::of(item, season, video.clone(), &app.player.pick.quality.borrow(), &app.player.pick.voice.borrow());
     let (file, audio) = (now.file, now.audio);
     let Some((level, url)) = now.source() else {
         show_error(&ui, "у этого видео нет потока");
@@ -338,13 +368,13 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     let subs = subtitles(&video);
     let sub = sub_name.filter(|n| !n.is_empty()).and_then(|n| subs.iter().position(|s| s.1 == n)).map_or(0, |i| i as i32 + 1);
     ui.set_player_sub(sub);
-    app.player.sub.set(sub);
-    app.player.sub_ids.borrow_mut().clear();
+    app.player.subs.sub.set(sub);
+    app.player.subs.sub_ids.borrow_mut().clear();
     ui.set_screen(3);
-    app.player.marked.set(resume as f64);
-    app.player.kept.set(resume as f64);
-    app.player.watched_sent.set(video.watched == 1);
-    app.player.voice_tracks.borrow_mut().clear();
+    app.player.place.marked.set(resume as f64);
+    app.player.place.kept.set(resume as f64);
+    app.player.place.watched_sent.set(video.watched == 1);
+    app.player.pick.voice_tracks.borrow_mut().clear();
     app.player.queued.set(None);
     // Where it was, until its first frame comes; no other video's frame.
     // (No frame kept: the page's art, darkened.)
@@ -359,7 +389,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
         }
     }
     ui.set_player_has_frame(false);
-    app.player.clear_frame.set(true);
+    app.player.draw.clear_frame.set(true);
     let (now_voice, now_file) = (now.voice(), now.file);
     *app.player.now.borrow_mut() = Some(now);
     app.player.fallback.set(level);
@@ -395,7 +425,7 @@ static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 fn load(url: String) {
     LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     crate::with_app(|app| {
-        app.player.bars.borrow_mut().clear();
+        app.player.draw.bars.borrow_mut().clear();
         if let Some(ui) = app.ui.upgrade() {
             ui.set_video_crop_top(0);
             ui.set_video_crop_bottom(0);
@@ -423,7 +453,7 @@ fn event(app: &Rc<App>, ev: Ev) {
         && (*name == "dwidth" || *name == "dheight")
     {
         if v.is_finite() && *v > 0. {
-            let cell = if *name == "dwidth" { &app.player.video_w } else { &app.player.video_h };
+            let cell = if *name == "dwidth" { &app.player.draw.video_w } else { &app.player.draw.video_h };
             cell.set(*v as f32);
             ui.window().request_redraw();
             // Picture in picture takes the picture's shape (no bars).
@@ -433,7 +463,7 @@ fn event(app: &Rc<App>, ev: Ev) {
         }
         return;
     }
-    if app.player.trailer.get() {
+    if app.player.trailers.trailer.get() {
         // The banner's trailer: shown once it plays, gone when it ends.
         match ev {
             Ev::Restarted => {
@@ -441,7 +471,7 @@ fn event(app: &Rc<App>, ev: Ev) {
                 ui.set_trailer(true);
             }
             Ev::Prop(name, v) if name == "eof-reached" && v > 0.5 => {
-                let card = app.player.trailer_screen.get() == 4;
+                let card = app.player.trailers.trailer_screen.get() == 4;
                 stop_trailer(app);
                 if card {
                     next_card(app, false);
@@ -449,7 +479,7 @@ fn event(app: &Rc<App>, ev: Ev) {
             }
             Ev::Prop("mute", v) => ui.set_trailer_muted(v > 0.5),
             Ev::Failed | Ev::Ended => {
-                let card = app.player.trailer_screen.get() == 4;
+                let card = app.player.trailers.trailer_screen.get() == 4;
                 stop_trailer(app);
                 if card {
                     next_card(app, false);
@@ -495,7 +525,7 @@ fn event(app: &Rc<App>, ev: Ev) {
             // kino.pub's subtitles join as tracks (each load: a reload drops
             // them); the ones picked come back on.
             let subs = app.player.now.borrow().as_ref().map(|n| subtitles(&n.video)).unwrap_or_default();
-            let picked = app.player.sub.get();
+            let picked = app.player.subs.sub.get();
             send(move |mpv| {
                 mpv.set("start", "none");
                 for (url, title, lang) in &subs {
@@ -508,7 +538,7 @@ fn event(app: &Rc<App>, ev: Ev) {
                     mpv.set("sid", &id.to_string());
                 }
                 if let Some(w) = WINDOW.get() {
-                    on_ui(w, move |_| with_app(|app| *app.player.sub_ids.borrow_mut() = ids));
+                    on_ui(w, move |_| with_app(|app| *app.player.subs.sub_ids.borrow_mut() = ids));
                 }
             });
         }
@@ -566,7 +596,7 @@ fn queue_next(app: &Rc<App>) {
         let Some(n) = now.as_ref() else { return };
         let Some((season, number)) = smart_next(&n.item, n.season, n.video.number) else { return };
         let Some(video) = video_of(&n.item, season, number).cloned() else { return };
-        let next = Now::of(&n.item, season, video, &app.player.quality.borrow(), &app.player.voice.borrow());
+        let next = Now::of(&n.item, season, video, &app.player.pick.quality.borrow(), &app.player.pick.voice.borrow());
         // The kind of stream that plays this one (a refused kind is not
         // tried again for the next).
         let level = app.player.fallback.get();
@@ -629,8 +659,8 @@ fn smart_next(item: &Item, season: Option<i32>, number: i32) -> Option<(Option<i
 }
 
 pub fn pick_sub(app: &Rc<App>, i: i32) {
-    let id = if i <= 0 { None } else { app.player.sub_ids.borrow().get(i as usize - 1).copied() };
-    app.player.sub.set(i.max(0));
+    let id = if i <= 0 { None } else { app.player.subs.sub_ids.borrow().get(i as usize - 1).copied() };
+    app.player.subs.sub.set(i.max(0));
     remember(app);
     // Not joined yet (the video still opens): they come on once it has.
     if i > 0 && id.is_none() {
@@ -651,7 +681,7 @@ pub fn pick_sub(app: &Rc<App>, i: i32) {
 pub fn download(app: &Rc<App>, item: &Item, season: Option<i32>, numbers: &[i32]) -> usize {
     let (voice_pref, quality_pref) = match app.library.pref(item.id) {
         Some((v, q, _)) => (v, q),
-        None => (app.player.voice.borrow().clone(), app.player.quality.borrow().clone()),
+        None => (app.player.pick.voice.borrow().clone(), app.player.pick.quality.borrow().clone()),
     };
     let videos: Vec<Video> = match season {
         Some(s) => item.seasons.iter().filter(|x| x.number == s).flat_map(|x| x.episodes.iter().cloned()).collect(),
@@ -772,13 +802,13 @@ pub fn close(app: &Rc<App>) {
     crate::pip::leave(app);
     save_position(app);
     if let Some(n) = app.player.now.borrow().as_ref() {
-        *app.player.still_key.borrow_mut() = Some(still_key(n));
-        app.player.clear_frame.set(true);
+        *app.player.draw.still_key.borrow_mut() = Some(still_key(n));
+        app.player.draw.clear_frame.set(true);
     }
     if let Some(ui) = app.ui.upgrade() {
         ui.window().request_redraw();
     }
-    app.player.pending.borrow_mut().take();
+    app.player.draw.pending.borrow_mut().take();
     WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
     send(|mpv| {
         let _ = mpv.command(&["stop"]);
