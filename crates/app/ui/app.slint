@@ -8,9 +8,8 @@ import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.sl
 import { PlayerPage } from "player.slint";
 import { SettingsSheet } from "settings.slint";
 import { RelaySheet } from "relay.slint";
-import { Together, RoomRow, Member, RoomPick, Pointer } from "together.slint";
 
-export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact, Together, RoomRow, Member, RoomPick, Pointer }
+export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact }
 
 export component AppWindow inherits Window {
     title: "Kinopub";
@@ -163,6 +162,7 @@ export component AppWindow inherits Window {
     callback nav-back();
     callback nav-forward();
     callback detail-play();
+    callback detail-play-random();
     callback play-episode(int, int);
     callback pick-season(int);
     callback mark-episode(int, int, bool);
@@ -196,6 +196,12 @@ export component AppWindow inherits Window {
     in property <bool> player-buffering;
     in property <string> player-error;
     in property <bool> player-has-next;
+    /// Bumped: the player's controls show (checks).
+    in property <int> player-wake;
+    in property <string> player-next-title;
+    in property <string> player-next-label;
+    in property <image> player-next-thumb;
+    in property <bool> player-next-loaded;
     /// The video's last frame from before, shown until its first comes.
     in property <image> player-still;
     /// The last jump by the keys (−1 / 1), bumped each time.
@@ -423,6 +429,7 @@ export component AppWindow inherits Window {
                 if root.screen == 3 { root.player-close(); } else { root.detail-back(); }
             }
             play => { root.detail-play(); }
+            play-random => { root.detail-play-random(); }
             play-episode(s, e) => { root.play-episode(s, e); }
             mark-episode(s, e, w) => { root.mark-episode(s, e, w); }
             mark-season(s, w) => { root.mark-season(s, w); }
@@ -461,6 +468,11 @@ export component AppWindow inherits Window {
                 buffering: root.player-buffering;
                 error: root.player-error;
                 has-next: root.player-has-next;
+                wake: root.player-wake;
+                next-title: root.player-next-title;
+                next-label: root.player-next-label;
+                next-thumb: root.player-next-thumb;
+                next-loaded: root.player-next-loaded;
                 fullscreen: root.player-fullscreen;
                 audios: root.player-audios;
                 audio: root.player-audio;
@@ -523,60 +535,6 @@ export component AppWindow inherits Window {
             clear => { root.settings-clear(); }
             sync => { root.settings-sync(); }
             logout => { root.settings-logout(); }
-        }
-        // Someone in the room starts something: join it?
-        if Together.invite != "": Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 74px;
-            width: min(parent.width - 48px, inv.preferred-width + 40px);
-            height: 64px;
-            border-radius: self.height / 2;
-            background: Theme.surface;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: Theme.menu-shadow;
-            inv := HorizontalLayout {
-                padding-left: 22px;
-                padding-right: 10px;
-                spacing: 10px;
-                Text {
-                    text: Together.invite;
-                    color: Theme.text;
-                    font-size: Theme.size-body;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Pill {
-                        label: "Присоединиться";
-                        primary: true;
-                        clicked => { Together.accept-invite(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Pill {
-                        label: "Не сейчас";
-                        clicked => { Together.dismiss-invite(); }
-                    }
-                }
-            }
-        }
-        // Over the player: what the room does («Нил поставил паузу»).
-        if root.screen == 3 && Together.note != "": Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 24px;
-            width: note.preferred-width + 36px;
-            height: 40px;
-            border-radius: self.height / 2;
-            background: #000000b0;
-            note := Text {
-                text: Together.note;
-                color: Theme.text;
-                font-size: Theme.size-body;
-                font-weight: 600;
-            }
         }
         if root.relay-open: RelaySheet {
             on <=> root.relay-on;

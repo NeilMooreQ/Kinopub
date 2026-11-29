@@ -307,6 +307,14 @@ export component PlayerPage inherits Rectangle {
     in property <bool> buffering;
     in property <string> error;
     in property <bool> has-next;
+    /// Bumped: the controls show (checks).
+    in property <int> wake;
+    changed wake => { root.idle = 0; }
+    /// The episode after this one (the card near the end).
+    in property <string> next-title;
+    in property <string> next-label;
+    in property <image> next-thumb;
+    in property <bool> next-loaded;
     in property <bool> fullscreen;
     in property <[string]> audios;
     in property <int> audio;
@@ -842,6 +850,71 @@ export component PlayerPage inherits Rectangle {
                     clicked => { root.menu = root.menu == 4 ? 0 : 4; }
                 }
             }
+        }
+        // The last fifth: the next episode, its picture and name; a click
+        // goes on to it.
+        if root.has-next && !root.compact && root.menu == 0 && root.error == "" && root.duration > 0 && root.time > root.duration * 0.8: Rectangle {
+            x: parent.width - self.width - 24px;
+            y: parent.height - 72px - 40px - 14px - self.height - 10px;
+            width: min(380px, parent.width - 48px);
+            height: 88px;
+            border-radius: 16px;
+            background: nta.has-hover ? #3a3a3ce0 : #2a2a2cc8;
+            animate background { duration: 120ms; }
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                width: 128px;
+                height: 72px;
+                border-radius: 10px;
+                clip: true;
+                background: #ffffff14;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.next-thumb;
+                    image-fit: cover;
+                    opacity: root.next-loaded ? 1 : 0;
+                    animate opacity { duration: 200ms; }
+                }
+                if !root.next-loaded: Glyph {
+                    name: "next";
+                    size: 18px;
+                }
+            }
+            VerticalLayout {
+                x: 148px;
+                width: parent.width - 148px - 14px;
+                alignment: center;
+                spacing: 3px;
+                Text {
+                    text: "Следующая серия";
+                    color: #d8d8de;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.next-title;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.next-label;
+                    color: #d8d8de;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            nta := TouchArea {
+                mouse-cursor: pointer;
+                changed mouse-x => { root.idle = 0; }
+                changed mouse-y => { root.idle = 0; }
+                clicked => { root.next(); }
+            }
+            accessible-role: button;
+            accessible-label: "Следующая серия: " + root.next-title;
         }
         // The seek bar in a pill.
         // Small: where it is, a thin line at the bottom.

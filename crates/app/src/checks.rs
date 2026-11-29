@@ -21,7 +21,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `scroll:<px>`, `back`;
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
-    // (picked from the player's menu), `pip`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
+    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `random` (an episode), `pip`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
     // the trace after each.
     if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
@@ -60,6 +60,22 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                     } else if let Some(i) = step.strip_prefix("out:").and_then(|n| n.parse().ok()) {
                         player::pick_output(app, i);
                         eprintln!("outputs: {:?}, picked {}", slint::Model::iter(&ui.get_player_outputs()).collect::<Vec<_>>(), ui.get_player_output());
+                    } else if let Some(t) = step.strip_prefix("seek:").and_then(|n| n.parse().ok()) {
+                        // (A share of the video: `seek:0.85`.)
+                        let t: f32 = t;
+                        player::seek(app, t * ui.get_player_duration());
+                    } else if step == "hud" {
+                        // (Kept shown for the next step's picture.)
+                        for k in 0..6 {
+                            let weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_secs(k), move || {
+                                if let Some(ui) = weak.upgrade() {
+                                    ui.set_player_wake(ui.get_player_wake().wrapping_add(1));
+                                }
+                            });
+                        }
+                    } else if step == "random" {
+                        detail::play(app, detail::Want::Random);
                     } else if step == "min" {
                         ui.window().set_minimized(true);
                     } else if step == "hide" {

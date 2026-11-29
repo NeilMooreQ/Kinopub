@@ -32,8 +32,8 @@ pub enum Want {
     /// Where the viewer goes on («Продолжить», «Смотреть»).
     Next,
     Episode(i32, i32),
-    /// A room's playback: season (0: a film), episode, at s.
-    At(i64, i64, i64),
+    /// Any episode of the series, from its start.
+    Random,
 }
 
 pub fn open(app: &Rc<App>, id: i64) {
@@ -326,6 +326,15 @@ fn episode_title(extra: &Option<kinopub_core::extras::EpisodeInfo>, e: &Video) -
     }
 }
 
+/// An episode's name and picture as the title's page shows them (TMDB's
+/// where kino.pub has none, if the page of `item` is the open one).
+pub fn episode_face(app: &Rc<App>, item: i64, season: i32, e: &Video) -> (String, String) {
+    let s = app.detail.borrow();
+    let extra = if s.id == item { s.extras.as_ref().and_then(|x| x.episodes.iter().find(|x| x.season == season && x.number == e.number).cloned()) } else { None };
+    let thumb = if e.thumbnail.is_empty() { extra.as_ref().map(|x| x.still.clone()).unwrap_or_default() } else { e.thumbnail.clone() };
+    (episode_title(&extra, e), thumb)
+}
+
 /// «2026-12-12» → «12 декабря 2026».
 pub fn ru_date(date: &str) -> String {
     const MONTHS: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
@@ -455,13 +464,7 @@ pub fn play(app: &Rc<App>, want: Want) {
         return;
     }
     let Some(item) = item(app) else { return };
-    // In a room («Вместе»): it starts there, for everyone.
-    let start = |season: Option<i32>, number: i32, resume: i64| {
-        if crate::together::in_room() {
-            crate::together::start_here(app, item.id, season, number, resume);
-        }
-        crate::player::play(app, &item, season, number, resume);
-    };
+    let start = |season: Option<i32>, number: i32, resume: i64| crate::player::play(app, &item, season, number, resume);
     match want {
         Want::Next => {
             if let Some((_, season, number, resume)) = play_target(app) {
@@ -472,8 +475,14 @@ pub fn play(app: &Rc<App>, want: Want) {
             let resume = resume_of(&item, s, e);
             start(Some(s), e, resume);
         }
-        Want::At(s, e, at) => {
-            crate::player::play(app, &item, (s > 0).then_some(s as i32), e as i32, at);
+        Want::Random => {
+            let all: Vec<(i32, i32)> = item.seasons.iter().flat_map(|s| s.episodes.iter().map(move |e| (s.number, e.number))).collect();
+            if !all.is_empty() {
+                // (The standard library's own randomness: a hasher's seed.)
+                use std::hash::{BuildHasher, Hasher};
+                let any = std::collections::hash_map::RandomState::new().build_hasher().finish() as usize % all.len();
+                start(Some(all[any].0), all[any].1, 0);
+            }
         }
     }
 }
@@ -551,16 +560,6 @@ fn toggle(app: &Rc<App>, folder: i64, item: i64) {
         d.saved = !app.library.folders_of(item).is_empty();
         ui.set_detail(d);
     }
-}
-
-/// A room's playback here: the title opened (fresh links) and played at
-/// `at` s.
-pub fn play_at(app: &Rc<App>, id: i64, season: i64, episode: i64, at: i64) {
-    let open_here = app.detail.borrow().id == id;
-    if !open_here {
-        open(app, id);
-    }
-    play(app, Want::At(season, episode, at));
 }
 
 /// The open title.

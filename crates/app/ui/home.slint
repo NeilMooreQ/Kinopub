@@ -1,6 +1,5 @@
 import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
-import { TogetherView, Together } from "together.slint";
 import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton } from "parts.slint";
 
 /// A titled row of cards that pages sideways with the arrows.
@@ -671,7 +670,7 @@ export component HomePage inherits Rectangle {
     in property <string> error;
     in-out property <int> hero-index;
     in-out property <length> scroll <=> page.content-y;
-    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск, 6 Вместе.
+    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск.
     in property <int> tab;
     in property <[Card]> results;
     in property <string> search-status;
@@ -814,10 +813,6 @@ export component HomePage inherits Rectangle {
         filter => { root.search-filter(); }
         open(id) => { root.open(id); }
     }
-    if root.tab == 6: TogetherView {
-        width: root.width;
-        height: root.height;
-    }
     // The page sinks into its own colour under the bar once scrolled; at
     // the top of a picture only a light shade (the bar reads on it).
     Rectangle {
@@ -851,7 +846,7 @@ export component HomePage inherits Rectangle {
             padding-left: Theme.side;
             padding-right: Theme.side;
             spacing: 22px;
-            for tab[i] in (Together.on ? ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск", "Вместе"] : ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск"]): Rectangle {
+            for tab[i] in ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск"]: Rectangle {
                 width: tt.preferred-width + 24px;
                 height: 34px;
                 y: (64px - 34px) / 2;

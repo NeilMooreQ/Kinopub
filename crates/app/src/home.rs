@@ -172,10 +172,6 @@ pub fn pick_tab(app: &Rc<App>, tab: usize) {
         crate::search::load_facets(app);
         return;
     }
-    // «Вместе»: its own page (the rooms), not shelves.
-    if tab >= crate::together::TAB {
-        return;
-    }
     app.home.borrow_mut().tab = tab;
     let shown = {
         let m = app.home.borrow();
@@ -749,8 +745,6 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
 pub enum Target {
     Shelf { tab: usize, generation: u64, n: usize },
     Search { generation: u64 },
-    /// A room's suggestions («Вместе»).
-    Room { generation: u64 },
     /// «Похожее» on a title's page.
     Similar { generation: u64 },
 }
@@ -766,7 +760,6 @@ impl Target {
             }
             Target::Search { generation } => crate::search::cards(app, generation),
             Target::Similar { generation } => crate::detail::similar_cards(app, generation),
-            Target::Room { generation } => crate::together::cards(app, generation),
         }
     }
 }

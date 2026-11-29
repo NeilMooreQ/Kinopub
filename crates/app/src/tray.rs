@@ -1,5 +1,5 @@
 //! The icon in the notification area: the window's close button hides the
-//! window there (what plays pauses, its place kept), a click on the icon
+//! window there (a film goes on, heard and not seen), a click on the icon
 //! brings it back, «Выход» in its menu ends the app.
 //!
 //! The icon lives on a hidden window of its own (not Slint's): it works
@@ -160,7 +160,7 @@ pub fn show(app: &Rc<App>) {
     crate::eco::apply(app);
 }
 
-/// The close button: into the tray, what plays paused.
+/// The close button: into the tray; a film goes on playing.
 pub fn hide(app: &Rc<App>) {
     crate::player::before_hide(app);
     HIDDEN.store(true, Ordering::Relaxed);

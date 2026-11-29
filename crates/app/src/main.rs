@@ -22,7 +22,6 @@ mod search;
 mod update;
 mod settings;
 mod sound;
-mod together;
 mod tray;
 
 use kinopub_core::{Client, library::Library, store::CredentialStore};
@@ -125,6 +124,7 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_detail_save, || detail::save(&app));
     on!(app, on_detail_save_in, |i| detail::save_in(&app, i));
     on!(app, on_detail_play, || detail::play(&app, detail::Want::Next));
+    on!(app, on_detail_play_random, || detail::play(&app, detail::Want::Random));
     on!(app, on_play_episode, |s, e| detail::play(&app, detail::Want::Episode(s, e)));
     // The banner's «Смотреть»: the title's page, where play knows where to go on.
     on!(app, on_play_item, |id| detail::open(&app, i64::from(id)));
@@ -217,8 +217,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("KINOPUB_RELAY").is_some() {
         relay::open(&app);
     }
-    together::wire(&ui, &app);
-    together::start(&app);
     update::start();
     player::attach(&ui);
     if app.client.logged_in() {

@@ -220,38 +220,11 @@ pub fn before_hide(app: &Rc<App>) {
     {
         toggle_fullscreen(app);
     }
+    // (A film goes on, heard from the tray; its place is kept as it plays.)
     if playing(app) {
         save_position(app);
-        send(|mpv| mpv.set("pause", "yes"));
-        if let Some(ui) = app.ui.upgrade() {
-            ui.set_player_paused(true);
-        }
     }
     stop_trailer(app);
-}
-
-/// What is open in the player: (title, season — 0 for a film —, number).
-pub fn loaded(app: &Rc<App>) -> Option<(i64, i64, i64)> {
-    let now = app.player.now.borrow();
-    let n = now.as_ref()?;
-    Some((n.item.id, n.season.unwrap_or(0) as i64, n.video.number as i64))
-}
-
-/// To `t` s exactly (a room's place).
-pub fn seek_exact(t: f64) {
-    send(move |mpv| {
-        let _ = mpv.command(&["seek", &t.max(0.).to_string(), "absolute+exact"]);
-    });
-}
-
-/// The playing speed (a room's gentle catching up; 1 is normal).
-pub fn set_speed(speed: f64) {
-    send(move |mpv| mpv.set("speed", &format!("{speed:.2}")));
-}
-
-/// Paused or playing (a room's state), not toggled.
-pub fn set_paused(paused: bool) {
-    send(move |mpv| mpv.set("pause", if paused { "yes" } else { "no" }));
 }
 
 /// A film or an episode is open in the player.
@@ -314,6 +287,29 @@ fn cache(mpv: &mpv::Mpv, s: &crate::settings::Settings) {
     mpv.set("prefetch-playlist", if s.preload { "yes" } else { "no" });
 }
 
+/// The episode after this one, for the player's card near the end: its
+/// name, where it is, its picture once loaded.
+fn show_next(app: &Rc<App>, ui: &AppWindow, item: &Item, season: Option<i32>, number: i32) {
+    let next = next_of(item, season, number).and_then(|(s, n)| Some((s, video_of(item, Some(s), n)?.clone())));
+    ui.set_player_has_next(next.is_some());
+    ui.set_player_next_thumb(Default::default());
+    ui.set_player_next_loaded(false);
+    let Some((s, v)) = next else { return };
+    let (title, thumb) = crate::detail::episode_face(app, item.id, s, &v);
+    ui.set_player_next_title(title.into());
+    ui.set_player_next_label(format!("Сезон {s}, серия {}", v.number).into());
+    let key = (item.id, s, v.number);
+    crate::picture(app, &thumb, 320, move |app, ui, picture| {
+        // Still the one after what plays.
+        let now = app.player.now.borrow();
+        let after = now.as_ref().and_then(|n| next_of(&n.item, n.season, n.video.number).map(|(s, e)| (n.item.id, s, e)));
+        if after == Some(key) {
+            ui.set_player_next_thumb(picture);
+            ui.set_player_next_loaded(true);
+        }
+    });
+}
+
 /// The state and the screen for a video of `item` (no load): its quality
 /// and voice as chosen before; the stream to load.
 fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i64) -> Option<String> {
@@ -356,7 +352,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     ui.set_player_paused(false);
     ui.set_player_buffering(true);
     ui.set_player_error("".into());
-    ui.set_player_has_next(next_of(item, season, video.number).is_some());
+    show_next(app, &ui, item, season, video.number);
     let model = |v: Vec<String>| ModelRc::from(Rc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>())));
     ui.set_player_audios(model(video.audios.iter().map(voice_name).collect()));
     ui.set_player_audio(audio as i32);
@@ -512,7 +508,6 @@ fn event(app: &Rc<App>, ev: Ev) {
             "mute" => ui.set_player_muted(v > 0.5),
             "paused-for-cache" => {
                 ui.set_player_buffering(v > 0.5);
-                crate::together::buffering(app, v > 0.5);
             }
             "seeking" => ui.set_player_buffering(v > 0.5),
             // How far ahead it has read (the seek bar's lighter part).
@@ -549,7 +544,6 @@ fn event(app: &Rc<App>, ev: Ev) {
             ui.set_player_buffering(false);
             ui.set_player_has_frame(true);
             switched(app);
-            crate::together::restarted(app);
         }
         // Not opened: the next kind of stream, then the error.
         Ev::Failed => {
@@ -586,10 +580,6 @@ fn sub_track_ids(mpv: &mpv::Mpv) -> Vec<i64> {
 /// mpv opens it before this one ends; other versions of a movie are not
 /// «next».
 fn queue_next(app: &Rc<App>) {
-    // In a room the next episode comes with the room's state, not by itself.
-    if crate::together::watching() {
-        return;
-    }
     if !crate::settings::get().preload {
         return;
     }
@@ -712,11 +702,7 @@ pub fn pick_speed(app: &Rc<App>, i: i32) {
 }
 
 /// The picture held down: twice as fast; let go: the speed picked again.
-/// (Not in a room: the others would fall behind.)
 pub fn hold_fast(app: &Rc<App>, on: bool) {
-    if crate::together::watching() {
-        return;
-    }
     let picked = app.ui.upgrade().and_then(|ui| SPEEDS.get(ui.get_player_speed().max(0) as usize).copied()).unwrap_or(1.);
     let speed = if on { 2. } else { picked };
     send(move |mpv| mpv.set("speed", &speed.to_string()));
@@ -736,10 +722,7 @@ pub fn toggle_mute(_app: &Rc<App>) {
     });
 }
 
-pub fn toggle_pause(app: &Rc<App>) {
-    if let Some(ui) = app.ui.upgrade() {
-        crate::together::paused_here(app, !ui.get_player_paused(), ui.get_player_time() as f64);
-    }
+pub fn toggle_pause(_app: &Rc<App>) {
     send(|mpv| {
         let _ = mpv.command(&["cycle", "pause"]);
     });
@@ -759,17 +742,13 @@ pub fn frame(_app: &Rc<App>, d: i32) {
     });
 }
 
-pub fn seek(app: &Rc<App>, to: f32) {
-    crate::together::seeked_here(app, to as f64);
+pub fn seek(_app: &Rc<App>, to: f32) {
     send(move |mpv| {
         let _ = mpv.command(&["seek", &to.max(0.).to_string(), "absolute"]);
     });
 }
 
-pub fn step(app: &Rc<App>, by: f32) {
-    if let Some(ui) = app.ui.upgrade() {
-        crate::together::seeked_here(app, (ui.get_player_time() + by) as f64);
-    }
+pub fn step(_app: &Rc<App>, by: f32) {
     send(move |mpv| {
         // Exact: a keyframe seek back snapped to the keyframe after the
         // target (10 s apart in these streams) — back to where it was.
@@ -800,7 +779,6 @@ pub fn toggle_fullscreen(app: &Rc<App>) {
 /// Back to the title's page; kino.pub learns where it stopped.
 pub fn close(app: &Rc<App>) {
     switch_reset(app);
-    crate::together::left_player(app);
     crate::pip::leave(app);
     save_position(app);
     if let Some(n) = app.player.now.borrow().as_ref() {
@@ -836,24 +814,12 @@ pub fn next(app: &Rc<App>) {
     if let Some(now) = now
         && let Some((s, n)) = next_of(&now.item, now.season, now.video.number)
     {
-        // In a room: everyone goes on (the room's state loads it here).
-        if crate::together::episode_here(app, Some(s), n) {
-            return;
-        }
         play(app, &now.item, Some(s), n, 0);
     }
 }
 
 /// Played to the end: the next episode, or back to the page.
 fn ended(app: &Rc<App>) {
-    // In a room: the first one at the end moves everyone on.
-    let now = app.player.now.borrow().clone();
-    if let Some(n) = &now {
-        let next = next_of(&n.item, n.season, n.video.number);
-        if crate::together::ended_here(app, n.season, n.video.number, next) {
-            return;
-        }
-    }
     // mpv goes on to the queued episode by itself.
     if app.player.queued.get().is_some() {
         return;
