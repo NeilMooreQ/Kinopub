@@ -1,0 +1,93 @@
+//! For checks: what the app does by itself when told through the
+//! environment (a tab, a search, a title, steps a few seconds apart).
+use crate::{App, AppWindow, chrome, detail, home, pip, player, search, with_app};
+use slint::ComponentHandle;
+use std::rc::Rc;
+
+pub fn start(app: &Rc<App>, ui: &AppWindow) {
+    // KINOPUB_TAB=<n>, KINOPUB_QUERY=<text>: a tab, a search (checks).
+    if let Some(tab) = std::env::var("KINOPUB_TAB").ok().and_then(|s| s.parse::<usize>().ok()) {
+        home::pick_tab(app, tab);
+    }
+    if let Ok(q) = std::env::var("KINOPUB_QUERY") {
+        home::pick_tab(app, home::SEARCH);
+        ui.set_query(q.as_str().into());
+        search::edited(app, &q);
+    }
+    // KINOPUB_OPEN=<id>: straight to a title (for checks).
+    if let Some(id) = std::env::var("KINOPUB_OPEN").ok().and_then(|s| s.parse().ok()) {
+        detail::open(app, id);
+    }
+    // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
+    // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `back`;
+    // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>`
+    // (picked from the player's menu), `pip`, `full`, `dl` (the season
+    // shown, downloaded), `shot:<file.png>`; the window's rect goes to
+    // the trace after each.
+    if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
+        let steps: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        for (i, step) in steps.into_iter().enumerate() {
+            slint::Timer::single_shot(std::time::Duration::from_secs(4 * (i as u64 + 1)), move || {
+                kinopub_core::trace::note(&format!("-- {step}"), std::time::Duration::ZERO);
+                with_app(|app| {
+                    let Some(ui) = app.ui.upgrade() else { return };
+                    if let Some(n) = step.strip_prefix("tab:").and_then(|n| n.parse().ok()) {
+                        home::pick_tab(app, n);
+                    } else if let Some(q) = step.strip_prefix("q:") {
+                        home::pick_tab(app, home::SEARCH);
+                        ui.set_query(q.into());
+                        search::edited(app, q);
+                    } else if step == "back" {
+                        detail::back(app);
+                    } else if step == "play" {
+                        detail::play(app, detail::Want::Next);
+                    } else if let Some(list) = step.strip_prefix("quality:") {
+                        // `quality:0+1+0`: picks in a row (a hasty viewer).
+                        for i in list.split('+').filter_map(|n| n.parse().ok()) {
+                            player::pick_quality(app, i);
+                        }
+                    } else if let Some(i) = step.strip_prefix("voice:").and_then(|n| n.parse().ok()) {
+                        player::pick_audio(app, i);
+                    } else if step == "pip" {
+                        pip::toggle(app);
+                    } else if let Some(r) = step.strip_prefix("stretch:") {
+                        // `stretch:x/y/w/h`: as if the viewer resized the
+                        // window to there by its edge.
+                        let v: Vec<i32> = r.split('/').filter_map(|n| n.parse().ok()).collect();
+                        if let [x, y, w, h] = v[..] {
+                            chrome::resized_to(x, y, w, h);
+                        }
+                    } else if step == "full" {
+                        player::toggle_fullscreen(app);
+                    } else if step == "dl" {
+                        detail::download_shown_season(app);
+                    } else if let Some(path) = step.strip_prefix("shot:") {
+                        player::shot_window(&ui, std::ffi::OsStr::new(path));
+                    } else if let Ok(id) = step.parse() {
+                        detail::open(app, id);
+                    }
+                    // Where the window is now (and in which mode).
+                    let weak = ui.as_weak();
+                    slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+                        if let Some(ui) = weak.upgrade() {
+                            let (p, s) = (ui.window().position(), ui.window().size());
+                            let what = format!(
+                                "window {}x{} at {},{} pip {} full {} max {} · os {:?} client {:?}",
+                                s.width,
+                                s.height,
+                                p.x,
+                                p.y,
+                                ui.get_pip(),
+                                ui.get_player_fullscreen(),
+                                ui.window().is_maximized(),
+                                chrome::rect(),
+                                chrome::client()
+                            );
+                            kinopub_core::trace::note(&what, std::time::Duration::ZERO);
+                        }
+                    });
+                });
+            });
+        }
+    }
+}

@@ -74,11 +74,10 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
         let mut report = |kind: &str, page: u32, pages: u32| {
             done_pages += 1;
             // Only a first pass is worth a line: updates take a page or two.
-            if !lib.sync_state(kind).done || page < pages {
-                if done_pages % 5 == 1 {
+            if (!lib.sync_state(kind).done || page < pages)
+                && done_pages % 5 == 1 {
                     status(ui, format!("Библиотека загружается: {} тайтлов", fmt(lib.count())));
                 }
-            }
         };
         // Through the household server: its catalog (read from kino.pub once
         // for everyone), not kino.pub page by page from here.
@@ -249,7 +248,7 @@ pub fn fmt(n: i64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push('\u{a0}');
         }
         out.push(c);

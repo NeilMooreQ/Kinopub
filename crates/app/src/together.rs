@@ -599,7 +599,7 @@ fn upkeep(app: &Rc<App>) {
     }
     // Every 3 s: the drift.
     static TICK: AtomicU64 = AtomicU64::new(0);
-    if TICK.fetch_add(1, Ordering::Relaxed) % 3 == 0 && watching() {
+    if TICK.fetch_add(1, Ordering::Relaxed).is_multiple_of(3) && watching() {
         let playing = ST.with(|s| s.borrow().play.as_ref().is_some_and(|p| p["paused"] == false));
         if playing {
             apply(app);

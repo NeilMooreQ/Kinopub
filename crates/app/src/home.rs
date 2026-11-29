@@ -37,9 +37,14 @@ enum Anime {
     Fresh,
 }
 
+/// The year now (near enough for «this year's»).
+fn this_year() -> i32 {
+    1970 + (kinopub_core::library::now() / 31_557_600) as i32
+}
+
 fn anime_filter(a: Anime) -> kinopub_core::library::Filter {
     use kinopub_core::library::{Filter, Sort};
-    let year = 1970 + (kinopub_core::library::now() / 31_557_600) as i32;
+    let year = this_year();
     let f = Filter { genre: "Аниме".into(), ..Default::default() };
     match a {
         Anime::Series => Filter { kinds: vec!["serial".into()], sort: Sort::Updated, ..f },
@@ -576,24 +581,19 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
             has_logo: false,
         });
         hero_logo(app, tab, generation, i, h.imdb, h.series);
-        let weak = app.ui.clone();
-        app.images.load(&h.art, 1920, move |px| {
-            on_ui(&weak, move |_| {
-                with_app(|app| {
-                    let m = app.home.borrow();
-                    let p = &m.pages[tab];
-                    if p.generation != generation {
-                        return;
-                    }
-                    if let Some(model) = &p.heroes
-                        && let Some(mut row) = model.row_data(i)
-                    {
-                        row.art = slint::Image::from_rgba8(px);
-                        row.loaded = true;
-                        model.set_row_data(i, row);
-                    }
-                })
-            })
+        crate::picture(app, &h.art, 1920, move |app, _, picture| {
+            let m = app.home.borrow();
+            let p = &m.pages[tab];
+            if p.generation != generation {
+                return;
+            }
+            if let Some(model) = &p.heroes
+                && let Some(mut row) = model.row_data(i)
+            {
+                row.art = picture;
+                row.loaded = true;
+                model.set_row_data(i, row);
+            }
         });
     }
 }
@@ -605,19 +605,14 @@ fn card_logo(app: &Rc<App>, target: Target, i: usize, imdb: i64, series: bool) {
     }
     let put = move |logo: String| {
         with_app(|app| {
-            let weak = app.ui.clone();
-            app.images.load(&logo, 600, move |px| {
-                on_ui(&weak, move |_| {
-                    with_app(|app| {
-                        if let Some(cards) = target.cards(app)
-                            && let Some(mut row) = cards.row_data(i)
-                        {
-                            row.logo = slint::Image::from_rgba8(px);
-                            row.has_logo = true;
-                            cards.set_row_data(i, row);
-                        }
-                    })
-                })
+            crate::picture(app, &logo, 600, move |app, _, picture| {
+                if let Some(cards) = target.cards(app)
+                    && let Some(mut row) = cards.row_data(i)
+                {
+                    row.logo = picture;
+                    row.has_logo = true;
+                    cards.set_row_data(i, row);
+                }
             });
         })
     };
@@ -653,24 +648,19 @@ fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, imdb: i64, se
     }
     let put = move |logo: String| {
         with_app(|app| {
-            let weak = app.ui.clone();
-            app.images.load(&logo, 900, move |px| {
-                on_ui(&weak, move |_| {
-                    with_app(|app| {
-                        let m = app.home.borrow();
-                        let p = &m.pages[tab];
-                        if p.generation != generation {
-                            return;
-                        }
-                        if let Some(model) = &p.heroes
-                            && let Some(mut row) = model.row_data(i)
-                        {
-                            row.logo = slint::Image::from_rgba8(px);
-                            row.has_logo = true;
-                            model.set_row_data(i, row);
-                        }
-                    })
-                })
+            crate::picture(app, &logo, 900, move |app, _, picture| {
+                let m = app.home.borrow();
+                let p = &m.pages[tab];
+                if p.generation != generation {
+                    return;
+                }
+                if let Some(model) = &p.heroes
+                    && let Some(mut row) = model.row_data(i)
+                {
+                    row.logo = picture;
+                    row.has_logo = true;
+                    model.set_row_data(i, row);
+                }
             });
         })
     };
@@ -822,19 +812,14 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
 /// A card's picture `width` px wide (twice the card: sharp on a 150–200 %
 /// screen) into card `i` of `target`.
 fn art(app: &Rc<App>, url: &str, width: u32, target: Target, i: usize) {
-    let weak = app.ui.clone();
-    app.images.load(url, width, move |px| {
-        on_ui(&weak, move |_| {
-            with_app(|app| {
-                if let Some(cards) = target.cards(app)
-                    && let Some(mut row) = cards.row_data(i)
-                {
-                    row.art = slint::Image::from_rgba8(px);
-                    row.loaded = true;
-                    cards.set_row_data(i, row);
-                }
-            })
-        })
+    crate::picture(app, url, width, move |app, _, picture| {
+        if let Some(cards) = target.cards(app)
+            && let Some(mut row) = cards.row_data(i)
+        {
+            row.art = picture;
+            row.loaded = true;
+            cards.set_row_data(i, row);
+        }
     });
 }
 
@@ -914,7 +899,7 @@ fn hero(i: &Item, place: usize) -> HeroData {
         info = format!("{info} · IMDb {r:.1}");
     }
     // This year's, or a series with new episodes: news.
-    let year = 1970 + (kinopub_core::library::now() / 31_557_600) as i32;
+    let year = this_year();
     let badge = if i.is_series() && i.new > 0 {
         "Новые серии"
     } else if i.year >= year {

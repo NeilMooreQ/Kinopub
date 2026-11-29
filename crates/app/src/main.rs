@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bg;
+mod checks;
 mod chrome;
 mod detail;
 mod downloads;
@@ -55,6 +56,13 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
     if let Some(app) = APP.with(|a| a.borrow().clone()) {
         f(&app);
     }
+}
+
+/// A picture from `url`, at most `width` px wide (see `images`), handed to
+/// `put` on the UI thread once it is there; nothing on a failure.
+pub fn picture(app: &Rc<App>, url: &str, width: u32, put: impl FnOnce(&Rc<App>, AppWindow, slint::Image) + Send + 'static) {
+    let weak = app.ui.clone();
+    app.images.load(url, width, move |px| on_ui(&weak, move |ui| with_app(|app| put(app, ui, slint::Image::from_rgba8(px)))));
 }
 
 /// How long the start takes, step by step: `start.log` in the data folder
@@ -137,132 +145,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     // Pictures for this screen's scale (the window's own once it is up).
     app.images.set_scale(chrome::system_scale());
-    {
-        let app = app.clone();
-        ui.on_login_retry(move || login::start(&app));
+    // A callback of the window with the app in hand.
+    macro_rules! on {
+        ($app:ident, $set:ident, || $body:expr) => {{
+            let $app = $app.clone();
+            ui.$set(move || $body);
+        }};
+        ($app:ident, $set:ident, |$($arg:ident),*| $body:expr) => {{
+            let $app = $app.clone();
+            ui.$set(move |$($arg),*| $body);
+        }};
     }
-    {
-        let app = app.clone();
-        ui.on_home_retry(move || home::load(&app));
-    }
-    {
-        let app = app.clone();
-        ui.on_open_item(move |id| detail::open(&app, i64::from(id)));
-    }
-    {
-        let app = app.clone();
-        ui.on_detail_back(move || nav::back(&app));
-    }
-    {
-        let app = app.clone();
-        ui.on_detail_retry(move || detail::retry(&app));
-    }
-    {
-        let app = app.clone();
-        ui.on_pick_season(move |i| detail::pick_season(&app, i));
-    }
-    {
-        let app = app.clone();
-        ui.on_mark_episode(move |s, e, w| detail::mark(&app, Some(s), Some(e), w));
-    }
-    {
-        let app = app.clone();
-        ui.on_mark_season(move |s, w| detail::mark(&app, Some(s), None, w));
-    }
-    {
-        let app = app.clone();
-        ui.on_mark_film(move |w| detail::mark(&app, None, None, w));
-    }
-    {
-        let app = app.clone();
-        ui.on_download_episode(move |s, e| detail::download(&app, Some(s), Some(e), false));
-    }
-    {
-        let app = app.clone();
-        ui.on_download_season(move |s| detail::download(&app, Some(s), None, false));
-    }
-    {
-        let app = app.clone();
-        ui.on_download_film(move || detail::download(&app, None, None, false));
-    }
-    {
-        let app = app.clone();
-        ui.on_download_next(move || detail::download(&app, None, None, true));
-    }
-    {
-        let app = app.clone();
-        ui.on_detail_save(move || detail::save(&app));
-    }
-    {
-        let app = app.clone();
-        ui.on_detail_save_in(move |i| detail::save_in(&app, i));
-    }
-    {
-        let app = app.clone();
-        ui.on_detail_play(move || detail::play(&app, detail::Want::Next));
-    }
-    {
-        let app = app.clone();
-        ui.on_play_episode(move |s, e| detail::play(&app, detail::Want::Episode(s, e)));
-    }
+    on!(app, on_login_retry, || login::start(&app));
+    on!(app, on_home_retry, || home::load(&app));
+    on!(app, on_open_item, |id| detail::open(&app, i64::from(id)));
+    on!(app, on_detail_back, || nav::back(&app));
+    on!(app, on_detail_retry, || detail::retry(&app));
+    on!(app, on_pick_season, |i| detail::pick_season(&app, i));
+    on!(app, on_mark_episode, |s, e, w| detail::mark(&app, Some(s), Some(e), w));
+    on!(app, on_mark_season, |s, w| detail::mark(&app, Some(s), None, w));
+    on!(app, on_mark_film, |w| detail::mark(&app, None, None, w));
+    on!(app, on_download_episode, |s, e| detail::download(&app, Some(s), Some(e), false));
+    on!(app, on_download_season, |s| detail::download(&app, Some(s), None, false));
+    on!(app, on_download_film, || detail::download(&app, None, None, false));
+    on!(app, on_download_next, || detail::download(&app, None, None, true));
+    on!(app, on_detail_save, || detail::save(&app));
+    on!(app, on_detail_save_in, |i| detail::save_in(&app, i));
+    on!(app, on_detail_play, || detail::play(&app, detail::Want::Next));
+    on!(app, on_play_episode, |s, e| detail::play(&app, detail::Want::Episode(s, e)));
     // The banner's «Смотреть»: the title's page, where play knows where to go on.
-    {
-        let app = app.clone();
-        ui.on_play_item(move |id| detail::open(&app, i64::from(id)));
-    }
-    macro_rules! wire {
-        ($set:ident, $f:path) => {{
-            let app = app.clone();
-            ui.$set(move || $f(&app));
-        }};
-        ($set:ident, $f:path, $arg:ident) => {{
-            let app = app.clone();
-            ui.$set(move |$arg| $f(&app, $arg));
-        }};
-    }
-    {
-        let app = app.clone();
-        ui.on_pick_tab(move |i| home::pick_tab(&app, i.max(0) as usize));
-    }
-    {
-        let app = app.clone();
-        ui.on_search(move |t| search::edited(&app, &t));
-    }
-    wire!(on_player_toggle_pause, player::toggle_pause);
-    wire!(on_player_close, player::close);
-    wire!(on_player_next, player::next);
-    wire!(on_player_toggle_fullscreen, player::toggle_fullscreen);
-    wire!(on_pip_toggle, pip::toggle);
-    wire!(on_nav_back, nav::back);
-    wire!(on_player_frame, player::frame, d);
-    wire!(on_nav_forward, nav::forward);
-    wire!(on_search_filter, search::filtered);
-    {
-        let app = app.clone();
-        ui.on_card_hover(move |id, on| player::card_hover(&app, id, on));
-    }
-    {
-        let app = app.clone();
-        ui.on_tall_shown(move |n, on| player::tall_shown(&app, n, on));
-    }
-    wire!(on_pip_dropped, pip::dropped);
-    {
-        let app = app.clone();
-        ui.on_pip_drag(move |dx, dy| pip::drag(&app, dx, dy));
-    }
-    wire!(on_player_seek, player::seek, t);
-    wire!(on_player_step, player::step, d);
-    wire!(on_player_volume, player::volume, v);
-    wire!(on_player_pick_audio, player::pick_audio, i);
-    wire!(on_player_pick_sub, player::pick_sub, i);
-    wire!(on_player_pick_quality, player::pick_quality, i);
-    wire!(on_player_pick_speed, player::pick_speed, i);
-    wire!(on_player_hold_fast, player::hold_fast, on);
-    wire!(on_player_set_volume, player::set_volume, v);
-    wire!(on_player_toggle_mute, player::toggle_mute);
-    wire!(on_trailer_mute, player::trailer_mute);
-    wire!(on_hero_shown, player::hero_shown, id);
-    wire!(on_hero_hidden, player::hero_hidden);
+    on!(app, on_play_item, |id| detail::open(&app, i64::from(id)));
+    on!(app, on_pick_tab, |i| home::pick_tab(&app, i.max(0) as usize));
+    on!(app, on_search, |t| search::edited(&app, &t));
+    on!(app, on_player_toggle_pause, || player::toggle_pause(&app));
+    on!(app, on_player_close, || player::close(&app));
+    on!(app, on_player_next, || player::next(&app));
+    on!(app, on_player_toggle_fullscreen, || player::toggle_fullscreen(&app));
+    on!(app, on_pip_toggle, || pip::toggle(&app));
+    on!(app, on_nav_back, || nav::back(&app));
+    on!(app, on_player_frame, |d| player::frame(&app, d));
+    on!(app, on_nav_forward, || nav::forward(&app));
+    on!(app, on_search_filter, || search::filtered(&app));
+    on!(app, on_card_hover, |id, on| player::card_hover(&app, id, on));
+    on!(app, on_tall_shown, |n, on| player::tall_shown(&app, n, on));
+    on!(app, on_pip_dropped, || pip::dropped(&app));
+    on!(app, on_pip_drag, |dx, dy| pip::drag(&app, dx, dy));
+    on!(app, on_player_seek, |t| player::seek(&app, t));
+    on!(app, on_player_step, |d| player::step(&app, d));
+    on!(app, on_player_volume, |v| player::volume(&app, v));
+    on!(app, on_player_pick_audio, |i| player::pick_audio(&app, i));
+    on!(app, on_player_pick_sub, |i| player::pick_sub(&app, i));
+    on!(app, on_player_pick_quality, |i| player::pick_quality(&app, i));
+    on!(app, on_player_pick_speed, |i| player::pick_speed(&app, i));
+    on!(app, on_player_hold_fast, |on| player::hold_fast(&app, on));
+    on!(app, on_player_set_volume, |v| player::set_volume(&app, v));
+    on!(app, on_player_toggle_mute, || player::toggle_mute(&app));
+    on!(app, on_trailer_mute, || player::trailer_mute(&app));
+    on!(app, on_hero_shown, |id| player::hero_shown(&app, id));
+    on!(app, on_hero_hidden, || player::hero_hidden(&app));
     settings::wire(&ui, &app);
     relay::wire(&ui, &app);
     // KINOPUB_RELAY=1: the «Мой сервер» sheet open (checks).
@@ -277,91 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());
         home::load(&app);
         timing("home loaded");
-        // KINOPUB_TAB=<n>, KINOPUB_QUERY=<text>: a tab, a search (checks).
-        if let Some(tab) = std::env::var("KINOPUB_TAB").ok().and_then(|s| s.parse::<usize>().ok()) {
-            home::pick_tab(&app, tab);
-        }
-        if let Ok(q) = std::env::var("KINOPUB_QUERY") {
-            home::pick_tab(&app, home::SEARCH);
-            ui.set_query(q.as_str().into());
-            search::edited(&app, &q);
-        }
-        // KINOPUB_OPEN=<id>: straight to a title (for checks).
-        if let Some(id) = std::env::var("KINOPUB_OPEN").ok().and_then(|s| s.parse().ok()) {
-            detail::open(&app, id);
-        }
-        // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
-        // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `back`;
-        // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>`
-        // (picked from the player's menu), `pip`, `full`, `dl` (the season
-        // shown, downloaded), `shot:<file.png>`; the window's rect goes to
-        // the trace after each.
-        if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
-            let steps: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-            for (i, step) in steps.into_iter().enumerate() {
-                slint::Timer::single_shot(std::time::Duration::from_secs(4 * (i as u64 + 1)), move || {
-                    kinopub_core::trace::note(&format!("-- {step}"), std::time::Duration::ZERO);
-                    with_app(|app| {
-                        let Some(ui) = app.ui.upgrade() else { return };
-                        if let Some(n) = step.strip_prefix("tab:").and_then(|n| n.parse().ok()) {
-                            home::pick_tab(app, n);
-                        } else if let Some(q) = step.strip_prefix("q:") {
-                            home::pick_tab(app, home::SEARCH);
-                            ui.set_query(q.into());
-                            search::edited(app, q);
-                        } else if step == "back" {
-                            detail::back(app);
-                        } else if step == "play" {
-                            detail::play(app, detail::Want::Next);
-                        } else if let Some(list) = step.strip_prefix("quality:") {
-                            // `quality:0+1+0`: picks in a row (a hasty viewer).
-                            for i in list.split('+').filter_map(|n| n.parse().ok()) {
-                                player::pick_quality(app, i);
-                            }
-                        } else if let Some(i) = step.strip_prefix("voice:").and_then(|n| n.parse().ok()) {
-                            player::pick_audio(app, i);
-                        } else if step == "pip" {
-                            pip::toggle(app);
-                        } else if let Some(r) = step.strip_prefix("stretch:") {
-                            // `stretch:x/y/w/h`: as if the viewer resized the
-                            // window to there by its edge.
-                            let v: Vec<i32> = r.split('/').filter_map(|n| n.parse().ok()).collect();
-                            if let [x, y, w, h] = v[..] {
-                                chrome::resized_to(x, y, w, h);
-                            }
-                        } else if step == "full" {
-                            player::toggle_fullscreen(app);
-                        } else if step == "dl" {
-                            detail::download_shown_season(app);
-                        } else if let Some(path) = step.strip_prefix("shot:") {
-                            player::shot_window(&ui, std::ffi::OsStr::new(path));
-                        } else if let Ok(id) = step.parse() {
-                            detail::open(app, id);
-                        }
-                        // Where the window is now (and in which mode).
-                        let weak = ui.as_weak();
-                        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
-                            if let Some(ui) = weak.upgrade() {
-                                let (p, s) = (ui.window().position(), ui.window().size());
-                                let what = format!(
-                                    "window {}x{} at {},{} pip {} full {} max {} · os {:?} client {:?}",
-                                    s.width,
-                                    s.height,
-                                    p.x,
-                                    p.y,
-                                    ui.get_pip(),
-                                    ui.get_player_fullscreen(),
-                                    ui.window().is_maximized(),
-                                    chrome::rect(),
-                                    chrome::client()
-                                );
-                                kinopub_core::trace::note(&what, std::time::Duration::ZERO);
-                            }
-                        });
-                    });
-                });
-            }
-        }
+        checks::start(&app, &ui);
     } else {
         login::start(&app);
     }

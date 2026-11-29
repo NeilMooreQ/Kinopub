@@ -9,3 +9,6 @@ version.workspace = true
 [dependencies]
 kinopub-core = { path = "../kinopub-core" }
 serde_json.workspace = true
+
+[lints]
+workspace = true

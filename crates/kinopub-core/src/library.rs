@@ -998,7 +998,7 @@ impl Filter {
     }
 
     pub fn accepts(&self, i: &Item) -> bool {
-        (self.kinds.is_empty() || self.kinds.iter().any(|k| *k == i.kind))
+        (self.kinds.is_empty() || self.kinds.contains(&i.kind))
             && (self.genre.is_empty() || i.genres.iter().any(|g| g.title == self.genre))
             && (self.country.is_empty() || i.countries.iter().any(|c| c.title == self.country))
             && (self.year_from == 0 || i.year >= self.year_from)

@@ -16,6 +16,10 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version like 0.2.0" }
 if (git status --porcelain) { throw "Commit or stash the changes first" }
 if (git tag -l "v$Version") { throw "v$Version is already tagged" }
 
+# Nothing goes out with a failing test.
+cargo test --workspace
+if ($LASTEXITCODE) { throw "tests failed" }
+
 # The version, in the workspace (the lock follows on the build).
 $toml = Get-Content Cargo.toml -Raw
 $toml = $toml -replace '(?m)^(version = )"[^"]+"', "`$1`"$Version`""

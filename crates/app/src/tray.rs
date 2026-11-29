@@ -74,7 +74,7 @@ fn add(h: HWND) {
     // SAFETY: the exe's own icon resource (id 1, icon/kinopub.rc), small size.
     unsafe {
         let inst = GetModuleHandleW(std::ptr::null());
-        d.hIcon = LoadImageW(inst, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR) as HICON;
+        d.hIcon = LoadImageW(inst, std::ptr::dangling::<u16>(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR) as HICON;
     }
     for (slot, c) in d.szTip.iter_mut().zip("Kinopub".encode_utf16()) {
         *slot = c;

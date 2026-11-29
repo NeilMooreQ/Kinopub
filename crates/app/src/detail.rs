@@ -270,20 +270,15 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     ui.set_detail_loading(false);
     ui.set_detail_error("".into());
     let art = if item.posters.wide.is_empty() { &item.posters.big } else { &item.posters.wide };
-    let weak = app.ui.clone();
     if !(again && old.loaded) {
-    app.images.load(art, 1920, move |px| {
-        on_ui(&weak, move |ui| {
-            with_app(|app| {
-                if app.detail.borrow().generation == generation {
-                    let mut d = ui.get_detail();
-                    d.art = slint::Image::from_rgba8(px);
-                    d.loaded = true;
-                    ui.set_detail(d);
-                }
-            })
-        })
-    });
+        crate::picture(app, art, 1920, move |app, ui, picture| {
+            if app.detail.borrow().generation == generation {
+                let mut d = ui.get_detail();
+                d.art = picture;
+                d.loaded = true;
+                ui.set_detail(d);
+            }
+        });
     }
     // KINOPUB_PLAY: play at once (checks).
     static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -392,26 +387,21 @@ fn show_season(app: &Rc<App>, index: i32, focus: Option<(i32, i32)>) {
     ui.set_season_watched(!season.episodes.is_empty() && season.episodes.iter().all(watched));
     ui.set_episode_focus_tick(ui.get_episode_focus_tick().wrapping_add(1));
     for (i, e) in season.episodes.iter().enumerate() {
-        let weak = app.ui.clone();
         let still = extra_of(season.number, e.number).map(|x| x.still).filter(|s| !s.is_empty());
         let thumb = if e.thumbnail.is_empty() { still.unwrap_or_default() } else { e.thumbnail.clone() };
-        app.images.load(&thumb, 576, move |px| {
-            on_ui(&weak, move |_| {
-                with_app(|app| {
-                    let s = app.detail.borrow();
-                    if s.generation != generation {
-                        return;
-                    }
-                    if let Some(m) = &s.episodes
-                        && let Some(mut row) = m.row_data(i)
-                        && row.season == season.number
-                    {
-                        row.thumb = slint::Image::from_rgba8(px);
-                        row.loaded = true;
-                        m.set_row_data(i, row);
-                    }
-                })
-            })
+        crate::picture(app, &thumb, 576, move |app, _, picture| {
+            let s = app.detail.borrow();
+            if s.generation != generation {
+                return;
+            }
+            if let Some(m) = &s.episodes
+                && let Some(mut row) = m.row_data(i)
+                && row.season == season.number
+            {
+                row.thumb = picture;
+                row.loaded = true;
+                m.set_row_data(i, row);
+            }
         });
     }
 }
@@ -626,10 +616,6 @@ fn progress(v: &Video) -> f32 {
     if started(v) && v.duration > 0 { (v.watching.time as f32 / v.duration as f32).clamp(0.02, 1.) } else { 0. }
 }
 
-fn through(v: &Video) -> f32 {
-    if started(v) && v.duration > 0 { (v.watching.time as f32 / v.duration as f32).clamp(0.02, 1.) } else { 0. }
-}
-
 /// «осталось…» → «Осталось…».
 fn capital(s: &str) -> String {
     let mut c = s.chars();
@@ -645,7 +631,7 @@ fn next_up(item: &Item) -> Option<Next> {
     if !item.is_series() {
         let v = item.videos.first()?;
         return Some(if started(v) {
-            Next { season: None, number: v.number.max(1), resume: v.watching.time, label: "Продолжить".into(), note: capital(&left(v)), progress: through(v) }
+            Next { season: None, number: v.number.max(1), resume: v.watching.time, label: "Продолжить".into(), note: capital(&left(v)), progress: progress(v) }
         } else {
             Next {
                 season: None,
@@ -663,7 +649,7 @@ fn next_up(item: &Item) -> Option<Next> {
     // Where the viewer stopped: the last started episode; else the one
     // after the last watched; all watched: from the start.
     if let Some((s, e)) = all.iter().rev().find(|(_, e)| started(e)) {
-        return Some(Next { season: Some(*s), number: e.number, resume: e.watching.time, label: format!("Продолжить · {}", tag(*s, e)), note: capital(&left(e)), progress: through(e) });
+        return Some(Next { season: Some(*s), number: e.number, resume: e.watching.time, label: format!("Продолжить · {}", tag(*s, e)), note: capital(&left(e)), progress: progress(e) });
     }
     match all.iter().rposition(|(_, e)| watched(e)) {
         None => Some(Next { season: Some(first_s), number: first.number, resume: 0, label: format!("Смотреть · {}", tag(first_s, first)), note: String::new(), progress: 0. }),
@@ -875,15 +861,10 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
         });
     }
     let pic = |url: &str, width: u32, put: Box<dyn Fn(&crate::AppWindow, slint::Image) + Send>| {
-        let weak = app.ui.clone();
-        app.images.load(url, width, move |px| {
-            on_ui(&weak, move |ui| {
-                with_app(|app| {
-                    if app.detail.borrow().generation == generation {
-                        put(&ui, slint::Image::from_rgba8(px));
-                    }
-                })
-            })
+        crate::picture(app, url, width, move |app, ui, picture| {
+            if app.detail.borrow().generation == generation {
+                put(&ui, picture);
+            }
         });
     };
     if !e.logo.is_empty() {
@@ -924,21 +905,16 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
             if a.photo.is_empty() {
                 continue;
             }
-            let weak = app.ui.clone();
-            app.images.load(&a.photo, 240, move |px| {
-                on_ui(&weak, move |ui| {
-                    with_app(|app| {
-                        if app.detail.borrow().generation != generation {
-                            return;
-                        }
-                        let people = ui.get_people();
-                        if let Some(mut p) = people.row_data(i) {
-                            p.photo = slint::Image::from_rgba8(px);
-                            p.has_photo = true;
-                            people.set_row_data(i, p);
-                        }
-                    })
-                })
+            crate::picture(app, &a.photo, 240, move |app, ui, picture| {
+                if app.detail.borrow().generation != generation {
+                    return;
+                }
+                let people = ui.get_people();
+                if let Some(mut p) = people.row_data(i) {
+                    p.photo = picture;
+                    p.has_photo = true;
+                    people.set_row_data(i, p);
+                }
             });
         }
     }
@@ -970,7 +946,7 @@ fn similar(app: &Rc<App>, generation: u64, id: i64) {
     let model = Rc::new(VecModel::<crate::Card>::default());
     ui.set_similar(ModelRc::from(model.clone()));
     app.detail.borrow_mut().similar = Some(model);
-    let path = format!("items/similar");
+    let path = "items/similar".to_string();
     let query = [("id", id.to_string())];
     if let Some(page) = app.client.cached::<kinopub_core::Page<Item>>(&path, &query) {
         show_similar(app, generation, page.items);
@@ -1005,45 +981,6 @@ fn show_similar(app: &Rc<App>, generation: u64, items: Vec<Item>) {
 pub fn similar_cards(app: &Rc<App>, generation: u64) -> Option<Rc<VecModel<crate::Card>>> {
     let s = app.detail.borrow();
     (s.generation == generation).then(|| s.similar.clone()).flatten()
-}
-
-/// «2014 · Фантастика, Драма · США · 2 ч 49 мин».
-#[allow(dead_code)]
-fn info(i: &Item) -> String {
-    let mut parts: Vec<String> = vec![];
-    if i.year > 0 {
-        parts.push(i.year.to_string());
-    }
-    let genres: Vec<_> = i.genres.iter().take(3).map(|g| g.title.as_str()).collect();
-    if !genres.is_empty() {
-        parts.push(genres.join(", "));
-    }
-    if let Some(c) = i.countries.first() {
-        parts.push(c.title.clone());
-    }
-    if i.is_series() {
-        let n = i.seasons.len();
-        if n > 0 {
-            parts.push(format!("{n} {}", plural(n, "сезон", "сезона", "сезонов")));
-        }
-    } else {
-        let secs = if i.duration.average > 0 { i.duration.average } else { i.videos.first().map_or(0, |v| v.duration) };
-        if secs > 0 {
-            let (h, m) = (secs / 3600, (secs % 3600 + 30) / 60);
-            parts.push(if h > 0 { format!("{h} ч {m} мин") } else { format!("{m} мин") });
-        }
-    }
-    parts.join(" · ")
-}
-
-fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
-    match (n % 10, n % 100) {
-        (1, 11) => many,
-        (1, _) => one,
-        (2..=4, 12..=14) => many,
-        (2..=4, _) => few,
-        _ => many,
-    }
 }
 
 /// «Дом дракона / House of the Dragon» → («Дом дракона», «House of the Dragon»).
@@ -1092,13 +1029,5 @@ mod tests {
         let m = Item { kind: "movie".into(), videos: vec![ep(1, 0, 600)], ..Default::default() };
         assert_eq!(next_up(&m).unwrap().label, "Продолжить");
         assert_eq!(next_up(&m).unwrap().resume, 600);
-    }
-
-    #[test]
-    fn russian_plurals() {
-        assert_eq!(plural(1, "сезон", "сезона", "сезонов"), "сезон");
-        assert_eq!(plural(3, "сезон", "сезона", "сезонов"), "сезона");
-        assert_eq!(plural(11, "сезон", "сезона", "сезонов"), "сезонов");
-        assert_eq!(plural(22, "сезон", "сезона", "сезонов"), "сезона");
     }
 }

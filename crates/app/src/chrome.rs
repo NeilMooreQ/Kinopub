@@ -285,7 +285,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // Picture in picture resized: back into its corner, whole on
             // the screen (stretched past an edge, it hung off it).
             WM_EXITSIZEMOVE if SHAPE.load(Ordering::Relaxed) != 0 => {
-                slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(|app| crate::pip::dropped(app)));
+                slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(crate::pip::dropped));
             }
             // winit recomputes styles (maximize, focus): keep the frame's.
             WM_STYLECHANGING if w as i32 == GWL_STYLE && !FULL.load(Ordering::Relaxed) => {
@@ -325,14 +325,17 @@ pub fn install(window: &slint::Window) -> bool {
     HWND_.load(Ordering::Relaxed) != 0
 }
 
+/// This app's window, once it is up.
+fn own() -> Option<HWND> {
+    let h = HWND_.load(Ordering::Relaxed) as HWND;
+    (!h.is_null()).then_some(h)
+}
+
 /// Full screen (or back): square corners, no border line, the frame's
 /// styles not kept (Windows' own full screen popup).
 pub fn set_full(full: bool) {
     FULL.store(full, Ordering::Relaxed);
-    let h = HWND_.load(Ordering::Relaxed) as HWND;
-    if h.is_null() {
-        return;
-    }
+    let Some(h) = own() else { return };
     let corner: i32 = if full { 1 } else { 2 }; // DONOTROUND / ROUND
     let border: u32 = if full { 0xFFFF_FFFE } else { 0xFFFF_FFFF }; // none / default
     unsafe {
@@ -344,10 +347,7 @@ pub fn set_full(full: bool) {
 /// The window in front (back from the tray, or asked by a second start):
 /// restored if minimized.
 pub fn bring_forward() {
-    let h = HWND_.load(Ordering::Relaxed) as HWND;
-    if h.is_null() {
-        return;
-    }
+    let Some(h) = own() else { return };
     // SAFETY: our own window.
     unsafe {
         if IsIconic(h) != 0 {
@@ -361,10 +361,7 @@ pub fn bring_forward() {
 /// outside it).
 pub fn pointer_share() -> Option<(f32, f32)> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
-    let h = HWND_.load(Ordering::Relaxed) as HWND;
-    if h.is_null() {
-        return None;
-    }
+    let h = own()?;
     // SAFETY: our own window's geometry.
     unsafe {
         let mut p = POINT { x: 0, y: 0 };
@@ -384,10 +381,7 @@ pub fn pointer_share() -> Option<(f32, f32)> {
 /// The window in the middle of its screen's usable part.
 pub fn centre() {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
-    let h = HWND_.load(Ordering::Relaxed) as HWND;
-    if h.is_null() {
-        return;
-    }
+    let Some(h) = own() else { return };
     unsafe {
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
@@ -453,10 +447,7 @@ pub fn restore_normal() {
 /// (Slint's size is winit's inner size, which counts a frame this window
 /// has not got: the window came out taller than the picture.)
 pub fn place(x: i32, y: i32, w: i32, h: i32) {
-    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
-    if hwnd.is_null() {
-        return;
-    }
+    let Some(hwnd) = own() else { return };
     // SAFETY: this window.
     unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
 }
@@ -471,10 +462,7 @@ pub fn system_scale() -> f32 {
 /// the end of a resize told.
 pub fn resized_to(x: i32, y: i32, w: i32, h: i32) {
     place(x, y, w, h);
-    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
-    if hwnd.is_null() {
-        return;
-    }
+    let Some(hwnd) = own() else { return };
     // SAFETY: this window.
     unsafe { SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0) };
 }
@@ -492,7 +480,7 @@ pub fn client() -> Option<(i32, i32)> {
     let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
     let mut r: RECT = unsafe { std::mem::zeroed() };
     // SAFETY: this window; a RECT to fill.
-    (!hwnd.is_null() && unsafe { GetClientRect(hwnd, &mut r) } != 0).then(|| (r.right, r.bottom))
+    (!hwnd.is_null() && unsafe { GetClientRect(hwnd, &mut r) } != 0).then_some((r.right, r.bottom))
 }
 
 /// Not maximized (picture in picture sizes the window itself).
@@ -512,10 +500,7 @@ pub fn unmaximize() {
 /// only the frame comes back: picture in picture follows).
 pub fn full_screen(on: bool, restore: bool) {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
-    let h = HWND_.load(Ordering::Relaxed) as HWND;
-    if h.is_null() {
-        return;
-    }
+    let Some(h) = own() else { return };
     // SAFETY: this window's own style and placement.
     unsafe {
         if on {

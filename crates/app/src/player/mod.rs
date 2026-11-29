@@ -114,7 +114,23 @@ struct Now {
     audio: usize,
 }
 
+/// A title's video: an episode of a season, or a film's by its number.
+fn video_of(item: &Item, season: Option<i32>, number: i32) -> Option<&Video> {
+    match season {
+        Some(s) => item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
+        None => item.videos.iter().find(|v| v.number == number),
+    }
+}
+
 impl Now {
+    /// `video` of `item` in the quality and the voice asked for, where it
+    /// has them (else `pick_file`'s choice, the first voice).
+    fn of(item: &Item, season: Option<i32>, video: Video, quality: &str, voice: &str) -> Self {
+        let file = pick_file(&video, quality);
+        let audio = video.audios.iter().position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == voice)).unwrap_or(0);
+        Self { item: item.clone(), season, video, file, audio }
+    }
+
     /// One quality, one voice.
     /// The saved video's name: the title, the episode, the quality, the voice.
     fn key(&self) -> String {
@@ -284,19 +300,11 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
         sub_name = Some(sub);
     }
     let ui = app.ui.upgrade()?;
-    let video = match season {
-        Some(s) => item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
-        None => item.videos.iter().find(|v| v.number == number).or(item.videos.first()),
-    };
-    let video = video.cloned()?;
+    // A film's only video whatever number was asked.
+    let video = video_of(item, season, number).or(if season.is_none() { item.videos.first() } else { None }).cloned()?;
     // The quality and the voice chosen before, where this video has them.
-    let file = pick_file(&video, &app.player.quality.borrow());
-    let audio = video
-        .audios
-        .iter()
-        .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
-        .unwrap_or(0);
-    let now = Now { item: item.clone(), season, video: video.clone(), file, audio };
+    let now = Now::of(item, season, video.clone(), &app.player.quality.borrow(), &app.player.voice.borrow());
+    let (file, audio) = (now.file, now.audio);
     let Some((level, url)) = now.source() else {
         show_error(&ui, "у этого видео нет потока");
         return None;
@@ -395,11 +403,10 @@ fn load(url: String) {
     });
     WAITING.store(true, std::sync::atomic::Ordering::Relaxed);
     send(move |mpv| {
-        if let Err(e) = mpv.command(&["loadfile", &url, "replace"]) {
-            if let Some(w) = WINDOW.get() {
+        if let Err(e) = mpv.command(&["loadfile", &url, "replace"])
+            && let Some(w) = WINDOW.get() {
                 on_ui(w, move |ui| show_error(&ui, &e));
             }
-        }
     });
 }
 
@@ -440,7 +447,7 @@ fn event(app: &Rc<App>, ev: Ev) {
                     next_card(app, false);
                 }
             }
-            Ev::Prop(name, v) if name == "mute" => ui.set_trailer_muted(v > 0.5),
+            Ev::Prop("mute", v) => ui.set_trailer_muted(v > 0.5),
             Ev::Failed | Ev::Ended => {
                 let card = app.player.trailer_screen.get() == 4;
                 stop_trailer(app);
@@ -558,18 +565,8 @@ fn queue_next(app: &Rc<App>) {
         let now = app.player.now.borrow();
         let Some(n) = now.as_ref() else { return };
         let Some((season, number)) = smart_next(&n.item, n.season, n.video.number) else { return };
-        let video = match season {
-            Some(s) => n.item.seasons.iter().find(|x| x.number == s).and_then(|x| x.episodes.iter().find(|e| e.number == number)),
-            None => n.item.videos.iter().find(|v| v.number == number),
-        };
-        let Some(video) = video.cloned() else { return };
-        let file = pick_file(&video, &app.player.quality.borrow());
-        let audio = video
-            .audios
-            .iter()
-            .position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == *app.player.voice.borrow()))
-            .unwrap_or(0);
-        let next = Now { item: n.item.clone(), season, video, file, audio };
+        let Some(video) = video_of(&n.item, season, number).cloned() else { return };
+        let next = Now::of(&n.item, season, video, &app.player.quality.borrow(), &app.player.voice.borrow());
         // The kind of stream that plays this one (a refused kind is not
         // tried again for the next).
         let level = app.player.fallback.get();
@@ -662,9 +659,7 @@ pub fn download(app: &Rc<App>, item: &Item, season: Option<i32>, numbers: &[i32]
     };
     let mut n = 0;
     for video in videos.into_iter().filter(|v| numbers.is_empty() || numbers.contains(&v.number)) {
-        let file = pick_file(&video, &quality_pref);
-        let audio = video.audios.iter().position(|a| a.author.as_ref().is_some_and(|x| !x.title.is_empty() && x.title == voice_pref)).unwrap_or(0);
-        let now = Now { item: item.clone(), season, video, file, audio };
+        let now = Now::of(item, season, video, &quality_pref, &voice_pref);
         if let Some(url) = now.url() {
             crate::downloads::fetch_now(now.key(), url);
             n += 1;
