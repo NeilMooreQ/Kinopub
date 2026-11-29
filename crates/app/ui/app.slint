@@ -42,6 +42,11 @@ export component AppWindow inherits Window {
     // Login.
     in property <string> login-code;
     in property <string> login-url: "kino.watch/device";
+    /// The whole link, and it as a QR code.
+    in property <string> login-link;
+    in property <image> login-qr;
+    callback login-copy();
+    callback login-open();
     in property <string> login-status;
     in property <bool> login-failed;
     callback login-retry();
@@ -56,6 +61,27 @@ export component AppWindow inherits Window {
     in property <[Card]> results;
     in property <string> search-status;
     in property <string> library-status;
+    in property <bool> library-busy;
+    in property <[string]> search-recent;
+    callback search-accepted();
+    callback search-recent-pick(string);
+    callback search-recent-clear();
+    /// A line at the bottom for a moment (shown again as the tick is bumped).
+    in property <string> toast;
+    in property <int> toast-tick;
+    property <bool> toast-on;
+    changed toast-tick => {
+        root.toast-on = true;
+        toast-timer.restart();
+    }
+    toast-timer := Timer {
+        interval: 2200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.toast-on = false;
+        }
+    }
     in-out property <string> query;
     callback pick-tab(int);
     callback search(string);
@@ -355,6 +381,9 @@ export component AppWindow inherits Window {
             status: root.login-status;
             failed: root.login-failed;
             retry => { root.login-retry(); }
+            qr: root.login-qr;
+            copy => { root.login-copy(); }
+            open-link => { root.login-open(); }
         }
         if root.screen == 0: TouchArea {
             height: 48px;
@@ -377,6 +406,11 @@ export component AppWindow inherits Window {
             results: root.results;
             search-status: root.search-status;
             library-status: root.library-status;
+            library-busy: root.library-busy;
+            search-recent: root.search-recent;
+            search-accepted => { root.search-accepted(); }
+            search-recent-pick(t) => { root.search-recent-pick(t); }
+            search-recent-clear => { root.search-recent-clear(); }
             query <=> root.query;
             pick-tab(i) => { root.pick-tab(i); }
             settings => { root.open-settings(); }
@@ -535,6 +569,25 @@ export component AppWindow inherits Window {
             clear => { root.settings-clear(); }
             sync => { root.settings-sync(); }
             logout => { root.settings-logout(); }
+        }
+        // The toast: at the bottom, over everything.
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - (root.toast-on ? 36px : 16px);
+            width: toast-text.preferred-width + 44px;
+            height: 44px;
+            border-radius: self.height / 2;
+            background: Theme.menu;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: Theme.menu-shadow;
+            opacity: root.toast-on ? 1 : 0;
+            animate opacity, y { duration: 220ms; easing: ease-out; }
+            toast-text := Text {
+                text: root.toast;
+                color: Theme.text;
+                font-size: Theme.size-body;
+                font-weight: 600;
+            }
         }
         if root.relay-open: RelaySheet {
             on <=> root.relay-on;

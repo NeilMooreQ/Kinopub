@@ -69,8 +69,12 @@ pub fn outbox() {
     }
 }
 
-fn status(ui: &slint::Weak<AppWindow>, text: String) {
-    on_ui(ui, move |ui| ui.set_library_status(text.into()));
+/// The library's line on the search page; `busy`: still filling.
+fn status(ui: &slint::Weak<AppWindow>, text: String, busy: bool) {
+    on_ui(ui, move |ui| {
+        ui.set_library_status(text.into());
+        ui.set_library_busy(busy);
+    });
 }
 
 fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receiver<Wake>) {
@@ -88,16 +92,16 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
             // Only a first pass is worth a line: updates take a page or two.
             if (!lib.sync_state(kind).done || page < pages)
                 && done_pages % 5 == 1 {
-                    status(ui, format!("Библиотека загружается: {} тайтлов", fmt(lib.count())));
+                    status(ui, format!("Библиотека загружается: {} тайтлов", fmt(lib.count())), true);
                 }
         };
         // Through the household server: its catalog (read from kino.pub once
         // for everyone), not kino.pub page by page from here.
         let r = if client.via().is_some() { pull_catalog(client, lib, ui) } else { sync::sync_all(client, lib, &stop, &mut report) };
         match r {
-            Ok(()) => status(ui, format!("В библиотеке {} тайтлов", fmt(lib.count()))),
+            Ok(()) => status(ui, format!("В библиотеке {} тайтлов", fmt(lib.count())), false),
             Err(Error::LoggedOut) => {}
-            Err(e) => status(ui, format!("В библиотеке {} тайтлов · не обновилась: {e}", fmt(count))),
+            Err(e) => status(ui, format!("В библиотеке {} тайтлов · не обновилась: {e}", fmt(count)), false),
         }
         // Until the next round, send what gets queued; through the
         // household server, the viewer's own every minute too.
@@ -162,7 +166,7 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
             }
             break;
         }
-        status(ui, format!("Библиотека загружается с сервера: {} из {}", fmt(lib.count()), fmt(total)));
+        status(ui, format!("Библиотека загружается с сервера: {} из {}", fmt(lib.count()), fmt(total)), true);
         std::thread::sleep(spare(Duration::from_millis(100)));
     }
     let (mut fetched, mut id) = (num("pages_fetched"), num("pages_id"));

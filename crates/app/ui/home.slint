@@ -1,6 +1,6 @@
 import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton } from "parts.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton, Spinner } from "parts.slint";
 
 /// A titled row of cards that pages sideways with the arrows.
 component ShelfRow inherits Rectangle {
@@ -412,9 +412,16 @@ component KindPill inherits Rectangle {
 component SearchView inherits Rectangle {
     in property <[Card]> results;
     in property <string> status;
+    /// The library still fills (its line is the one shown): an arc turns.
+    in property <bool> busy;
     in-out property <string> query;
     callback edited(string);
     callback open(int);
+    /// The last searches; Enter in the field keeps what is typed.
+    in property <[string]> recent;
+    callback accepted();
+    callback pick-recent(string);
+    callback clear-recent();
     /// The filters (indexes into the lists below; 0 «any»): what kind, a
     /// genre, a country, years, the least rating, the order.
     in-out property <int> kind;
@@ -491,6 +498,7 @@ component SearchView inherits Rectangle {
             vertical-alignment: center;
             single-line: true;
             edited => { root.edited(self.text); }
+            accepted => { root.accepted(); }
             key-pressed(e) => { return field-keys.key(e); }
         }
     }
@@ -576,12 +584,73 @@ component SearchView inherits Rectangle {
             }
         }
     }
-    Text {
+    if root.busy: Spinner {
         x: Theme.side;
+        y: 236px + 2px;
+    }
+    Text {
+        x: Theme.side + (root.busy ? 22px : 0px);
         y: 236px;
         text: root.status;
         color: Theme.muted;
         font-size: Theme.size-body;
+    }
+    // Nothing asked for yet: the last searches, one a row.
+    if root.query == "" && !root.any && root.recent.length > 0: VerticalLayout {
+        x: Theme.side;
+        y: 276px;
+        width: min(720px, parent.width - 2 * Theme.side);
+        height: self.preferred-height;
+        HorizontalLayout {
+            height: 30px;
+            Text {
+                text: "Недавние запросы";
+                color: Theme.text;
+                font-size: Theme.size-body;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 0;
+                text: "Очистить";
+                color: cra.has-hover ? Theme.text : Theme.muted;
+                font-size: 13px;
+                vertical-alignment: center;
+                cra := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clear-recent(); }
+                }
+            }
+        }
+        for q in root.recent: Rectangle {
+            height: 40px;
+            border-radius: 10px;
+            background: qa.has-hover ? Theme.surface : transparent;
+            // A clock's face and hands.
+            Path {
+                x: 12px;
+                width: 16px;
+                height: 16px;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                commands: "M 8 1.5 A 6.5 6.5 0 1 1 7.99 1.5 Z M 8 4.5 L 8 8 L 10.5 9.5";
+                stroke: Theme.muted;
+                stroke-width: 1.6px;
+            }
+            Text {
+                x: 40px;
+                width: parent.width - 52px;
+                text: q;
+                color: Theme.text;
+                font-size: 15px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            qa := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.pick-recent(q); }
+            }
+        }
     }
     grid := Flickable {
         y: 262px;
@@ -675,6 +744,11 @@ export component HomePage inherits Rectangle {
     in property <[Card]> results;
     in property <string> search-status;
     in property <string> library-status;
+    in property <bool> library-busy;
+    in property <[string]> search-recent;
+    callback search-accepted();
+    callback search-recent-pick(string);
+    callback search-recent-clear();
     in-out property <string> query;
     in-out property <int> search-kind;
     in-out property <int> search-genre;
@@ -800,6 +874,12 @@ export component HomePage inherits Rectangle {
         // No name and no filters: how the library is; else the search's word.
         status: root.query == "" && root.search-kind == 0 && root.search-genre == 0 && root.search-country == 0
             && root.search-years == 0 && root.search-rating == 0 && root.search-sort == 0 ? root.library-status : root.search-status;
+        busy: root.library-busy && root.query == "" && root.search-kind == 0 && root.search-genre == 0 && root.search-country == 0
+            && root.search-years == 0 && root.search-rating == 0 && root.search-sort == 0;
+        recent: root.search-recent;
+        accepted => { root.search-accepted(); }
+        pick-recent(t) => { root.search-recent-pick(t); }
+        clear-recent => { root.search-recent-clear(); }
         query <=> root.query;
         edited(t) => { root.search(t); }
         kind <=> root.search-kind;

@@ -1,13 +1,18 @@
 import { Theme } from "theme.slint";
 import { Pill } from "parts.slint";
 
-/// The device login: a code to enter at kino.watch/device.
+/// The device login: a code to enter at kino.watch/device (the link opens
+/// in the browser; its QR code is for a phone). A click on the code copies
+/// it.
 export component LoginPage inherits Rectangle {
     in property <string> code;
     in property <string> url;
+    in property <image> qr;
     in property <string> status;
     in property <bool> failed;
     callback retry();
+    callback copy();
+    callback open-link();
     background: @radial-gradient(circle, #1d1d27 0%, Theme.bg 70%);
     VerticalLayout {
         alignment: center;
@@ -19,25 +24,85 @@ export component LoginPage inherits Rectangle {
             font-weight: 800;
             horizontal-alignment: center;
         }
-        Text {
-            text: "Откройте " + root.url + " на телефоне или компьютере и введите код";
-            color: Theme.muted;
-            font-size: 17px;
-            horizontal-alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: "Откройте";
+                color: Theme.muted;
+                font-size: 17px;
+            }
+            Text {
+                text: root.url;
+                color: la.has-hover ? #ffffff : Theme.text;
+                font-size: 17px;
+                font-weight: 600;
+                // (Underlined: a link.)
+                Rectangle {
+                    y: parent.height - 2px;
+                    height: 1px;
+                    background: Theme.muted;
+                }
+                la := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-link(); }
+                }
+                accessible-role: button;
+                accessible-label: "Открыть " + root.url + " в браузере";
+            }
+            Text {
+                text: "на телефоне или компьютере и введите код";
+                color: Theme.muted;
+                font-size: 17px;
+            }
         }
         HorizontalLayout {
             alignment: center;
+            spacing: 18px;
             Rectangle {
                 width: max(320px, c.preferred-width + 80px);
-                height: 120px;
+                height: 148px;
                 border-radius: 24px;
-                background: Theme.surface;
+                background: ca.has-hover && root.code != "" ? Theme.surface-hover : Theme.surface;
+                animate background { duration: 150ms; }
                 c := Text {
+                    y: 22px;
+                    height: 84px;
                     text: root.code == "" ? "· · ·" : root.code;
                     color: Theme.text;
                     font-size: 64px;
                     font-weight: 800;
                     letter-spacing: 12px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    y: parent.height - 34px;
+                    text: root.code == "" ? "" : "Нажмите, чтобы скопировать";
+                    color: Theme.faint;
+                    font-size: 13px;
+                }
+                ca := TouchArea {
+                    mouse-cursor: root.code != "" ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { root.copy(); }
+                }
+                accessible-role: button;
+                accessible-label: "Скопировать код " + root.code;
+            }
+            // The link for a phone's camera.
+            if root.qr.width > 0: Rectangle {
+                width: 148px;
+                height: 148px;
+                border-radius: 24px;
+                background: white;
+                Image {
+                    width: 124px;
+                    height: 124px;
+                    source: root.qr;
+                    image-rendering: pixelated;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-link(); }
                 }
             }
         }

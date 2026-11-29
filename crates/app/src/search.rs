@@ -68,6 +68,63 @@ fn filter(app: &Rc<App>) -> kinopub_core::library::Filter {
     }
 }
 
+/// The last searches, the newest first (kept in the library's notes).
+const RECENT: &str = "recent_searches";
+
+fn recent(app: &Rc<App>) -> Vec<String> {
+    app.library.meta(RECENT).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+fn show_recent(app: &Rc<App>, list: &[String]) {
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_search_recent(ModelRc::from(Rc::new(VecModel::from(list.iter().map(slint::SharedString::from).collect::<Vec<_>>()))));
+    }
+}
+
+/// `text` first among `list`: once, whatever its letters' case; a search
+/// typed further (or cut short) takes its earlier form's place; ten kept.
+fn with_recent(mut list: Vec<String>, text: &str) -> Vec<String> {
+    let low = text.to_lowercase();
+    list.retain(|q| {
+        let q = q.to_lowercase();
+        !(q.starts_with(&low) || low.starts_with(&q))
+    });
+    list.insert(0, text.to_string());
+    list.truncate(10);
+    list
+}
+
+/// The words searched for are worth keeping: a title was opened from the
+/// results, or Enter pressed in the field.
+pub fn remember(app: &Rc<App>) {
+    let Some(ui) = app.ui.upgrade() else { return };
+    let text = ui.get_query().trim().to_string();
+    if ui.get_tab() != crate::home::SEARCH as i32 || text.chars().count() < 2 {
+        return;
+    }
+    let list = with_recent(recent(app), &text);
+    app.library.set_meta(RECENT, &serde_json::to_string(&list).unwrap_or_default());
+    show_recent(app, &list);
+}
+
+/// The kept searches onto the page (at the start).
+pub fn load_recent(app: &Rc<App>) {
+    show_recent(app, &recent(app));
+}
+
+/// One of the kept searches again.
+pub fn pick_recent(app: &Rc<App>, text: &str) {
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_query(text.into());
+    }
+    edited(app, text);
+}
+
+pub fn clear_recent(app: &Rc<App>) {
+    app.library.set_meta(RECENT, "[]");
+    show_recent(app, &[]);
+}
+
 /// A filter changed: the same text again.
 pub fn filtered(app: &Rc<App>) {
     let text = app.ui.upgrade().map(|ui| ui.get_query().to_string()).unwrap_or_default();
@@ -196,3 +253,19 @@ fn add(app: &Rc<App>, generation: u64, more: Vec<crate::home::CardData>) {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_searches_keep_one_form_of_each() {
+        let list = with_recent(vec!["матр".into(), "Дюна".into()], "Матрица");
+        assert_eq!(list, ["Матрица", "Дюна"]);
+        let list = with_recent(list, "дюна");
+        assert_eq!(list, ["дюна", "Матрица"]);
+        let many = (0..12).fold(vec![], |l, i| with_recent(l, &format!("фильм {i:02}")));
+        assert_eq!(many.len(), 10);
+        assert_eq!(many[0], "фильм 11");
+    }
+}

@@ -52,6 +52,23 @@ export struct Hero {
 }
 
 /// A pill button: white (primary) or glass.
+/// Something goes on: a turning arc.
+export component Spinner inherits Rectangle {
+    in property <brush> ink: Theme.muted;
+    width: 14px;
+    height: 14px;
+    Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 8 1.8 A 6.2 6.2 0 0 1 14.2 8";
+        stroke: root.ink;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+    }
+}
+
 export component Pill inherits Rectangle {
     in property <string> label;
     in property <bool> primary;

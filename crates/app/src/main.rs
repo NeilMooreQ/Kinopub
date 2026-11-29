@@ -21,6 +21,7 @@ mod player;
 mod search;
 mod update;
 mod settings;
+mod shell;
 mod sound;
 mod tray;
 
@@ -64,6 +65,14 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 pub fn picture(app: &Rc<App>, url: &str, width: u32, put: impl FnOnce(&Rc<App>, AppWindow, slint::Image) + Send + 'static) {
     let weak = app.ui.clone();
     app.images.load(url, width, move |px| on_ui(&weak, move |ui| with_app(|app| put(app, ui, slint::Image::from_rgba8(px)))));
+}
+
+/// A line at the bottom of the window for a moment.
+pub fn toast(app: &Rc<App>, text: &str) {
+    if let Some(ui) = app.ui.upgrade() {
+        ui.set_toast(text.into());
+        ui.set_toast_tick(ui.get_toast_tick().wrapping_add(1));
+    }
 }
 
 /// How long the start takes, step by step: `start.log` in the data folder
@@ -110,7 +119,11 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     }
     on!(app, on_login_retry, || login::start(&app));
     on!(app, on_home_retry, || home::load(&app));
-    on!(app, on_open_item, |id| detail::open(&app, i64::from(id)));
+    on!(app, on_open_item, |id| {
+        // Out of the search's results: the words are worth keeping.
+        search::remember(&app);
+        detail::open(&app, i64::from(id))
+    });
     on!(app, on_detail_back, || nav::back(&app));
     on!(app, on_detail_retry, || detail::retry(&app));
     on!(app, on_pick_season, |i| detail::pick_season(&app, i));
@@ -130,6 +143,11 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_play_item, |id| detail::open(&app, i64::from(id)));
     on!(app, on_pick_tab, |i| home::pick_tab(&app, i.max(0) as usize));
     on!(app, on_search, |t| search::edited(&app, &t));
+    on!(app, on_search_accepted, || search::remember(&app));
+    on!(app, on_search_recent_pick, |t| search::pick_recent(&app, &t));
+    on!(app, on_search_recent_clear, || search::clear_recent(&app));
+    on!(app, on_login_copy, || login::copy_code(&app));
+    on!(app, on_login_open, || login::open_link(&app));
     on!(app, on_player_toggle_pause, || player::toggle_pause(&app));
     on!(app, on_player_close, || player::close(&app));
     on!(app, on_player_next, || player::next(&app));
@@ -220,9 +238,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     update::start();
     player::attach(&ui);
     if app.client.logged_in() {
+        let client = app.client.clone();
+        bg::run(move || login::register(&client));
         library_sync::start(app.client.clone(), app.library.clone(), app.ui.clone());
         home::load(&app);
         timing("home loaded");
+        search::load_recent(&app);
         checks::start(&app, &ui);
     } else {
         login::start(&app);
