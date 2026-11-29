@@ -212,6 +212,8 @@ export component AppWindow inherits Window {
     in property <float> player-level: 100;
     in property <bool> player-muted;
     in property <int> player-speed: 1;
+    in property <[string]> player-outputs;
+    in property <int> player-output;
     callback player-toggle-pause();
     callback player-seek(float);
     callback player-step(float);
@@ -225,6 +227,7 @@ export component AppWindow inherits Window {
     callback player-set-volume(float);
     callback player-toggle-mute();
     callback player-pick-speed(int);
+    callback player-pick-output(int);
     callback player-hold-fast(bool);
     forward-focus: keys;
     changed screen => {
@@ -463,6 +466,9 @@ export component AppWindow inherits Window {
                 set-volume(v) => { root.player-set-volume(v); }
                 toggle-mute => { root.player-toggle-mute(); }
                 pick-speed(i) => { root.player-pick-speed(i); }
+                outputs: root.player-outputs;
+                output: root.player-output;
+                pick-output(i) => { root.player-pick-output(i); }
                 hold-fast(on) => { root.player-hold-fast(on); }
                 toggle-pause => { root.player-toggle-pause(); keys.focus(); }
                 seek(t) => { root.player-seek(t); keys.focus(); }

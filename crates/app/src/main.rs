@@ -20,6 +20,7 @@ mod player;
 mod search;
 mod update;
 mod settings;
+mod sound;
 mod together;
 mod tray;
 
@@ -148,6 +149,7 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_player_pick_sub, |i| player::pick_sub(&app, i));
     on!(app, on_player_pick_quality, |i| player::pick_quality(&app, i));
     on!(app, on_player_pick_speed, |i| player::pick_speed(&app, i));
+    on!(app, on_player_pick_output, |i| player::pick_output(&app, i));
     on!(app, on_player_hold_fast, |on| player::hold_fast(&app, on));
     on!(app, on_player_set_volume, |v| player::set_volume(&app, v));
     on!(app, on_player_toggle_mute, || player::toggle_mute(&app));

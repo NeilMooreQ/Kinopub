@@ -58,6 +58,7 @@ const RENDER_OPENGL_FBO: c_int = 3;
 const RENDER_FLIP_Y: c_int = 4;
 const RENDER_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
+pub const FORMAT_NONE: c_int = 0;
 pub const FORMAT_FLAG: c_int = 3;
 pub const FORMAT_DOUBLE: c_int = 5;
 

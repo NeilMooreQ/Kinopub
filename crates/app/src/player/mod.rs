@@ -22,13 +22,14 @@ use std::{
 
 mod engine;
 mod names;
+mod outputs;
 mod progress;
 mod render;
 mod stills;
 mod switch;
 mod trailers;
 use progress::*;
-pub use {engine::*, names::*, render::*, stills::*, switch::*, trailers::*};
+pub use {engine::*, names::*, outputs::*, render::*, stills::*, switch::*, trailers::*};
 
 #[derive(Default)]
 pub struct State {
@@ -415,7 +416,7 @@ const LOCAL: u8 = 9;
 /// where the stream has them all, the quality as the master's edition
 /// (its variants run from the best, as kino.pub's files).
 fn stream_opts(mpv: &mpv::Mpv, level: u8, voice: i32, file: usize) {
-    mpv.set("aid", &if level == 0 || level == 2 { voice.to_string() } else { "auto".to_string() });
+    set_voice(mpv, &if level == 0 || level == 2 { voice.to_string() } else { "auto".to_string() });
     mpv.set("edition", &if level == 0 { file.to_string() } else { "auto".to_string() });
 }
 

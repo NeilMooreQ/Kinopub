@@ -13,7 +13,7 @@ pub(super) static JOBS: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
 pub(super) type Job = Box<dyn FnOnce(&'static mpv::Mpv) + Send>;
 
 /// mpv's properties heard of (an event names one by its place here, +1).
-pub(super) const WATCHED: [(&str, std::ffi::c_int); 12] = [
+pub(super) const WATCHED: [(&str, std::ffi::c_int); 13] = [
     ("time-pos", mpv::FORMAT_DOUBLE),
     ("duration", mpv::FORMAT_DOUBLE),
     ("pause", mpv::FORMAT_FLAG),
@@ -26,6 +26,9 @@ pub(super) const WATCHED: [(&str, std::ffi::c_int); 12] = [
     ("dwidth", mpv::FORMAT_DOUBLE),
     ("dheight", mpv::FORMAT_DOUBLE),
     ("demuxer-cache-time", mpv::FORMAT_DOUBLE),
+    // (Heard of with no value: read whole in `outputs`. Watching it also
+    // has mpv notice outputs plugged in and out.)
+    ("audio-device-list", mpv::FORMAT_NONE),
 ];
 
 /// The time and how far ahead is read change with every frame: told to the
@@ -89,6 +92,7 @@ pub(super) fn start() -> Result<(), String> {
             }
         });
         listen(mpv);
+        follow_default();
         Mutex::new(tx)
     });
     Ok(())
@@ -145,6 +149,10 @@ pub(super) fn listen(mpv: &'static mpv::Mpv) {
                 mpv::EVENT_PROPERTY_CHANGE => {
                     let p = unsafe { &*(e.data as *const mpv::mpv_event_property) };
                     let Some((name, _)) = (e.reply_userdata as usize).checked_sub(1).and_then(|i| WATCHED.get(i)) else { continue };
+                    if *name == "audio-device-list" {
+                        outputs_changed(mpv);
+                        continue;
+                    }
                     let Some(v) = mpv::property_value(p) else { continue };
                     let slot = match *name {
                         "time-pos" => Some(0),

@@ -20,7 +20,7 @@ pub fn pick_audio(app: &Rc<App>, i: i32) {
     // In the stream: switched in place; else its own stream, reloaded.
     let busy = app.player.pick.switching.get() || app.player.pick.switch_wait.running();
     if !busy && let Some(id) = app.player.pick.voice_tracks.borrow().get(&index).copied() {
-        send(move |mpv| mpv.set("aid", &id.to_string()));
+        send(move |mpv| set_voice(mpv, &id.to_string()));
         return;
     }
     switch(app);

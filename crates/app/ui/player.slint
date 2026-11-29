@@ -124,6 +124,21 @@ component Glyph inherits Rectangle {
         stroke-width: root.w;
         stroke-line-cap: round;
     }
+    // Headphones: where the sound goes.
+    if root.name == "output": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 2.6 10.5 L 2.6 8 A 5.4 5.4 0 0 1 13.4 8 L 13.4 10.5";
+        stroke: Theme.text;
+        stroke-width: root.w;
+        stroke-line-cap: round;
+    }
+    if root.name == "output": Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 1.8 9.4 L 4.6 9.4 L 4.6 13.8 L 3 13.8 Q 1.8 13.8 1.8 12.6 Z M 14.2 9.4 L 11.4 9.4 L 11.4 13.8 L 13 13.8 Q 14.2 13.8 14.2 12.6 Z";
+        fill: Theme.text;
+    }
     if root.name == "speed": Path {
         viewbox-width: 16;
         viewbox-height: 16;
@@ -313,14 +328,16 @@ export component PlayerPage inherits Rectangle {
     callback pick-sub(int);
     callback pick-quality(int);
     callback pick-speed(int);
+    /// Where the sound goes: Windows' default first, then each output.
+    in property <[string]> outputs;
+    in property <int> output;
+    callback pick-output(int);
     callback set-volume(float);
     callback toggle-mute();
     callback toggle-fullscreen();
     /// The picture held down: twice as fast while held (as on YouTube).
     callback hold-fast(bool);
     property <bool> fast;
-    /// The press that made it fast lets go: not a click (no pause).
-    property <bool> held;
     /// Small (picture in picture): the picture, play and the way back; the
     /// picture drags the window.
     in property <bool> compact;
@@ -364,7 +381,7 @@ export component PlayerPage inherits Rectangle {
     callback drag-by(length, length);
     callback dropped();
     property <bool> dragged;
-    /// 0 none, 1 audio, 2 subtitles, 3 quality, 4 speed.
+    /// 0 none, 1 audio, 2 subtitles, 3 quality, 4 speed, 5 the sound's output.
     property <int> menu;
     property <int> idle;
     property <bool> shown: root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed || vol.pressed;
@@ -432,9 +449,9 @@ export component PlayerPage inherits Rectangle {
             }
             if e.kind == PointerEventKind.up {
                 hold.running = false;
+                // (After `clicked`, which sees it still fast.)
                 if root.fast {
                     root.fast = false;
-                    root.held = true;
                     root.hold-fast(false);
                 }
             }
@@ -458,14 +475,12 @@ export component PlayerPage inherits Rectangle {
         }
         clicked => {
             root.idle = 0;
-            if root.held {
-                root.held = false;
-                return;
-            }
-            if root.dragged { return; }
+            // The press that made it fast lets go: not a click (no pause).
+            if root.fast || root.dragged { return; }
             if root.menu != 0 { root.menu = 0; } else { root.toggle-pause(); }
         }
         double-clicked => {
+            if root.fast { return; }
             if root.compact { root.pip(); } else { root.toggle-fullscreen(); }
         }
     }
@@ -778,7 +793,7 @@ export component PlayerPage inherits Rectangle {
             }
         }
 
-        // Bottom right: next, subtitles, voices, quality, speed.
+        // Bottom right: next, subtitles, voices, quality, the output, speed.
         Rectangle {
             visible: !root.compact;
             x: parent.width - self.width - 24px;
@@ -810,6 +825,14 @@ export component PlayerPage inherits Rectangle {
                     label: "Качество";
                     on: root.menu == 3;
                     clicked => { root.menu = root.menu == 3 ? 0 : 3; }
+                }
+                // (Windows' default and one output: nothing to pick.)
+                if root.outputs.length > 2: PillButton {
+                    hovered => { root.idle = 0; }
+                    glyph: "output";
+                    label: "Вывод звука";
+                    on: root.menu == 5;
+                    clicked => { root.menu = root.menu == 5 ? 0 : 5; }
                 }
                 PillButton {
                     hovered => { root.idle = 0; }
@@ -954,8 +977,8 @@ export component PlayerPage inherits Rectangle {
     }
     // The open menu: a list over the buttons, the current one marked.
     if root.menu != 0: menu-box := Rectangle {
-        property <[string]> options: root.menu == 1 ? root.audios : root.menu == 2 ? root.subs : root.menu == 3 ? root.qualities : root.speeds;
-        property <int> current: root.menu == 1 ? root.audio : root.menu == 2 ? root.sub : root.menu == 3 ? root.quality : root.speed;
+        property <[string]> options: root.menu == 1 ? root.audios : root.menu == 2 ? root.subs : root.menu == 3 ? root.qualities : root.menu == 5 ? root.outputs : root.speeds;
+        property <int> current: root.menu == 1 ? root.audio : root.menu == 2 ? root.sub : root.menu == 3 ? root.quality : root.menu == 5 ? root.output : root.speed;
         x: parent.width - 24px - self.width;
         width: 340px;
         height: min(parent.height - 260px, list.preferred-height + 16px);
@@ -999,6 +1022,7 @@ export component PlayerPage inherits Rectangle {
                             if root.menu == 2 { root.pick-sub(i); }
                             if root.menu == 3 { root.pick-quality(i); }
                             if root.menu == 4 { root.pick-speed(i); }
+                            if root.menu == 5 { root.pick-output(i); }
                             root.menu = 0;
                         }
                     }
