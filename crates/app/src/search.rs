@@ -82,7 +82,7 @@ pub fn load_facets(app: &Rc<App>) {
         return;
     }
     let (library, weak) = (app.library.clone(), app.ui.clone());
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let (genres, countries) = library.facets();
         on_ui(&weak, move |ui| {
             let model = |first: &str, v: Vec<String>| {
@@ -146,7 +146,7 @@ fn run(app: &Rc<App>, text: String) {
     // kino.pub's answer goes through the same filters.
     let f = filter(app);
     let (client, weak) = (app.client.clone(), app.ui.clone());
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let r = client.search(&text, None, 1);
         on_ui(&weak, move |ui| {
             with_app(|app| {

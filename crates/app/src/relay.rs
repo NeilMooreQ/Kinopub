@@ -60,7 +60,7 @@ pub fn check(app: &Rc<App>, nick: &str, key: &str) {
 
 /// «Готово»: saved, and the app goes through the relay (or kino.pub) now.
 pub fn done(app: &Rc<App>, on: bool, nick: &str, key: &str) {
-    let mut s = settings::get();
+    let mut s = settings::copy();
     let was = (s.server_on, s.server_nick.clone(), s.server_key.clone());
     s.server_on = on;
     s.server_nick = nick.trim().to_string();
@@ -87,7 +87,7 @@ pub fn done(app: &Rc<App>, on: bool, nick: &str, key: &str) {
 
 /// Off the relay (the account's «Выйти» through it).
 pub fn forget(app: &Rc<App>) {
-    let mut s = settings::get();
+    let mut s = settings::copy();
     s.server_on = false;
     settings::set(s);
     app.client.set_via(None);

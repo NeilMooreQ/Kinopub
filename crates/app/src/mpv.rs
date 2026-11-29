@@ -304,16 +304,15 @@ impl Drop for Render {
     }
 }
 
-/// A property change's value as f64 (doubles) or 0/1 (flags).
-pub fn property_value(p: &mpv_event_property) -> Option<(String, f64)> {
-    let name = unsafe { CStr::from_ptr(p.name) }.to_string_lossy().into_owned();
+/// A property change's value as f64 (doubles) or 0/1 (flags); NaN when
+/// the property has none now.
+pub fn property_value(p: &mpv_event_property) -> Option<f64> {
     if p.data.is_null() {
-        return Some((name, f64::NAN));
+        return Some(f64::NAN);
     }
-    let v = match p.format {
-        FORMAT_DOUBLE => unsafe { *(p.data as *const f64) },
-        FORMAT_FLAG => f64::from(unsafe { *(p.data as *const c_int) }),
-        _ => return None,
-    };
-    Some((name, v))
+    match p.format {
+        FORMAT_DOUBLE => Some(unsafe { *(p.data as *const f64) }),
+        FORMAT_FLAG => Some(f64::from(unsafe { *(p.data as *const c_int) })),
+        _ => None,
+    }
 }

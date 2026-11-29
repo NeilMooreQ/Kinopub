@@ -168,7 +168,7 @@ pub fn refresh(app: &Rc<App>) {
 
 fn fetch(app: &Rc<App>, generation: u64, id: i64) {
     let (client, weak, lib) = (app.client.clone(), app.ui.clone(), app.library.clone());
-    std::thread::spawn(move || match client.get_json(&format!("items/{id}"), &[]).and_then(|v| {
+    crate::bg::run(move || match client.get_json(&format!("items/{id}"), &[]).and_then(|v| {
         let item: Item = serde_json::from_value(v["item"].clone()).map_err(|e| Error::Format(e.to_string()))?;
         lib.put_detail(id, &v["item"]);
         Ok(item)
@@ -833,7 +833,7 @@ fn extras(app: &Rc<App>, generation: u64, item: &Item) {
         return;
     }
     let weak = app.ui.clone();
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let Some(e) = crate::extras::get(imdb, series) else { return };
         on_ui(&weak, move |_| with_app(|app| show_extras(app, generation, e, &directors)));
     });
@@ -855,7 +855,7 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
     // Looked up off the UI thread (the catalog, by IMDb number).
     if !e.similar.is_empty() {
         let (lib, weak, wanted) = (app.library.clone(), app.ui.clone(), e.similar.clone());
-        std::thread::spawn(move || {
+        crate::bg::run(move || {
             let found = lib.items_by_imdb(&wanted);
             on_ui(&weak, move |_| {
                 with_app(|app| {
@@ -976,7 +976,7 @@ fn similar(app: &Rc<App>, generation: u64, id: i64) {
         return;
     }
     let (client, weak, lib) = (app.client.clone(), app.ui.clone(), app.library.clone());
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         if let Ok(v) = client.get_json(&path, &query) {
             let raw = v["items"].as_array().cloned().unwrap_or_default();
             let _ = lib.put_items(&raw);

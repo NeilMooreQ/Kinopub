@@ -189,6 +189,26 @@ fn voice_name(a: &kinopub_core::Audio) -> String {
     s
 }
 
+/// mpv's properties heard of (an event names one by its place here, +1).
+const WATCHED: [(&str, std::ffi::c_int); 12] = [
+    ("time-pos", mpv::FORMAT_DOUBLE),
+    ("duration", mpv::FORMAT_DOUBLE),
+    ("pause", mpv::FORMAT_FLAG),
+    ("paused-for-cache", mpv::FORMAT_FLAG),
+    ("eof-reached", mpv::FORMAT_FLAG),
+    ("seeking", mpv::FORMAT_FLAG),
+    ("volume", mpv::FORMAT_DOUBLE),
+    ("mute", mpv::FORMAT_FLAG),
+    ("playlist-pos", mpv::FORMAT_DOUBLE),
+    ("dwidth", mpv::FORMAT_DOUBLE),
+    ("dheight", mpv::FORMAT_DOUBLE),
+    ("demuxer-cache-time", mpv::FORMAT_DOUBLE),
+];
+
+/// The time and how far ahead is read change with every frame: told to the
+/// UI this often (the last value always, a moment later).
+const THIN: std::time::Duration = std::time::Duration::from_millis(200);
+
 fn mpv_get() -> Result<&'static mpv::Mpv, String> {
     MPV.get_or_init(|| {
         let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
@@ -217,21 +237,8 @@ fn mpv_get() -> Result<&'static mpv::Mpv, String> {
             // KINOPUB_MUTE: silent (checks).
             ("mute", if std::env::var_os("KINOPUB_MUTE").is_some() { "yes" } else { "no" }),
         ])?;
-        for (id, name, format) in [
-            (1, "time-pos", mpv::FORMAT_DOUBLE),
-            (2, "duration", mpv::FORMAT_DOUBLE),
-            (3, "pause", mpv::FORMAT_FLAG),
-            (4, "paused-for-cache", mpv::FORMAT_FLAG),
-            (5, "eof-reached", mpv::FORMAT_FLAG),
-            (6, "seeking", mpv::FORMAT_FLAG),
-            (7, "volume", mpv::FORMAT_DOUBLE),
-            (8, "mute", mpv::FORMAT_FLAG),
-            (9, "playlist-pos", mpv::FORMAT_DOUBLE),
-            (10, "dwidth", mpv::FORMAT_DOUBLE),
-            (11, "dheight", mpv::FORMAT_DOUBLE),
-            (12, "demuxer-cache-time", mpv::FORMAT_DOUBLE),
-        ] {
-            mpv.observe(id, name, format);
+        for (i, (name, format)) in WATCHED.iter().enumerate() {
+            mpv.observe(i as u64 + 1, name, *format);
         }
         Ok(mpv)
     })
@@ -380,7 +387,10 @@ pub fn attach(ui: &AppWindow) {
                     let t0 = std::time::Instant::now();
                     crate::gl::around(gl, || r.draw(f.fbo, w as i32, h as i32));
                     fps_note(t0.elapsed());
-                    ui.set_video_tick(ui.get_video_tick().wrapping_add(1));
+                    // A card's cached layer is redrawn by this (see TallCard).
+                    if app.player.trailer.get() && app.player.trailer_screen.get() == 4 {
+                        ui.set_video_tick(ui.get_video_tick().wrapping_add(1));
+                    }
                     app.player.drawn.set(true);
                     if new {
                         app.player.bars.borrow_mut().clear();
@@ -531,7 +541,8 @@ fn load_still(key: &str) -> Option<slint::Image> {
 fn fps_note(draw: std::time::Duration) {
     use std::sync::Mutex;
     static S: Mutex<Option<(std::time::Instant, u32, u32, std::time::Duration)>> = Mutex::new(None);
-    if std::env::var_os("KINOPUB_FPS").is_none() {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("KINOPUB_FPS").is_some()) {
         return;
     }
     let mut s = S.lock().unwrap();
@@ -635,17 +646,50 @@ fn frame_due() {
 
 /// mpv's events, on their own thread, to the UI thread.
 fn listen(mpv: &'static mpv::Mpv) {
+    let tell = |ev: Ev| {
+        if let Some(w) = WINDOW.get() {
+            on_ui(w, move |_| with_app(|app| event(app, ev)));
+        }
+    };
     std::thread::spawn(move || {
+        // The thinned ones: when last told, and a value held back since.
+        let mut thin: [(std::time::Instant, Option<f64>); 2] = [(std::time::Instant::now() - THIN, None); 2];
+        let flush = |thin: &mut [(std::time::Instant, Option<f64>); 2], all: bool| {
+            for (slot, name) in [(0, "time-pos"), (1, "demuxer-cache-time")] {
+                if (all || thin[slot].0.elapsed() >= THIN)
+                    && let Some(v) = thin[slot].1.take()
+                {
+                    thin[slot].0 = std::time::Instant::now();
+                    tell(Ev::Prop(name, v));
+                }
+            }
+        };
         loop {
-            let Some(e) = mpv.wait_event(-1.) else { continue };
+            // A value held back: not longer than the pace.
+            let held = thin.iter().any(|t| t.1.is_some());
+            let Some(e) = mpv.wait_event(if held { 0.05 } else { -1. }) else {
+                flush(&mut thin, false);
+                continue;
+            };
             let ev = match e.event_id {
                 mpv::EVENT_SHUTDOWN => return,
                 mpv::EVENT_PROPERTY_CHANGE => {
                     let p = unsafe { &*(e.data as *const mpv::mpv_event_property) };
-                    match mpv::property_value(p) {
-                        Some((name, v)) => Ev::Prop(name, v),
-                        None => continue,
+                    let Some((name, _)) = (e.reply_userdata as usize).checked_sub(1).and_then(|i| WATCHED.get(i)) else { continue };
+                    let Some(v) = mpv::property_value(p) else { continue };
+                    let slot = match *name {
+                        "time-pos" => Some(0),
+                        "demuxer-cache-time" => Some(1),
+                        _ => None,
+                    };
+                    if let Some(slot) = slot {
+                        if thin[slot].0.elapsed() < THIN {
+                            thin[slot].1 = Some(v);
+                            continue;
+                        }
+                        thin[slot] = (std::time::Instant::now(), None);
                     }
+                    Ev::Prop(name, v)
                 }
                 mpv::EVENT_FILE_LOADED => Ev::Loaded,
                 mpv::EVENT_PLAYBACK_RESTART => Ev::Restarted,
@@ -659,15 +703,15 @@ fn listen(mpv: &'static mpv::Mpv) {
                 }
                 _ => continue,
             };
-            if let Some(w) = WINDOW.get() {
-                on_ui(w, move |_| with_app(|app| event(app, ev)));
-            }
+            // In mpv's order: what was held goes first.
+            flush(&mut thin, true);
+            tell(ev);
         }
     });
 }
 
 enum Ev {
-    Prop(String, f64),
+    Prop(&'static str, f64),
     Loaded,
     Restarted,
     Failed,
@@ -877,10 +921,10 @@ fn event(app: &Rc<App>, ev: Ev) {
     let Some(ui) = app.ui.upgrade() else { return };
     // The picture's shape: the texture follows it.
     if let Ev::Prop(name, v) = &ev
-        && (name == "dwidth" || name == "dheight")
+        && (*name == "dwidth" || *name == "dheight")
     {
         if v.is_finite() && *v > 0. {
-            let cell = if name == "dwidth" { &app.player.video_w } else { &app.player.video_h };
+            let cell = if *name == "dwidth" { &app.player.video_w } else { &app.player.video_h };
             cell.set(*v as f32);
             ui.window().request_redraw();
             // Picture in picture takes the picture's shape (no bars).
@@ -926,7 +970,7 @@ fn event(app: &Rc<App>, ev: Ev) {
         return;
     }
     match ev {
-        Ev::Prop(name, v) => match name.as_str() {
+        Ev::Prop(name, v) => match name {
             "time-pos" if v.is_finite() => {
                 ui.set_player_time(v as f32);
                 progress(app, v);
@@ -1264,8 +1308,10 @@ fn switched(app: &Rc<App>) {
         return;
     }
     app.player.switch_at.set(None);
+    // The other saved copies of the video go (a folder read: not here).
     if let Some(n) = app.player.now.borrow().as_ref() {
-        crate::downloads::forget_others(&format!("{}-{}-{}-", n.item.id, n.season.unwrap_or(0), n.video.number), &n.key());
+        let (prefix, key) = (format!("{}-{}-{}-", n.item.id, n.season.unwrap_or(0), n.video.number), n.key());
+        crate::bg::run(move || crate::downloads::forget_others(&prefix, &key));
     }
 }
 

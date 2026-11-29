@@ -260,13 +260,13 @@ impl Library {
     // ---- the catalog ----
 
     /// List entries (as kino.pub sends them) into the catalog.
-    /// In transactions of 200: the lock is let go between them, so a
+    /// In transactions of 64: the lock is let go between them, so a
     /// write of the viewer's own (where they stopped) does not wait for a
     /// whole batch. Returns how many were new or changed (a card kept as it
     /// is costs one read).
     pub fn put_items(&self, items: &[serde_json::Value]) -> Result<usize> {
         let mut n = 0;
-        for chunk in items.chunks(200) {
+        for chunk in items.chunks(64) {
             n += self.put_chunk(chunk)?;
             // A moment for a waiting writer (the lock is not fair: taken
             // again at once, it would keep the other waiting all along).

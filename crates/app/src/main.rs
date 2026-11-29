@@ -1,6 +1,7 @@
 //! Kinopub: kino.pub for Windows, in the manner of the Apple TV app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bg;
 mod chrome;
 mod detail;
 mod downloads;

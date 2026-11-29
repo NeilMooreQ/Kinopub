@@ -204,7 +204,7 @@ pub fn load(app: &Rc<App>) {
             ui.set_user(u.username.into());
         }
         let (client, weak) = (app.client.clone(), app.ui.clone());
-        std::thread::spawn(move || {
+        crate::bg::run(move || {
             if let Ok(u) = client.user() {
                 on_ui(&weak, move |ui| ui.set_user(u.username.into()));
             }
@@ -249,7 +249,7 @@ fn load_tab(app: &Rc<App>, tab: usize) {
     };
     let worker = |job: Box<dyn FnOnce(&Client, slint::Weak<crate::AppWindow>) + Send>| {
         let (client, weak) = (app.client.clone(), app.ui.clone());
-        std::thread::spawn(move || job(&client, weak));
+        crate::bg::run(move || job(&client, weak));
     };
     // The banner: what is watched most now, the page's kinds in turn.
     let kinds = banner_of(tab);
@@ -292,7 +292,7 @@ fn load_tab(app: &Rc<App>, tab: usize) {
             })
             .collect();
         let (library, weak) = (app.library.clone(), app.ui.clone());
-        std::thread::spawn(move || {
+        crate::bg::run(move || {
             let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
             let heroes: Vec<HeroData> =
                 library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
@@ -628,7 +628,7 @@ fn card_logo(app: &Rc<App>, target: Target, i: usize, imdb: i64, series: bool) {
         return;
     }
     let weak = app.ui.clone();
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let Some(e) = crate::extras::get(imdb, series) else { return };
         if !e.logo.is_empty() {
             on_ui(&weak, move |_| put(e.logo));
@@ -682,7 +682,7 @@ fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, imdb: i64, se
         return;
     }
     let weak = app.ui.clone();
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let Some(e) = crate::extras::get(imdb, series) else { return };
         if !e.logo.is_empty() {
             on_ui(&weak, move |_| put(e.logo));
@@ -801,7 +801,7 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
     }
     // Not asked yet: IMDb in one go, then the pictures.
     let (weak, library) = (app.ui.clone(), app.library.clone());
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let ids: Vec<i64> = later.iter().map(|l| l.1).collect();
         let got = crate::extras::posters(&ids);
         library.put_posters(&got);

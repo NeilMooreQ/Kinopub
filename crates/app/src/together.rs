@@ -124,7 +124,7 @@ fn stream(client: &Arc<Client>, generation: u64, weak: &slint::Weak<crate::AppWi
 /// A command for the server, in the background; `then` gets its answer.
 fn post(app: &Rc<App>, path: &'static str, body: Value, then: Option<Box<dyn FnOnce(&Rc<App>, Value) + Send>>) {
     let (client, weak) = (app.client.clone(), app.ui.clone());
-    std::thread::spawn(move || {
+    crate::bg::run(move || {
         let conn = CONN.load(Ordering::Relaxed);
         if let Ok(answer) = client.room(path, &body, conn)
             && let Some(then) = then

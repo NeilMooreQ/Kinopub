@@ -49,20 +49,26 @@ pub fn default_preload_dir() -> PathBuf {
     crate::data_dir().join("preload")
 }
 
-static SETTINGS: RwLock<Option<Settings>> = RwLock::new(None);
+static SETTINGS: RwLock<Option<std::sync::Arc<Settings>>> = RwLock::new(None);
 
 fn file() -> PathBuf {
     crate::data_dir().join("settings.json")
 }
 
-/// The settings now (read once from disk).
-pub fn get() -> Settings {
+/// The settings now (read once from disk; shared, not copied).
+pub fn get() -> std::sync::Arc<Settings> {
     if let Some(s) = SETTINGS.read().unwrap().clone() {
         return s;
     }
     let s: Settings = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let s = std::sync::Arc::new(s);
     *SETTINGS.write().unwrap() = Some(s.clone());
     s
+}
+
+/// A copy to change and `set`.
+pub fn copy() -> Settings {
+    (*get()).clone()
 }
 
 pub fn set(s: Settings) {
@@ -70,7 +76,7 @@ pub fn set(s: Settings) {
         let _ = std::fs::create_dir_all(crate::data_dir());
         kinopub_core::cache::write_whole(&file(), &json);
     }
-    *SETTINGS.write().unwrap() = Some(s);
+    *SETTINGS.write().unwrap() = Some(std::sync::Arc::new(s));
 }
 
 /// Nothing about what is watched goes to kino.pub: the setting, and always
@@ -124,7 +130,7 @@ pub fn close(app: &Rc<App>) {
 
 /// A switch flipped: `name` as in the UI.
 pub fn flag(app: &Rc<App>, name: &str, on: bool) {
-    let mut s = get();
+    let mut s = copy();
     match name {
         "anonymous" => s.anonymous = on,
         "extras" => s.extras = on,
@@ -144,7 +150,7 @@ pub fn flag(app: &Rc<App>, name: &str, on: bool) {
 }
 
 pub fn preload_gb(app: &Rc<App>, gb: f32) {
-    let mut s = get();
+    let mut s = copy();
     s.preload_gb = (gb * 2.).round() / 2.;
     set(s);
     show(app);
@@ -153,7 +159,7 @@ pub fn preload_gb(app: &Rc<App>, gb: f32) {
 /// The read-ahead folder: what the viewer typed (made if missing), or the
 /// default back with an empty field.
 pub fn preload_dir(app: &Rc<App>, dir: &str) {
-    let mut s = get();
+    let mut s = copy();
     let dir = dir.trim();
     s.preload_dir = if dir.is_empty() { default_preload_dir().to_string_lossy().into_owned() } else { dir.to_string() };
     let ok = std::fs::create_dir_all(&s.preload_dir).is_ok();
@@ -169,7 +175,7 @@ pub fn preload_dir(app: &Rc<App>, dir: &str) {
 /// The answers, the posters and the read-ahead removed (the library and
 /// what is the viewer's own stay).
 pub fn clear_caches(app: &Rc<App>) {
-    let dirs = [crate::data_dir().join("api"), crate::data_dir().join("images"), PathBuf::from(get().preload_dir), crate::downloads::dir()];
+    let dirs = [crate::data_dir().join("api"), crate::data_dir().join("images"), PathBuf::from(&get().preload_dir), crate::downloads::dir()];
     let mut freed = 0;
     for d in &dirs {
         if let Ok(rd) = std::fs::read_dir(d) {
