@@ -86,6 +86,63 @@ export component Pill inherits Rectangle {
     accessible-label: root.label;
 }
 
+/// A trailer's sound, on or off: a round button over the picture.
+export component MuteButton inherits Rectangle {
+    in property <bool> muted;
+    callback clicked();
+    width: 36px;
+    height: 36px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? #ffffff40 : #00000070;
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.muted ? "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5" : "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
+        stroke: Theme.text;
+        stroke-width: 1.4px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.muted ? "Включить звук" : "Выключить звук";
+}
+
+/// A small label on a picture («Новинка», «Новые серии»).
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <length> pad: 14px;
+    in property <color> ink: Theme.text;
+    in property <length> size: Theme.size-small;
+    height: 22px;
+    width: t.preferred-width + root.pad;
+    border-radius: 6px;
+    background: Theme.badge;
+    t := Text {
+        text: root.text;
+        color: root.ink;
+        font-size: root.size;
+        font-weight: 700;
+    }
+}
+
+/// How far a video is watched: a thin line near a picture's bottom edge.
+export component ProgressLine inherits Rectangle {
+    in property <float> part;
+    height: 4px;
+    border-radius: 2px;
+    background: #ffffff40;
+    Rectangle {
+        x: 0;
+        width: parent.width * min(1, root.part);
+        border-radius: 2px;
+        background: Theme.primary;
+    }
+}
+
 /// A round arrow to page a shelf.
 export component Arrow inherits Rectangle {
     in property <bool> left;
@@ -168,33 +225,16 @@ export component PosterCard inherits Rectangle {
             opacity: root.hot ? 1 : 0;
             animate opacity { duration: 220ms; }
         }
-        if root.card.progress > 0: Rectangle {
+        if root.card.progress > 0: ProgressLine {
             x: 10px;
             y: parent.height - 12px;
             width: parent.width - 20px;
-            height: 4px;
-            border-radius: 2px;
-            background: #ffffff40;
-            Rectangle {
-                x: 0;
-                width: parent.width * min(1, root.card.progress);
-                border-radius: 2px;
-                background: Theme.primary;
-            }
+            part: root.card.progress;
         }
-        if root.card.badge != "": Rectangle {
+        if root.card.badge != "": Badge {
             x: parent.width - self.width - 8px;
             y: 8px;
-            height: 22px;
-            width: b.preferred-width + 14px;
-            border-radius: 6px;
-            background: Theme.badge;
-            b := Text {
-                text: root.card.badge;
-                color: Theme.text;
-                font-size: Theme.size-small;
-                font-weight: 700;
-            }
+            text: root.card.badge;
         }
     }
     if root.captions: Text {
@@ -386,19 +426,10 @@ export component WideCard inherits Rectangle {
             height: 64px;
             background: @linear-gradient(0deg, #000000c8 0%, #00000000 100%);
         }
-        if root.card.badge != "": Rectangle {
+        if root.card.badge != "": Badge {
             x: parent.width - self.width - 10px;
             y: 10px;
-            height: 22px;
-            width: b.preferred-width + 14px;
-            border-radius: 6px;
-            background: Theme.badge;
-            b := Text {
-                text: root.card.badge;
-                color: Theme.text;
-                font-size: Theme.size-small;
-                font-weight: 700;
-            }
+            text: root.card.badge;
         }
         Text {
             x: 14px;
@@ -543,17 +574,11 @@ export component TallCard inherits Rectangle {
             spacing: 6px;
             if root.card.badge != "": HorizontalLayout {
                 alignment: start;
-                Rectangle {
+                Badge {
+                    text: root.card.badge;
                     height: 20px;
-                    width: tb.preferred-width + 14px;
-                    border-radius: 6px;
                     background: #000000b0;
-                    tb := Text {
-                        text: root.card.badge;
-                        color: Theme.text;
-                        font-size: 11px;
-                        font-weight: 700;
-                    }
+                    size: 11px;
                 }
             }
             if root.card.has-logo: HorizontalLayout {

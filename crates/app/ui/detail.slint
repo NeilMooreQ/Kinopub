@@ -4,7 +4,7 @@
 // you got, «+» — and the cast at the bottom right. Below: the season and its
 // episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
-import { Card, Pill, Arrow, Wheel, PosterCard, Scroller } from "parts.slint";
+import { Card, Pill, Arrow, Wheel, PosterCard, Scroller, ProgressLine, MuteButton } from "parts.slint";
 import { Together } from "together.slint";
 
 /// A title's page head.
@@ -212,19 +212,11 @@ component EpisodeCard inherits Rectangle {
                 stroke-width: 2px;
             }
         }
-        if root.ep.progress > 0: Rectangle {
+        if root.ep.progress > 0: ProgressLine {
             x: 12px;
             y: parent.height - 12px;
             width: parent.width - 24px;
-            height: 4px;
-            border-radius: 2px;
-            background: #ffffff40;
-            Rectangle {
-                x: 0;
-                width: parent.width * min(1, root.ep.progress);
-                border-radius: 2px;
-                background: Theme.primary;
-            }
+            part: root.ep.progress;
         }
     }
     VerticalLayout {
@@ -528,28 +520,11 @@ export component DetailPage inherits Rectangle {
                         opacity: root.trailer-shown ? 1 : 0;
                         animate opacity { duration: 600ms; }
                     }
-                    if root.trailer-shown: Rectangle {
+                    if root.trailer-shown: MuteButton {
                         x: parent.width - Theme.side - self.width;
                         y: 46px;
-                        width: 36px;
-                        height: 36px;
-                        border-radius: self.height / 2;
-                        background: tma.has-hover ? #ffffff40 : #00000070;
-                        Path {
-                            width: 16px;
-                            height: 16px;
-                            viewbox-width: 16;
-                            viewbox-height: 16;
-                            commands: root.trailer-muted ? "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5" : "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
-                            stroke: Theme.text;
-                            stroke-width: 1.4px;
-                        }
-                        tma := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.trailer-mute(); }
-                        }
-                        accessible-role: button;
-                        accessible-label: root.trailer-muted ? "Включить звук" : "Выключить звук";
+                        muted: root.trailer-muted;
+                        clicked => { root.trailer-mute(); }
                     }
                     Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
                     // Last: the bottom is the page's own colour, whatever is above.

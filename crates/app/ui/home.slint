@@ -1,7 +1,7 @@
 import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 import { TogetherView, Together } from "together.slint";
-import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller } from "parts.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton } from "parts.slint";
 
 /// A titled row of cards that pages sideways with the arrows.
 component ShelfRow inherits Rectangle {
@@ -188,17 +188,12 @@ component HeroBanner inherits Rectangle {
                 spacing: 10px;
                 if h.badge != "": HorizontalLayout {
                     alignment: start;
-                    Rectangle {
-                        height: 22px;
-                        width: hb.preferred-width + 16px;
-                        border-radius: 6px;
+                    Badge {
+                        text: h.badge;
+                        pad: 16px;
                         background: #ffffffe8;
-                        hb := Text {
-                            text: h.badge;
-                            color: Theme.on-primary;
-                            font-size: 11px;
-                            font-weight: 700;
-                        }
+                        ink: Theme.on-primary;
+                        size: 11px;
                     }
                 }
                 // The logo; under the pointer, the title in plain letters.
@@ -333,28 +328,11 @@ component HeroBanner inherits Rectangle {
             }
         }
         // The trailer's sound, top right.
-        if root.trailer: Rectangle {
+        if root.trailer: MuteButton {
             x: parent.width - Theme.side - self.width;
             y: 80px;
-            width: 36px;
-            height: 36px;
-            border-radius: self.height / 2;
-            background: ma.has-hover ? #ffffff40 : #00000070;
-            Path {
-                width: 16px;
-                height: 16px;
-                viewbox-width: 16;
-                viewbox-height: 16;
-                commands: root.muted ? "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 L 15 10.5 M 15 5.5 L 10.5 10.5" : "M 1 5.5 L 4 5.5 L 8 2 L 8 14 L 4 10.5 L 1 10.5 Z M 10.5 5.5 A 3.5 3.5 0 0 1 10.5 10.5 M 12.5 3 A 7 7 0 0 1 12.5 13";
-                stroke: Theme.text;
-                stroke-width: 1.4px;
-            }
-            ma := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.mute(); }
-            }
-            accessible-role: button;
-            accessible-label: root.muted ? "Включить звук" : "Выключить звук";
+            muted: root.muted;
+            clicked => { root.mute(); }
         }
         // Turns every 9 s; a trailer plays to its end first.
         Timer {
