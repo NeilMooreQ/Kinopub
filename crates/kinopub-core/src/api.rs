@@ -142,8 +142,7 @@ impl Client {
     /// The kept answer to a GET, if any.
     pub fn cached<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Option<T> {
         let body = self.cache.as_ref()?.get(path, query)?;
-        let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-        serde_json::from_value(v).ok()
+        serde_json::from_str(&body).ok()
     }
 
     pub fn logged_in(&self) -> bool {
@@ -501,28 +500,6 @@ impl Client {
             q.push(("season", s.to_string()));
         }
         self.get_json("watching/toggle", &q).map(drop)
-    }
-
-    pub fn genres(&self, kind: ContentType) -> Result<Vec<Named>> {
-        Ok(self.get::<Page<Named>>("genres", &[("type", kind.key().into())])?.items)
-    }
-
-    pub fn bookmark_folders(&self) -> Result<Vec<Folder>> {
-        Ok(self.get::<Page<Folder>>("bookmarks", &[])?.items)
-    }
-    pub fn bookmark_folders_cached(&self) -> Option<Vec<Folder>> {
-        Some(self.cached::<Page<Folder>>("bookmarks", &[])?.items)
-    }
-
-    pub fn bookmarks(&self, folder: i64, page: u32) -> Result<Page<Item>> {
-        self.get(&format!("bookmarks/{folder}"), &[("page", page.max(1).to_string())])
-    }
-    pub fn bookmarks_cached(&self, folder: i64, page: u32) -> Option<Page<Item>> {
-        self.cached(&format!("bookmarks/{folder}"), &[("page", page.max(1).to_string())])
-    }
-
-    pub fn collections(&self, page: u32) -> Result<Page<Collection>> {
-        self.get("collections/index", &[("page", page.max(1).to_string()), ("sort", "-updated".into())])
     }
 }
 

@@ -126,8 +126,7 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
     let mut seq = num("catalog_seq");
     loop {
         let v = client.me(&format!("catalog?seq={seq}&limit=500"), None)?;
-        let items = v["items"].as_array().cloned().unwrap_or_default();
-        lib.put_items(&items)?;
+        lib.put_items(v["items"].as_array().map_or(&[], Vec::as_slice))?;
         seq = v["seq"].as_i64().unwrap_or(seq);
         lib.set_meta("catalog_seq", &seq.to_string());
         let total = v["total"].as_i64().unwrap_or(0);
@@ -147,13 +146,14 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
     let (mut fetched, mut id) = (num("pages_fetched"), num("pages_id"));
     loop {
         let v = client.me(&format!("catalog/details?fetched={fetched}&id={id}&limit=100"), None)?;
-        for p in v["pages"].as_array().into_iter().flatten() {
-            if let (Some(pid), Some(at)) = (p["id"].as_i64(), p["fetched"].as_i64())
-                && p["page"]["item"].is_object()
-            {
-                lib.put_detail_at(pid, &p["page"]["item"].to_string(), at);
-            }
-        }
+        let pages: Vec<(i64, String, i64)> = v["pages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["page"]["item"].is_object())
+            .filter_map(|p| Some((p["id"].as_i64()?, p["page"]["item"].to_string(), p["fetched"].as_i64()?)))
+            .collect();
+        lib.put_details_at(&pages);
         fetched = v["next"]["fetched"].as_i64().unwrap_or(fetched);
         id = v["next"]["id"].as_i64().unwrap_or(id);
         lib.set_meta("pages_fetched", &fetched.to_string());

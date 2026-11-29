@@ -3,21 +3,78 @@
 //! read from either form.
 use serde::{Deserialize, Deserializer};
 
+/// A scalar as kino.pub may send it: read once, with no tree in between.
+enum Loose {
+    Int(i64),
+    Float(f64),
+    Text(String),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for Loose {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Loose;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a number, a string or null")
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Loose, E> {
+                Ok(Loose::Int(v))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Loose, E> {
+                Ok(i64::try_from(v).map_or(Loose::Float(v as f64), Loose::Int))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<Loose, E> {
+                Ok(Loose::Float(v))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Loose, E> {
+                Ok(Loose::Text(v.to_string()))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Loose, E> {
+                Ok(Loose::Text(v))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_unit<E>(self) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_none<E>(self) -> Result<Loose, E> {
+                Ok(Loose::Other)
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Loose, D::Error> {
+                Loose::deserialize(d)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Loose, A::Error> {
+                while a.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(Loose::Other)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Loose, A::Error> {
+                while a.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(Loose::Other)
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 /// A number sent as a number, a string, or null.
 fn num<'de, D: Deserializer<'de>, T: std::str::FromStr + Default + TryFrom<i64>>(d: D) -> Result<T, D::Error> {
-    Ok(match serde_json::Value::deserialize(d)? {
-        serde_json::Value::Number(n) => n.as_i64().and_then(|n| T::try_from(n).ok()).unwrap_or_default(),
-        serde_json::Value::String(s) => s.trim().parse().unwrap_or_default(),
+    Ok(match Loose::deserialize(d)? {
+        Loose::Int(n) => T::try_from(n).unwrap_or_default(),
+        Loose::Text(s) => s.trim().parse().unwrap_or_default(),
         _ => T::default(),
     })
 }
 
 /// A decimal sent as a number, a string, or null.
 fn float<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
-    Ok(match serde_json::Value::deserialize(d)? {
-        serde_json::Value::Number(n) => n.as_f64().map(|n| n as f32),
-        serde_json::Value::String(s) => s.trim().parse().ok(),
-        _ => None,
+    Ok(match Loose::deserialize(d)? {
+        Loose::Int(n) => Some(n as f32),
+        Loose::Float(n) => Some(n as f32),
+        Loose::Text(s) => s.trim().parse().ok(),
+        Loose::Other => None,
     })
 }
 
@@ -28,10 +85,11 @@ fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, 
 
 /// A string that may come as null or a number.
 fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    Ok(match serde_json::Value::deserialize(d)? {
-        serde_json::Value::String(s) => s,
-        serde_json::Value::Number(n) => n.to_string(),
-        _ => String::new(),
+    Ok(match Loose::deserialize(d)? {
+        Loose::Text(s) => s,
+        Loose::Int(n) => n.to_string(),
+        Loose::Float(n) => n.to_string(),
+        Loose::Other => String::new(),
     })
 }
 
@@ -49,8 +107,6 @@ pub struct Named {
 pub struct Posters {
     #[serde(deserialize_with = "text")]
     pub small: String,
-    #[serde(deserialize_with = "text")]
-    pub medium: String,
     #[serde(deserialize_with = "text")]
     pub big: String,
     /// Landscape, for a banner (not every item has one).
@@ -80,8 +136,6 @@ pub struct File {
     pub w: i32,
     #[serde(deserialize_with = "num")]
     pub h: i32,
-    #[serde(deserialize_with = "text")]
-    pub codec: String,
     pub url: Urls,
 }
 
@@ -92,8 +146,6 @@ pub struct Urls {
     pub http: String,
     #[serde(deserialize_with = "text")]
     pub hls: String,
-    #[serde(deserialize_with = "text")]
-    pub hls2: String,
     /// One stream with every quality and audio track.
     #[serde(deserialize_with = "text")]
     pub hls4: String,
@@ -103,11 +155,7 @@ pub struct Urls {
 #[serde(default)]
 pub struct Audio {
     #[serde(deserialize_with = "num")]
-    pub id: i64,
-    #[serde(deserialize_with = "num")]
     pub index: i32,
-    #[serde(deserialize_with = "text")]
-    pub codec: String,
     #[serde(deserialize_with = "num")]
     pub channels: i32,
     #[serde(deserialize_with = "text")]
@@ -125,7 +173,6 @@ pub struct Subtitle {
     #[serde(deserialize_with = "text")]
     pub lang: String,
     pub forced: bool,
-    pub embed: bool,
     #[serde(deserialize_with = "text")]
     pub url: String,
 }
@@ -164,7 +211,6 @@ pub struct Season {
     pub number: i32,
     #[serde(deserialize_with = "text")]
     pub title: String,
-    pub watching: Watching,
     #[serde(deserialize_with = "list")]
     pub episodes: Vec<Video>,
 }
@@ -175,8 +221,6 @@ pub struct Duration {
     /// Seconds: a movie's length, a series' typical episode.
     #[serde(deserialize_with = "num")]
     pub average: i64,
-    #[serde(deserialize_with = "num")]
-    pub total: i64,
 }
 
 /// A title: a movie, a series, a concert…
@@ -210,16 +254,9 @@ pub struct Item {
     pub imdb_rating: Option<f32>,
     #[serde(deserialize_with = "float")]
     pub kinopoisk_rating: Option<f32>,
-    /// kino.pub's own votes.
-    #[serde(deserialize_with = "num")]
-    pub rating: i32,
     #[serde(deserialize_with = "num")]
     pub quality: i32,
     pub duration: Duration,
-    /// The series has ended.
-    pub finished: bool,
-    pub subscribed: bool,
-    pub in_watchlist: bool,
     /// For a series: unwatched episodes (in «watching» lists).
     #[serde(deserialize_with = "num")]
     pub new: i32,
@@ -268,9 +305,6 @@ impl<T> Page<T> {
 #[serde(default)]
 pub struct Subscription {
     pub active: bool,
-    /// Unix seconds.
-    #[serde(deserialize_with = "num")]
-    pub end_time: i64,
     #[serde(deserialize_with = "float")]
     pub days: Option<f32>,
 }
@@ -281,27 +315,6 @@ pub struct User {
     #[serde(deserialize_with = "text")]
     pub username: String,
     pub subscription: Subscription,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Folder {
-    #[serde(deserialize_with = "num")]
-    pub id: i64,
-    #[serde(deserialize_with = "text")]
-    pub title: String,
-    #[serde(deserialize_with = "num")]
-    pub count: i32,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Collection {
-    #[serde(deserialize_with = "num")]
-    pub id: i64,
-    #[serde(deserialize_with = "text")]
-    pub title: String,
-    pub posters: Posters,
 }
 
 #[cfg(test)]

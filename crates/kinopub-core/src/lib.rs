@@ -34,6 +34,8 @@ pub enum Error {
     Format(String),
     /// The token could not be read or saved.
     Store(String),
+    /// The library on this computer (SQLite) refused.
+    Library(String),
 }
 
 impl std::fmt::Display for Error {
@@ -48,6 +50,7 @@ impl std::fmt::Display for Error {
             Error::CodeExpired => write!(f, "the login code expired"),
             Error::Format(e) => write!(f, "unexpected answer: {e}"),
             Error::Store(e) => write!(f, "token store: {e}"),
+            Error::Library(e) => write!(f, "library: {e}"),
         }
     }
 }

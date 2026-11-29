@@ -8,7 +8,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Mutex};
 
 pub struct Library {
+    /// Writes, and reads of a library in memory.
     db: Mutex<Connection>,
+    /// Reads, on a connection of their own: with the journal (WAL) a
+    /// reader does not wait for a catalog batch being written.
+    read: Option<Mutex<Connection>>,
+}
+
+/// Each connection's own: prepared statements kept, 16 MB of pages, the
+/// file mapped (reads without a copy), sorts in memory, a wait instead of
+/// «busy» while the other connection commits.
+fn tune(db: &Connection) {
+    db.set_prepared_statement_cache_capacity(96);
+    let _ = db.busy_timeout(std::time::Duration::from_secs(5));
+    let _ = db.execute_batch("PRAGMA cache_size = -16000; PRAGMA mmap_size = 268435456; PRAGMA temp_store = MEMORY;");
 }
 
 /// The connection, held; with `KINOPUB_TRACE`, the wait and the hold are
@@ -40,14 +53,27 @@ impl Drop for Held<'_> {
 }
 
 impl Library {
+    /// The writing connection.
     #[track_caller]
     fn lock(&self) -> Held<'_> {
+        Self::hold(&self.db)
+    }
+
+    /// The reading connection (what was committed; the writing one for a
+    /// library in memory).
+    #[track_caller]
+    fn reader(&self) -> Held<'_> {
+        Self::hold(self.read.as_ref().unwrap_or(&self.db))
+    }
+
+    #[track_caller]
+    fn hold(db: &Mutex<Connection>) -> Held<'_> {
         if !crate::trace::on() {
-            return Held { guard: self.db.lock().unwrap(), at: None };
+            return Held { guard: db.lock().unwrap(), at: None };
         }
         let loc = std::panic::Location::caller();
         let t = std::time::Instant::now();
-        let guard = self.db.lock().unwrap();
+        let guard = db.lock().unwrap();
         crate::trace::waited(&format!("library.rs:{}", loc.line()), t.elapsed());
         Held { guard, at: Some((std::time::Instant::now(), loc)) }
     }
@@ -90,7 +116,7 @@ pub struct Outgoing {
 }
 
 fn db_err(e: rusqlite::Error) -> Error {
-    Error::Store(format!("library: {e}"))
+    Error::Library(e.to_string())
 }
 
 /// The fields a card and a title page's head use; the rest of a list
@@ -129,7 +155,17 @@ impl Library {
             drop(db);
             return Self::rebuild(path);
         }
-        Self::init(db)
+        Self::init(db).map(|l| l.with_reader(path))
+    }
+
+    fn with_reader(mut self, path: &Path) -> Self {
+        self.read = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .ok()
+            .map(|db| {
+                tune(&db);
+                Mutex::new(db)
+            });
+        self
     }
 
     /// A look at every page on a connection of its own (readers do not
@@ -159,7 +195,7 @@ impl Library {
         aside("db-wal");
         aside("db-shm");
         eprintln!("library: damaged, set aside as {}; rebuilding", old.display());
-        let fresh = Self::init(Connection::open(path).map_err(db_err)?)?;
+        let fresh = Self::init(Connection::open(path).map_err(db_err)?)?.with_reader(path);
         {
             let db = fresh.db.lock().unwrap();
             if db.execute("ATTACH DATABASE ?1 AS old", params![old.to_string_lossy()]).is_ok() {
@@ -209,24 +245,32 @@ impl Library {
              CREATE TABLE IF NOT EXISTS lists(list TEXT NOT NULL, item INTEGER NOT NULL, present INTEGER NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY(list, item));
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS items_updated_id ON items(updated, id);
-             CREATE INDEX IF NOT EXISTS details_fetched_id ON details(fetched, id);",
+             CREATE INDEX IF NOT EXISTS details_fetched_id ON details(fetched, id);
+             CREATE INDEX IF NOT EXISTS item_tags_item ON item_tags(item);
+             CREATE INDEX IF NOT EXISTS folder_items_item ON folder_items(item);
+             CREATE INDEX IF NOT EXISTS items_views ON items(views DESC);
+             CREATE INDEX IF NOT EXISTS items_rating ON items(rating DESC, views DESC);
+             CREATE INDEX IF NOT EXISTS items_year ON items(year DESC, views DESC);",
         )
         .map_err(db_err)?;
-        Ok(Self { db: Mutex::new(db) })
+        tune(&db);
+        Ok(Self { db: Mutex::new(db), read: None })
     }
 
     // ---- the catalog ----
 
     /// List entries (as kino.pub sends them) into the catalog.
-    /// In short transactions (25 a time): the lock is let go between them,
-    /// so a page opening meanwhile does not wait for a whole batch.
+    /// In transactions of 200: the lock is let go between them, so a
+    /// write of the viewer's own (where they stopped) does not wait for a
+    /// whole batch. Returns how many were new or changed (a card kept as it
+    /// is costs one read).
     pub fn put_items(&self, items: &[serde_json::Value]) -> Result<usize> {
         let mut n = 0;
-        for chunk in items.chunks(25) {
+        for chunk in items.chunks(200) {
             n += self.put_chunk(chunk)?;
-            // A moment for a waiting reader (the lock is not fair: taken
-            // again at once, it would keep the UI waiting all along).
-            std::thread::sleep(std::time::Duration::from_millis(3));
+            // A moment for a waiting writer (the lock is not fair: taken
+            // again at once, it would keep the other waiting all along).
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         Ok(n)
     }
@@ -235,17 +279,31 @@ impl Library {
         let mut db = self.lock();
         let tx = db.transaction().map_err(db_err)?;
         let mut n = 0;
-        for v in items {
-            let Some(id) = v["id"].as_i64() else { continue };
-            let t = trim(v);
-            let title = v["title"].as_str().unwrap_or("");
-            let people = format!("{} {}", v["cast"].as_str().unwrap_or(""), v["director"].as_str().unwrap_or(""));
-            let num = |k: &str| v[k].as_f64().or_else(|| v[k].as_str().and_then(|s| s.parse().ok()));
-            let rating = num("imdb_rating").or(num("kinopoisk_rating"));
-            tx.execute(
-                "INSERT INTO items(id, kind, title, year, updated, rating, views, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET kind = ?2, title = ?3, year = ?4, updated = ?5, rating = ?6, views = ?7, json = ?8",
-                params![
+        {
+            let mut kept = tx.prepare_cached("SELECT json FROM items WHERE id = ?1").map_err(db_err)?;
+            let mut put = tx
+                .prepare_cached(
+                    "INSERT INTO items(id, kind, title, year, updated, rating, views, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(id) DO UPDATE SET kind = ?2, title = ?3, year = ?4, updated = ?5, rating = ?6, views = ?7, json = ?8",
+                )
+                .map_err(db_err)?;
+            let mut untag = tx.prepare_cached("DELETE FROM item_tags WHERE item = ?1 AND kind IN (0, 1)").map_err(db_err)?;
+            let mut tag = tx.prepare_cached("INSERT OR IGNORE INTO item_tags(kind, tag, item) VALUES (?1, ?2, ?3)").map_err(db_err)?;
+            let mut unword = tx.prepare_cached("DELETE FROM items_fts WHERE rowid = ?1").map_err(db_err)?;
+            let mut word = tx.prepare_cached("INSERT INTO items_fts(rowid, title, people) VALUES (?1, ?2, ?3)").map_err(db_err)?;
+            for v in items {
+                let Some(id) = v["id"].as_i64() else { continue };
+                let json = trim(v).to_string();
+                // As kept (every column, the tags and the words come from
+                // these fields): nothing to write, and no change to number.
+                if kept.query_row(params![id], |r| r.get::<_, String>(0)).optional().map_err(db_err)?.is_some_and(|k| k == json) {
+                    continue;
+                }
+                let title = v["title"].as_str().unwrap_or("");
+                let people = format!("{} {}", v["cast"].as_str().unwrap_or(""), v["director"].as_str().unwrap_or(""));
+                let num = |k: &str| v[k].as_f64().or_else(|| v[k].as_str().and_then(|s| s.parse().ok()));
+                let rating = num("imdb_rating").or(num("kinopoisk_rating"));
+                put.execute(params![
                     id,
                     v["type"].as_str().unwrap_or(""),
                     title,
@@ -253,21 +311,20 @@ impl Library {
                     num("updated_at").unwrap_or(0.) as i64,
                     rating,
                     num("views").map(|y| y as i64),
-                    t.to_string()
-                ],
-            )
-            .map_err(db_err)?;
-            // Genres (0) and countries (1), for quick filters.
-            tx.execute("DELETE FROM item_tags WHERE item = ?1 AND kind IN (0, 1)", params![id]).map_err(db_err)?;
-            for (kind, key) in [(0, "genres"), (1, "countries")] {
-                for t in v[key].as_array().into_iter().flatten().filter_map(|g| g["title"].as_str()).filter(|t| !t.is_empty()) {
-                    tx.execute("INSERT OR IGNORE INTO item_tags(kind, tag, item) VALUES (?1, ?2, ?3)", params![kind, t, id]).map_err(db_err)?;
-                }
-            }
-            tx.execute("DELETE FROM items_fts WHERE rowid = ?1", params![id]).map_err(db_err)?;
-            tx.execute("INSERT INTO items_fts(rowid, title, people) VALUES (?1, ?2, ?3)", params![id, title, people])
+                    json
+                ])
                 .map_err(db_err)?;
-            n += 1;
+                // Genres (0) and countries (1), for quick filters.
+                untag.execute(params![id]).map_err(db_err)?;
+                for (kind, key) in [(0, "genres"), (1, "countries")] {
+                    for t in v[key].as_array().into_iter().flatten().filter_map(|g| g["title"].as_str()).filter(|t| !t.is_empty()) {
+                        tag.execute(params![kind, t, id]).map_err(db_err)?;
+                    }
+                }
+                unword.execute(params![id]).map_err(db_err)?;
+                word.execute(params![id, title, people]).map_err(db_err)?;
+                n += 1;
+            }
         }
         tx.commit().map_err(db_err)?;
         Ok(n)
@@ -275,7 +332,7 @@ impl Library {
 
     /// A title's card from the catalog.
     pub fn item(&self, id: i64) -> Option<Item> {
-        let db = self.lock();
+        let db = self.reader();
         let json: String = db.query_row("SELECT json FROM items WHERE id = ?1", params![id], |r| r.get(0)).optional().ok()??;
         serde_json::from_str(&json).ok()
     }
@@ -287,8 +344,8 @@ impl Library {
         if query.is_empty() {
             return vec![];
         }
-        let db = self.lock();
-        let Ok(mut st) = db.prepare(
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached(
             "SELECT items.id, items.json FROM items_fts JOIN items ON items.id = items_fts.rowid
              WHERE items_fts MATCH ?1 ORDER BY items.views DESC LIMIT ?2",
         ) else {
@@ -353,11 +410,11 @@ impl Library {
             Sort::Updated => "items.updated DESC",
             Sort::Popular | Sort::Relevance => "items.views DESC NULLS LAST",
         };
-        let db = self.lock();
+        let db = self.reader();
         let mut out = vec![];
         let mut seen = std::collections::HashSet::new();
         let mut run = |sql: String, args: &[rusqlite::types::Value], out: &mut Vec<Item>| {
-            let Ok(mut st) = db.prepare(&sql) else { return };
+            let Ok(mut st) = db.prepare_cached(&sql) else { return };
             let Ok(rows) = st.query_map(rusqlite::params_from_iter(args.iter()), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else {
                 return;
             };
@@ -398,9 +455,9 @@ impl Library {
 
     /// The genres and the countries in the catalog, the most common first.
     pub fn facets(&self) -> (Vec<String>, Vec<String>) {
-        let db = self.lock();
+        let db = self.reader();
         let list = |kind: i64| -> Vec<String> {
-            let Ok(mut st) = db.prepare("SELECT tag FROM item_tags WHERE kind = ?1 GROUP BY tag ORDER BY count(*) DESC LIMIT 80") else {
+            let Ok(mut st) = db.prepare_cached("SELECT tag FROM item_tags WHERE kind = ?1 GROUP BY tag ORDER BY count(*) DESC LIMIT 80") else {
                 return vec![];
             };
             st.query_map(params![kind], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
@@ -445,25 +502,25 @@ impl Library {
 
     /// The newest of a kind (by kino.pub's update time).
     pub fn latest(&self, kind: &str, limit: usize) -> Vec<Item> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT json FROM items WHERE kind = ?1 ORDER BY updated DESC LIMIT ?2") else { return vec![] };
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT json FROM items WHERE kind = ?1 ORDER BY updated DESC LIMIT ?2") else { return vec![] };
         st.query_map(params![kind, limit as i64], |r| r.get::<_, String>(0))
             .map(|rows| rows.flatten().filter_map(|j| serde_json::from_str(&j).ok()).collect())
             .unwrap_or_default()
     }
 
     pub fn count(&self) -> i64 {
-        self.lock().query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap_or(0)
+        self.reader().query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap_or(0)
     }
 
     /// The titles kept of one kind.
     pub fn count_kind(&self, kind: &str) -> i64 {
-        self.lock().query_row("SELECT count(*) FROM items WHERE kind = ?1", params![kind], |r| r.get(0)).unwrap_or(0)
+        self.reader().query_row("SELECT count(*) FROM items WHERE kind = ?1", params![kind], |r| r.get(0)).unwrap_or(0)
     }
 
     /// A title's full answer (seasons, episodes) as last fetched.
     pub fn detail(&self, id: i64) -> Option<Item> {
-        let db = self.lock();
+        let db = self.reader();
         let json: String = db.query_row("SELECT json FROM details WHERE id = ?1", params![id], |r| r.get(0)).optional().ok()??;
         serde_json::from_str(&json).ok()
     }
@@ -491,8 +548,8 @@ impl Library {
     /// Catalog cards changed after change number `seq` (see
     /// `track_changes`): (number, the kept JSON), in order.
     pub fn changes_since(&self, seq: i64, limit: usize) -> Vec<(i64, String)> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare(
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached(
             "SELECT c.seq, i.json FROM item_changes c JOIN items i ON i.id = c.item WHERE c.seq > ?1 ORDER BY c.seq LIMIT ?2",
         ) else {
             return vec![];
@@ -503,8 +560,8 @@ impl Library {
     /// Title pages fetched after the cursor (fetch time, then the id):
     /// (id, fetched, the JSON), in cursor order.
     pub fn details_after(&self, fetched: i64, id: i64, limit: usize) -> Vec<(i64, i64, String)> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare(
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached(
             "SELECT id, fetched, json FROM details WHERE fetched > ?1 OR (fetched = ?1 AND id > ?2) ORDER BY fetched, id LIMIT ?3",
         ) else {
             return vec![];
@@ -525,9 +582,9 @@ impl Library {
         if ids.is_empty() {
             return vec![];
         }
-        let db = self.lock();
+        let db = self.reader();
         let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let Ok(mut st) = db.prepare(&format!("SELECT json FROM items WHERE json_extract(json, '$.imdb') IN ({list})")) else { return vec![] };
+        let Ok(mut st) = db.prepare_cached(&format!("SELECT json FROM items WHERE json_extract(json, '$.imdb') IN ({list})")) else { return vec![] };
         let found: Vec<Item> = st
             .query_map([], |r| r.get::<_, String>(0))
             .map(|rows| rows.flatten().filter_map(|j| serde_json::from_str(&j).ok()).collect())
@@ -537,7 +594,7 @@ impl Library {
 
     /// A title page as kept, raw, with when it was fetched (unix s).
     pub fn detail_raw(&self, id: i64) -> Option<(String, i64)> {
-        let db = self.lock();
+        let db = self.reader();
         db.query_row("SELECT json, fetched FROM details WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok()?
     }
 
@@ -549,6 +606,20 @@ impl Library {
             "INSERT INTO details(id, json, fetched) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = ?2, fetched = ?3 WHERE ?3 > details.fetched",
             params![id, json, fetched],
         );
+    }
+
+    /// Title pages from elsewhere, as `put_detail_at`, in one write.
+    pub fn put_details_at(&self, pages: &[(i64, String, i64)]) {
+        let mut db = self.lock();
+        let Ok(tx) = db.transaction() else { return };
+        if let Ok(mut put) = tx.prepare_cached(
+            "INSERT INTO details(id, json, fetched) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = ?2, fetched = ?3 WHERE ?3 > details.fetched",
+        ) {
+            for (id, json, fetched) in pages {
+                let _ = put.execute(params![id, json, fetched]);
+            }
+        }
+        let _ = tx.commit();
     }
 
     pub fn put_detail(&self, id: i64, json: &serde_json::Value) {
@@ -563,7 +634,7 @@ impl Library {
 
     /// The voice (studio), quality and subtitles picked for a title.
     pub fn pref(&self, item: i64) -> Option<(String, String, String)> {
-        let db = self.lock();
+        let db = self.reader();
         db.query_row("SELECT voice, quality, sub FROM prefs WHERE item = ?1", params![item], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()
             .ok()
@@ -584,7 +655,7 @@ impl Library {
     /// IMDb's posters known for these titles (by IMDb number); an empty url
     /// means IMDb has none.
     pub fn posters(&self, imdb: &[i64]) -> std::collections::HashMap<i64, String> {
-        let db = self.lock();
+        let db = self.reader();
         let mut out = std::collections::HashMap::new();
         let Ok(mut q) = db.prepare_cached("SELECT url FROM posters WHERE imdb = ?1") else { return out };
         for &id in imdb {
@@ -610,7 +681,7 @@ impl Library {
     // ---- sync ----
 
     pub fn sync_state(&self, kind: &str) -> SyncState {
-        let db = self.lock();
+        let db = self.reader();
         db.query_row("SELECT newest, done, page, pages FROM sync WHERE kind = ?1", params![kind], |r| {
             Ok(SyncState { newest: r.get(0)?, done: r.get::<_, i64>(1)? != 0, page: r.get(2)?, pages: r.get(3)? })
         })
@@ -642,8 +713,8 @@ impl Library {
 
     /// Where the viewer is in each video of a title.
     pub fn progress(&self, item: i64) -> Vec<Progress> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT season, video, time, duration, watched, changed FROM progress WHERE item = ?1") else {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT season, video, time, duration, watched, changed FROM progress WHERE item = ?1") else {
             return vec![];
         };
         st.query_map(params![item], |r| {
@@ -664,8 +735,8 @@ impl Library {
     /// Places changed after `t` (unix s; marks copied from kino.pub, changed
     /// 0, never).
     pub fn progress_since(&self, t: i64) -> Vec<Progress> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT item, season, video, time, duration, watched, changed FROM progress WHERE changed > ?1 AND changed > 0") else {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT item, season, video, time, duration, watched, changed FROM progress WHERE changed > ?1 AND changed > 0") else {
             return vec![];
         };
         st.query_map(params![t], |r| {
@@ -710,20 +781,20 @@ impl Library {
 
     /// A list's titles, the last added first.
     pub fn listed(&self, list: &str) -> Vec<i64> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT item FROM lists WHERE list = ?1 AND present = 1 ORDER BY changed DESC") else { return vec![] };
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT item FROM lists WHERE list = ?1 AND present = 1 ORDER BY changed DESC") else { return vec![] };
         st.query_map(params![list], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
     pub fn is_listed(&self, list: &str, item: i64) -> bool {
-        let db = self.lock();
+        let db = self.reader();
         db.query_row("SELECT present FROM lists WHERE list = ?1 AND item = ?2", params![list, item], |r| r.get::<_, i64>(0)).is_ok_and(|p| p != 0)
     }
 
     /// A list's changes after `t`: (item, present, changed).
     pub fn list_since(&self, list: &str, t: i64) -> Vec<(i64, bool, i64)> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT item, present, changed FROM lists WHERE list = ?1 AND changed > ?2") else { return vec![] };
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT item, present, changed FROM lists WHERE list = ?1 AND changed > ?2") else { return vec![] };
         st.query_map(params![list, t], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
@@ -741,15 +812,15 @@ impl Library {
 
     /// Films watched to the end, the last first.
     pub fn watched_films(&self, limit: usize) -> Vec<i64> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT item FROM progress WHERE season = 0 AND watched = 1 AND changed > 0 GROUP BY item ORDER BY max(changed) DESC LIMIT ?1") else {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT item FROM progress WHERE season = 0 AND watched = 1 AND changed > 0 GROUP BY item ORDER BY max(changed) DESC LIMIT ?1") else {
             return vec![];
         };
         st.query_map(params![limit as i64], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
     pub fn meta(&self, key: &str) -> Option<String> {
-        let db = self.lock();
+        let db = self.reader();
         db.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| r.get(0)).ok()
     }
 
@@ -768,8 +839,8 @@ impl Library {
     /// Titles watched on this computer, newest first (each once, its last
     /// video); marks copied from kino.pub (changed 0) are not among them.
     pub fn recent(&self, limit: usize) -> Vec<(i64, Progress)> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare(
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached(
             "SELECT item, season, video, time, duration, watched, max(changed) FROM progress
              WHERE changed > 0 GROUP BY item ORDER BY max(changed) DESC LIMIT ?1",
         ) else {
@@ -808,8 +879,8 @@ impl Library {
     }
 
     pub fn folders(&self) -> Vec<(i64, String)> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT id, title FROM folders ORDER BY pos") else { return vec![] };
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT id, title FROM folders ORDER BY pos") else { return vec![] };
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
@@ -825,8 +896,8 @@ impl Library {
     }
 
     pub fn folder_items(&self, folder: i64) -> Vec<Item> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare(
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached(
             "SELECT items.json FROM folder_items JOIN items ON items.id = folder_items.item WHERE folder = ?1 ORDER BY pos",
         ) else {
             return vec![];
@@ -838,8 +909,8 @@ impl Library {
 
     /// The folders a title is in.
     pub fn folders_of(&self, item: i64) -> Vec<i64> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT folder FROM folder_items WHERE item = ?1") else { return vec![] };
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT folder FROM folder_items WHERE item = ?1") else { return vec![] };
         st.query_map(params![item], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
@@ -868,8 +939,8 @@ impl Library {
     }
 
     pub fn pending(&self, limit: usize) -> Vec<Outgoing> {
-        let db = self.lock();
-        let Ok(mut st) = db.prepare("SELECT seq, path, query FROM outbox ORDER BY seq LIMIT ?1") else { return vec![] };
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT seq, path, query FROM outbox ORDER BY seq LIMIT ?1") else { return vec![] };
         st.query_map(params![limit as i64], |r| {
             let q: String = r.get(2)?;
             Ok(Outgoing { seq: r.get(0)?, path: r.get(1)?, query: serde_json::from_str(&q).unwrap_or_default() })
@@ -1004,6 +1075,74 @@ mod tests {
     fn entry(id: i64, title: &str, kind: &str, updated: i64) -> serde_json::Value {
         serde_json::json!({"id": id, "title": title, "type": kind, "year": 2022, "updated_at": updated,
             "cast": "Мэтт Смит", "director": "", "comments": 5, "views": id, "posters": {"big": "b"}})
+    }
+
+    #[test]
+    fn a_card_kept_as_it_is_is_not_written_again() {
+        let lib = Library::in_memory().unwrap();
+        lib.track_changes();
+        assert_eq!(lib.put_items(&[entry(1, "Дом", "movie", 10), entry(2, "Сад", "movie", 20)]).unwrap(), 2);
+        let top = lib.changes_since(0, 10).last().unwrap().0;
+        // The same again: nothing written, no new change numbers.
+        assert_eq!(lib.put_items(&[entry(1, "Дом", "movie", 10), entry(2, "Сад", "movie", 20)]).unwrap(), 0);
+        assert!(lib.changes_since(top, 10).is_empty());
+        // One changed: only it.
+        assert_eq!(lib.put_items(&[entry(1, "Дом", "movie", 10), entry(2, "Сад 2", "movie", 21)]).unwrap(), 1);
+        assert_eq!(lib.changes_since(top, 10).len(), 1);
+        assert_eq!(lib.item(2).unwrap().title, "Сад 2");
+    }
+
+    #[test]
+    fn the_reading_connection_sees_what_was_written() {
+        let dir = std::env::temp_dir().join(format!("kinopub-lib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib = Library::open(&dir.join("library.db")).unwrap();
+        assert!(lib.read.is_some());
+        lib.put_items(&[entry(1, "Дом", "movie", 10)]).unwrap();
+        assert_eq!(lib.count(), 1);
+        assert_eq!(lib.find("", &Filter::default(), 10).len(), 1);
+        lib.put_details_at(&[(1, "{}".into(), 5)]);
+        assert_eq!(lib.detail_raw(1).unwrap().1, 5);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// KINOPUB_BENCH_DB=<a copy of library.db>: how long the searches and a
+    /// re-put of 500 cards take (`cargo test -p kinopub-core bench -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn bench_on_a_real_catalog() {
+        let Some(path) = std::env::var_os("KINOPUB_BENCH_DB") else { return };
+        let t = std::time::Instant::now();
+        let lib = Library::open_checked(Path::new(&path), false).unwrap();
+        eprintln!("open {:?}, {} titles", t.elapsed(), lib.count());
+        let timed = |what: &str, f: &dyn Fn() -> usize| {
+            let t = std::time::Instant::now();
+            let n = f();
+            eprintln!("{what}: {n} in {:?}", t.elapsed());
+        };
+        for sort in [Sort::Popular, Sort::Rating, Sort::Year, Sort::Updated] {
+            timed(&format!("find all by {sort:?}"), &|| lib.find("", &Filter { sort, ..Default::default() }, 240).len());
+        }
+        timed("find movies by Popular", &|| lib.find("", &Filter { kinds: vec!["movie".into()], ..Default::default() }, 240).len());
+        timed("find «м»", &|| lib.find("м", &Filter::default(), 60).len());
+        timed("find «матр»", &|| lib.find("матр", &Filter::default(), 60).len());
+        let rows: Vec<serde_json::Value> = {
+            let db = lib.reader();
+            let mut st = db.prepare("SELECT json FROM items ORDER BY id LIMIT 500").unwrap();
+            st.query_map([], |r| r.get::<_, String>(0)).unwrap().flatten().filter_map(|j| serde_json::from_str(&j).ok()).collect()
+        };
+        timed("put 500 kept as they are", &|| lib.put_items(&rows).unwrap());
+        let changed: Vec<serde_json::Value> = rows
+            .iter()
+            .cloned()
+            .map(|mut v| {
+                v["views"] = serde_json::json!(v["views"].as_i64().unwrap_or(0) + 1);
+                v
+            })
+            .collect();
+        timed("put 500 changed", &|| lib.put_items(&changed).unwrap());
+        timed("put 500 back", &|| lib.put_items(&rows).unwrap());
     }
 
     #[test]
