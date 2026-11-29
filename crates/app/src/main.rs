@@ -94,57 +94,8 @@ fn running_mark() -> std::path::PathBuf {
     data_dir().join("running")
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    timing("start");
-    // --after <pid>: started by a quiet update; the old copy ends first.
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
-        wait_for(pid);
-    }
-    let start_hidden = args.iter().any(|a| a == "--hidden");
-    if !only_copy() {
-        return Ok(());
-    }
-    update::guard();
-    let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
-    client.set_via(relay::via());
-    timing("client");
-    // Checked (and rebuilt when damaged) after a run that did not end well,
-    // or when the last run's look found damage.
-    let damaged = data_dir().join("library.damaged");
-    let unclean = running_mark().exists() || damaged.exists();
-    let _ = std::fs::create_dir_all(data_dir());
-    let _ = std::fs::write(running_mark(), b"");
-    let library = Arc::new(Library::open_checked(&data_dir().join("library.db"), unclean)?);
-    let _ = std::fs::remove_file(&damaged);
-    timing("library");
-    // In the background, a while after the start: the IMDb index (once), and
-    // a look at the file (damage is mended at the next start).
-    {
-        let lib = library.clone();
-        let _ = std::thread::Builder::new().name("library check".into()).spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(20));
-            lib.index_imdb();
-            std::thread::sleep(std::time::Duration::from_secs(40));
-            if !Library::check_file(&data_dir().join("library.db")) {
-                eprintln!("library: damaged; mended at the next start");
-                let _ = std::fs::write(data_dir().join("library.damaged"), b"");
-            }
-        });
-    }
-    let ui = AppWindow::new()?;
-    timing("window built");
-    tray::install(start_hidden);
-    // The close button (and Alt+F4): into the tray; «Выход» there ends it.
-    ui.window().on_close_requested(|| {
-        with_app(tray::hide);
-        slint::CloseRequestResponse::HideWindow
-    });
-    extras::set_client(client.clone());
-    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
-    APP.with(|a| *a.borrow_mut() = Some(app.clone()));
-    // Pictures for this screen's scale (the window's own once it is up).
-    app.images.set_scale(chrome::system_scale());
+/// The window's callbacks to the pages and the player.
+fn wire(ui: &AppWindow, app: &Rc<App>) {
     // A callback of the window with the app in hand.
     macro_rules! on {
         ($app:ident, $set:ident, || $body:expr) => {{
@@ -203,6 +154,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(app, on_trailer_mute, || player::trailer_mute(&app));
     on!(app, on_hero_shown, |id| player::hero_shown(&app, id));
     on!(app, on_hero_hidden, || player::hero_hidden(&app));
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    timing("start");
+    // --after <pid>: started by a quiet update; the old copy ends first.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
+        wait_for(pid);
+    }
+    let start_hidden = args.iter().any(|a| a == "--hidden");
+    if !only_copy() {
+        return Ok(());
+    }
+    update::guard();
+    let client = Arc::new(Client::new(Box::new(CredentialStore::default()))?.with_cache(data_dir().join("api")));
+    client.set_via(relay::via());
+    timing("client");
+    // Checked (and rebuilt when damaged) after a run that did not end well,
+    // or when the last run's look found damage.
+    let damaged = data_dir().join("library.damaged");
+    let unclean = running_mark().exists() || damaged.exists();
+    let _ = std::fs::create_dir_all(data_dir());
+    let _ = std::fs::write(running_mark(), b"");
+    let library = Arc::new(Library::open_checked(&data_dir().join("library.db"), unclean)?);
+    let _ = std::fs::remove_file(&damaged);
+    timing("library");
+    // In the background, a while after the start: the IMDb index (once), and
+    // a look at the file (damage is mended at the next start).
+    {
+        let lib = library.clone();
+        let _ = std::thread::Builder::new().name("library check".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            lib.index_imdb();
+            std::thread::sleep(std::time::Duration::from_secs(40));
+            if !Library::check_file(&data_dir().join("library.db")) {
+                eprintln!("library: damaged; mended at the next start");
+                let _ = std::fs::write(data_dir().join("library.damaged"), b"");
+            }
+        });
+    }
+    let ui = AppWindow::new()?;
+    timing("window built");
+    tray::install(start_hidden);
+    // The close button (and Alt+F4): into the tray; «Выход» there ends it.
+    ui.window().on_close_requested(|| {
+        with_app(tray::hide);
+        slint::CloseRequestResponse::HideWindow
+    });
+    extras::set_client(client.clone());
+    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
+    APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    // Pictures for this screen's scale (the window's own once it is up).
+    app.images.set_scale(chrome::system_scale());
+    wire(&ui, &app);
     settings::wire(&ui, &app);
     relay::wire(&ui, &app);
     // KINOPUB_RELAY=1: the «Мой сервер» sheet open (checks).

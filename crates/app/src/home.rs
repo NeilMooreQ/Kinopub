@@ -252,74 +252,94 @@ fn load_tab(app: &Rc<App>, tab: usize) {
         ui.set_hero_index(0);
         p.generation
     };
-    let worker = |job: Box<dyn FnOnce(&Client, slint::Weak<crate::AppWindow>) + Send>| {
-        let (client, weak) = (app.client.clone(), app.ui.clone());
-        crate::bg::run(move || job(&client, weak));
-    };
-    // The banner: what is watched most now, the page's kinds in turn.
+    load_banner(app, tab, generation);
+    if tab == ANIME {
+        load_anime(app, generation, &fixed);
+    }
+    load_shelves(app, tab, generation, &fixed);
+    if tab == BOOKMARKS {
+        load_mine(app, generation);
+    }
+}
+
+/// `f` on a worker, with the client and the window to answer to.
+fn job(app: &Rc<App>, f: impl FnOnce(&Client, slint::Weak<crate::AppWindow>) + Send + 'static) {
+    let (client, weak) = (app.client.clone(), app.ui.clone());
+    crate::bg::run(move || f(&client, weak));
+}
+
+/// The banner: what is watched most now, the page's kinds in turn.
+fn load_banner(app: &Rc<App>, tab: usize, generation: u64) {
     let kinds = banner_of(tab);
-    if !kinds.is_empty() {
-        let per = 6 / kinds.len();
-        // Interleaved: a movie, a series, a movie...
-        let pick = move |lists: Vec<Vec<Item>>| -> Vec<HeroData> {
-            let lists: Vec<Vec<Item>> =
-                lists.into_iter().map(|l| l.into_iter().filter(|i| !i.posters.wide.is_empty()).take(per).collect()).collect();
-            (0..per).flat_map(|i| lists.iter().filter_map(move |l| l.get(i)).map(move |it| hero(it, i))).collect()
-        };
-        worker(Box::new(move |client, weak| {
-            // The kept answers first (read and parsed here, not on the UI
-            // thread), then the fresh ones.
-            let kept: Option<Vec<Vec<Item>>> = kinds.iter().map(|k| client.feed_cached(Feed::Hot, *k, 1).map(|p| p.items)).collect();
-            if let Some(lists) = kept {
-                let heroes = pick(lists);
-                on_ui(&weak, move |_| with_app(|app| show_heroes(app, tab, generation, heroes)));
-            }
-            let mut lists = vec![];
-            for k in &kinds {
-                match client.feed(Feed::Hot, *k, 1) {
-                    Ok(p) => lists.push(p.items),
-                    Err(e) => return failed(&weak, tab, e),
-                }
-            }
+    if kinds.is_empty() {
+        return;
+    }
+    let per = 6 / kinds.len();
+    // Interleaved: a movie, a series, a movie...
+    let pick = move |lists: Vec<Vec<Item>>| -> Vec<HeroData> {
+        let lists: Vec<Vec<Item>> =
+            lists.into_iter().map(|l| l.into_iter().filter(|i| !i.posters.wide.is_empty()).take(per).collect()).collect();
+        (0..per).flat_map(|i| lists.iter().filter_map(move |l| l.get(i)).map(move |it| hero(it, i))).collect()
+    };
+    job(app, move |client, weak| {
+        // The kept answers first (read and parsed here, not on the UI
+        // thread), then the fresh ones.
+        let kept: Option<Vec<Vec<Item>>> = kinds.iter().map(|k| client.feed_cached(Feed::Hot, *k, 1).map(|p| p.items)).collect();
+        if let Some(lists) = kept {
             let heroes = pick(lists);
             on_ui(&weak, move |_| with_app(|app| show_heroes(app, tab, generation, heroes)));
-        }));
-    }
-    // Anime: all from the library, in the background (the page shows its
-    // empty rows meanwhile).
-    if tab == ANIME {
-        let rows: Vec<(usize, bool, Anime)> = fixed
-            .iter()
-            .enumerate()
-            .filter_map(|(n, (_, style, source))| match source {
-                Source::Anime(a) => Some((n, *style == WIDE, *a)),
-                _ => None,
+        }
+        let mut lists = vec![];
+        for k in &kinds {
+            match client.feed(Feed::Hot, *k, 1) {
+                Ok(p) => lists.push(p.items),
+                Err(e) => return failed(&weak, tab, e),
+            }
+        }
+        let heroes = pick(lists);
+        on_ui(&weak, move |_| with_app(|app| show_heroes(app, tab, generation, heroes)));
+    });
+}
+
+/// Anime: all from the library, in the background (the page shows its
+/// empty rows meanwhile).
+fn load_anime(app: &Rc<App>, generation: u64, fixed: &[(String, i32, Source)]) {
+    let tab = ANIME;
+    let rows: Vec<(usize, bool, Anime)> = fixed
+        .iter()
+        .enumerate()
+        .filter_map(|(n, (_, style, source))| match source {
+            Source::Anime(a) => Some((n, *style == WIDE, *a)),
+            _ => None,
+        })
+        .collect();
+    let (library, weak) = (app.library.clone(), app.ui.clone());
+    crate::bg::run(move || {
+        let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
+        let heroes: Vec<HeroData> =
+            library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
+        let shelves: Vec<(usize, Vec<CardData>)> =
+            rows.into_iter().map(|(n, wide, a)| (n, library.find("", &anime_filter(a), 30).iter().map(|i| card(i, wide)).collect())).collect();
+        on_ui(&weak, move |_| {
+            with_app(|app| {
+                show_heroes(app, tab, generation, heroes);
+                for (n, cards) in shelves {
+                    show_shelf(app, tab, generation, n, cards, true);
+                }
             })
-            .collect();
-        let (library, weak) = (app.library.clone(), app.ui.clone());
-        crate::bg::run(move || {
-            let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
-            let heroes: Vec<HeroData> =
-                library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
-            let shelves: Vec<(usize, Vec<CardData>)> =
-                rows.into_iter().map(|(n, wide, a)| (n, library.find("", &anime_filter(a), 30).iter().map(|i| card(i, wide)).collect())).collect();
-            on_ui(&weak, move |_| {
-                with_app(|app| {
-                    show_heroes(app, tab, generation, heroes);
-                    for (n, cards) in shelves {
-                        show_shelf(app, tab, generation, n, cards, true);
-                    }
-                })
-            });
         });
-    }
+    });
+}
+
+/// Each shelf of the page from its feed: the kept answer, then the fresh.
+fn load_shelves(app: &Rc<App>, tab: usize, generation: u64, fixed: &[(String, i32, Source)]) {
     for (n, (_, style, source)) in fixed.iter().enumerate() {
         let (wide, source) = (*style == WIDE, *source);
         if let Source::Anime(_) = source {
             continue;
         }
         let local_first = matches!(source, Source::Watching);
-        worker(Box::new(move |client, weak| {
+        job(app, move |client, weak| {
             // The kept answer first (read and parsed here, not on the UI
             // thread), then the fresh one.
             let kept = fetch_cached(client, source);
@@ -345,40 +365,41 @@ fn load_tab(app: &Rc<App>, tab: usize) {
                 }),
                 Err(e) => failed(&weak, tab, e),
             }
-        }));
+        });
     }
-    // Моё: from the library at once; kino.pub's bookmark folders after,
-    // when not anonymous.
-    if tab == BOOKMARKS {
-        let anonymous = crate::settings::anonymous();
-        show_mine(app, generation, anonymous);
-        if anonymous {
-            return;
-        }
-        let lib = app.library.clone();
-        worker(Box::new(move |client, weak| {
-            let r = (|| -> kinopub_core::Result<()> {
-                let v = client.get_json("bookmarks", &[])?;
-                let folders: Vec<(i64, String)> = v["items"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|f| Some((f["id"].as_i64()?, f["title"].as_str()?.to_string()))).collect())
-                    .unwrap_or_default();
-                lib.put_folders(&folders);
-                for (id, _) in &folders {
-                    let v = client.get_json(&format!("bookmarks/{id}"), &[("perpage", "200".into())])?;
-                    let items = v["items"].as_array().cloned().unwrap_or_default();
-                    lib.put_items(&items)?;
-                    let ids: Vec<i64> = items.iter().filter_map(|i| i["id"].as_i64()).collect();
-                    lib.put_folder_items(*id, &ids);
-                }
-                Ok(())
-            })();
-            match r {
-                Ok(()) => on_ui(&weak, move |_| with_app(|app| show_mine(app, generation, true))),
-                Err(e) => failed(&weak, BOOKMARKS, e),
+}
+
+/// Моё: from the library at once; kino.pub's bookmark folders after, when
+/// not anonymous.
+fn load_mine(app: &Rc<App>, generation: u64) {
+    let anonymous = crate::settings::anonymous();
+    show_mine(app, generation, anonymous);
+    if anonymous {
+        return;
+    }
+    let lib = app.library.clone();
+    job(app, move |client, weak| {
+        let r = (|| -> kinopub_core::Result<()> {
+            let v = client.get_json("bookmarks", &[])?;
+            let folders: Vec<(i64, String)> = v["items"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|f| Some((f["id"].as_i64()?, f["title"].as_str()?.to_string()))).collect())
+                .unwrap_or_default();
+            lib.put_folders(&folders);
+            for (id, _) in &folders {
+                let v = client.get_json(&format!("bookmarks/{id}"), &[("perpage", "200".into())])?;
+                let items = v["items"].as_array().cloned().unwrap_or_default();
+                lib.put_items(&items)?;
+                let ids: Vec<i64> = items.iter().filter_map(|i| i["id"].as_i64()).collect();
+                lib.put_folder_items(*id, &ids);
             }
-        }));
-    }
+            Ok(())
+        })();
+        match r {
+            Ok(()) => on_ui(&weak, move |_| with_app(|app| show_mine(app, generation, true))),
+            Err(e) => failed(&weak, BOOKMARKS, e),
+        }
+    });
 }
 
 /// «Моё»: what is being watched, the followed series' new episodes, the

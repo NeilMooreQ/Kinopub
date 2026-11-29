@@ -800,87 +800,96 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
     if !had_episodes && !e.episodes.is_empty() && app.detail.borrow().episodes.is_some() {
         show_season(app, ui.get_season(), None);
     }
-    // TMDB's recommendations kino.pub has, after its own similar ones.
-    // Looked up off the UI thread (the catalog, by IMDb number).
-    if !e.similar.is_empty() {
-        let (lib, weak, wanted) = (app.library.clone(), app.ui.clone(), e.similar.clone());
-        crate::bg::run(move || {
-            let found = lib.items_by_imdb(&wanted);
-            on_ui(&weak, move |_| {
-                with_app(|app| {
-                    if app.detail.borrow().generation != generation {
-                        return;
-                    }
-                    let model = app.detail.borrow().similar.clone();
-                    if let Some(model) = model {
-                        let have: std::collections::HashSet<i32> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|c| c.id).collect();
-                        let me = app.detail.borrow().id;
-                        let more: Vec<_> = found.iter().filter(|i| i.id != me && !have.contains(&(i.id as i32))).map(|i| crate::home::card(i, false)).collect();
-                        crate::home::fill(app, &model, more, false, crate::home::Target::Similar { generation });
-                    }
-                })
-            });
-        });
-    }
-    let pic = |url: &str, width: u32, put: Box<dyn Fn(&crate::AppWindow, slint::Image) + Send>| {
-        crate::picture(app, url, width, move |app, ui, picture| {
-            if app.detail.borrow().generation == generation {
-                put(&ui, picture);
-            }
-        });
-    };
+    more_similar(app, generation, &e.similar);
     if !e.logo.is_empty() {
-        pic(&e.logo, 900, Box::new(|ui, img| {
-            let mut d = ui.get_detail();
-            d.logo = img;
-            d.has_logo = true;
-            ui.set_detail(d);
-        }));
-    }
-    // The cast with photos, then the directors (IMDb's, or kino.pub's).
-    if !e.cast.is_empty() {
-        let mut crew = e.directors.clone();
-        if crew.is_empty() {
-            crew = directors
-                .split(',')
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .take(3)
-                .map(|n| crate::extras::Actor { name: n.into(), role: "Режиссёр".into(), photo: String::new() })
-                .collect();
-        }
-        let everyone: Vec<&crate::extras::Actor> = e.cast.iter().take(20).chain(crew.iter().take(3)).collect();
-        let initials = |n: &str| n.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
-        let people: Vec<crate::Person> = everyone
-            .iter()
-            .map(|a| crate::Person {
-                initials: initials(&a.name).into(),
-                name: a.name.as_str().into(),
-                role: a.role.as_str().into(),
-                photo: Default::default(),
-                has_photo: false,
-            })
-            .collect();
-        let model = Rc::new(VecModel::from(people));
-        ui.set_people(ModelRc::from(model.clone()));
-        for (i, a) in everyone.iter().enumerate() {
-            if a.photo.is_empty() {
-                continue;
+        crate::picture(app, &e.logo, 900, move |app, ui, picture| {
+            if app.detail.borrow().generation == generation {
+                let mut d = ui.get_detail();
+                d.logo = picture;
+                d.has_logo = true;
+                ui.set_detail(d);
             }
-            crate::picture(app, &a.photo, 240, move |app, ui, picture| {
+        });
+    }
+    show_people(app, &ui, generation, &e, directors);
+    more_facts(&ui, &e);
+}
+
+/// TMDB's recommendations kino.pub has, after its own similar ones.
+/// Looked up off the UI thread (the catalog, by IMDb number).
+fn more_similar(app: &Rc<App>, generation: u64, similar: &[i64]) {
+    if similar.is_empty() {
+        return;
+    }
+    let (lib, weak, wanted) = (app.library.clone(), app.ui.clone(), similar.to_vec());
+    crate::bg::run(move || {
+        let found = lib.items_by_imdb(&wanted);
+        on_ui(&weak, move |_| {
+            with_app(|app| {
                 if app.detail.borrow().generation != generation {
                     return;
                 }
-                let people = ui.get_people();
-                if let Some(mut p) = people.row_data(i) {
-                    p.photo = picture;
-                    p.has_photo = true;
-                    people.set_row_data(i, p);
+                let model = app.detail.borrow().similar.clone();
+                if let Some(model) = model {
+                    let have: std::collections::HashSet<i32> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|c| c.id).collect();
+                    let me = app.detail.borrow().id;
+                    let more: Vec<_> = found.iter().filter(|i| i.id != me && !have.contains(&(i.id as i32))).map(|i| crate::home::card(i, false)).collect();
+                    crate::home::fill(app, &model, more, false, crate::home::Target::Similar { generation });
                 }
-            });
-        }
+            })
+        });
+    });
+}
+
+/// The cast with photos, then the directors (IMDb's, or kino.pub's).
+fn show_people(app: &Rc<App>, ui: &crate::AppWindow, generation: u64, e: &crate::extras::Extras, directors: &str) {
+    if e.cast.is_empty() {
+        return;
     }
-    // Awards and writers among the facts.
+    let mut crew = e.directors.clone();
+    if crew.is_empty() {
+        crew = directors
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .take(3)
+            .map(|n| crate::extras::Actor { name: n.into(), role: "Режиссёр".into(), photo: String::new() })
+            .collect();
+    }
+    let everyone: Vec<&crate::extras::Actor> = e.cast.iter().take(20).chain(crew.iter().take(3)).collect();
+    let initials = |n: &str| n.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
+    let people: Vec<crate::Person> = everyone
+        .iter()
+        .map(|a| crate::Person {
+            initials: initials(&a.name).into(),
+            name: a.name.as_str().into(),
+            role: a.role.as_str().into(),
+            photo: Default::default(),
+            has_photo: false,
+        })
+        .collect();
+    let model = Rc::new(VecModel::from(people));
+    ui.set_people(ModelRc::from(model.clone()));
+    for (i, a) in everyone.iter().enumerate() {
+        if a.photo.is_empty() {
+            continue;
+        }
+        crate::picture(app, &a.photo, 240, move |app, ui, picture| {
+            if app.detail.borrow().generation != generation {
+                return;
+            }
+            let people = ui.get_people();
+            if let Some(mut p) = people.row_data(i) {
+                p.photo = picture;
+                p.has_photo = true;
+                people.set_row_data(i, p);
+            }
+        });
+    }
+}
+
+/// Writers, awards, a series' status and next episode among the facts.
+fn more_facts(ui: &crate::AppWindow, e: &crate::extras::Extras) {
     let facts = ui.get_facts();
     let mut rows: Vec<Fact> = (0..facts.row_count()).filter_map(|i| facts.row_data(i)).collect();
     if let Some(f) = fact("Сценаристы", e.writers.clone()) {
@@ -898,8 +907,7 @@ fn show_extras(app: &Rc<App>, generation: u64, e: crate::extras::Extras, directo
             rows.push(f);
         }
     }
-    ui.set_facts(ModelRc::from(Rc::new(VecModel::from(rows))));
-}
+    ui.set_facts(ModelRc::from(Rc::new(VecModel::from(rows))));}
 
 /// «Похожее»: kino.pub's similar titles, from the answer cache at once.
 fn similar(app: &Rc<App>, generation: u64, id: i64) {
