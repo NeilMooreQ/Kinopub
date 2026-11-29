@@ -252,6 +252,80 @@ export component Wheel inherits TouchArea {
     @children
 }
 
+/// A row of cards scrolled sideways: by the wheel, by dragging with the
+/// mouse (a click still opens a card), by arrows that show under the
+/// pointer and turn about a screen of whole cards.
+export component Scroller inherits Rectangle {
+    /// A card with the gap after it.
+    in property <length> step;
+    in property <length> gap: 18px;
+    /// Above the cards, inside the row.
+    in property <length> pad-top;
+    /// The list's band (it clips): room around the cards for a lifted
+    /// card's shadow.
+    in property <length> band-y;
+    in property <length> band-h: self.height;
+    /// The arrows' top.
+    in property <length> arrow-y;
+    /// Where the row is (0, or less: scrolled); its least.
+    in-out property <length> offset <=> fl.content-x;
+    out property <length> low: min(0, fl.width - fl.content-width);
+    property <length> page: max(root.step, floor((root.width - 2 * Theme.side) / root.step) * root.step);
+    // On the row: its area, its cards, or an arrow.
+    property <bool> hot: hover.has-hover || wh.has-hover || la.hovered || ra.hovered;
+    hover := TouchArea {}
+    sw := SwipeGestureHandler {
+        y: root.band-y;
+        height: root.band-h;
+        property <length> from;
+        property <bool> began;
+        handle-swipe-left: fl.content-width > fl.width;
+        handle-swipe-right: fl.content-width > fl.width;
+        moved => {
+            if !self.began {
+                self.from = fl.content-x;
+                self.began = true;
+            }
+            fl.content-x = clamp(self.from + self.current-position.x - self.pressed-position.x, min(0, fl.width - fl.content-width), 0);
+        }
+        swiped => { self.began = false; }
+        cancelled => { self.began = false; }
+        fl := Flickable {
+            content-width: row.preferred-width;
+            interactive: false;
+            animate content-x { duration: sw.swiping ? 0ms : 300ms; easing: ease-out; }
+            wh := Wheel {
+                width: row.preferred-width;
+                height: fl.height;
+                sideways: true;
+                offset <=> fl.content-x;
+                room: fl.content-width - fl.width;
+                row := HorizontalLayout {
+                    padding-left: Theme.side;
+                    padding-right: Theme.side;
+                    padding-top: root.pad-top;
+                    spacing: root.gap;
+                    alignment: start;
+                    @children
+                }
+            }
+        }
+    }
+    la := Arrow {
+        visible: root.hot && fl.content-x < 0;
+        left: true;
+        x: 8px;
+        y: root.arrow-y;
+        clicked => { fl.content-x = min(0, fl.content-x + root.page); }
+    }
+    ra := Arrow {
+        visible: root.hot && fl.content-x > fl.width - fl.content-width;
+        x: root.width - self.width - 8px;
+        y: root.arrow-y;
+        clicked => { fl.content-x = max(fl.width - fl.content-width, fl.content-x - root.page); }
+    }
+}
+
 /// The art of a card that grows a little under the pointer, with its shadow.
 component Lift inherits Rectangle {
     in property <image> art;

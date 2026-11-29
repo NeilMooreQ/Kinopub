@@ -1,7 +1,7 @@
 import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 import { TogetherView, Together } from "together.slint";
-import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard } from "parts.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller } from "parts.slint";
 
 /// A titled row of cards that pages sideways with the arrows.
 component ShelfRow inherits Rectangle {
@@ -26,15 +26,12 @@ component ShelfRow inherits Rectangle {
     property <length> art-w: root.shelf.style == 1 ? Theme.wide-w : root.shelf.style == 3 ? 300px : Theme.poster-w;
     property <length> art-h: root.shelf.style == 1 ? Theme.wide-h : root.shelf.style == 3 ? 380px : Theme.poster-h;
     property <length> step: self.art-w + 18px;
-    // On the row: its title, its cards (the list's area), or an arrow.
-    property <bool> hot: hover.has-hover || wh.has-hover || la.hovered || ra.hovered;
     /// Loaded and nothing in it: not shown at all.
     property <bool> empty: !root.shelf.loading && root.shelf.cards.length == 0;
     visible: !root.empty;
     // The gap to the next row is the row's own (the page's column has none,
     // so an empty row takes no room).
     height: root.empty ? 0 : 34px + 14px + self.art-h + 30px + 26px;
-    hover := TouchArea {}
     HorizontalLayout {
         x: Theme.side;
         y: 0;
@@ -60,97 +57,51 @@ component ShelfRow inherits Rectangle {
     }
     // Room around the cards for a lifted card's shadow (the list clips):
     // over the title above, into the next shelf's gap below.
-    sw := SwipeGestureHandler {
-        y: 34px + 14px - 30px;
-        height: 30px + root.art-h + 56px;
-        // Dragged sideways with the mouse (a click still opens a card).
-        property <length> from;
-        property <bool> began;
-        handle-swipe-left: fl.content-width > fl.width;
-        handle-swipe-right: fl.content-width > fl.width;
-        moved => {
-            if !self.began {
-                self.from = fl.content-x;
-                self.began = true;
-            }
-            fl.content-x = clamp(self.from + self.current-position.x - self.pressed-position.x, min(0, fl.width - fl.content-width), 0);
-        }
-        swiped => { self.began = false; }
-        cancelled => { self.began = false; }
-        fl := Flickable {
-            content-width: row.preferred-width;
-            interactive: false;
-            animate content-x { duration: sw.swiping ? 0ms : 300ms; easing: ease-out; }
-            wh := Wheel {
-                width: row.preferred-width;
-                height: fl.height;
-                sideways: true;
-                offset <=> fl.content-x;
-                room: fl.content-width - fl.width;
-                row := HorizontalLayout {
-                    padding-left: Theme.side;
-                    padding-right: Theme.side;
-                    padding-top: 30px;
-                    spacing: 18px;
-                    alignment: start;
-                    if root.shelf.loading && root.shelf.cards.length == 0: Rectangle {
-                        width: 6 * root.step;
-                        height: root.art-h;
-                        for i in 6: Rectangle {
-                            x: i * root.step;
-                            y: 0;
-                            width: root.art-w;
-                            height: root.art-h;
-                            border-radius: Theme.r-card;
-                            background: Theme.surface;
-                        }
-                    }
-                    for c in root.shelf.cards: Rectangle {
-                        width: root.art-w;
-                        height: root.art-h;
-                        if root.shelf.style == 0: PosterCard {
-                            card: c;
-                            captions: false;
-                            clicked => { root.open(c.id); }
-                        }
-                        if root.shelf.style == 1: WideCard {
-                            card: c;
-                            clicked => { root.open(c.id); }
-                        }
-                        if root.shelf.style == 2: RankCard {
-                            card: c;
-                            clicked => { root.open(c.id); }
-                        }
-                        if root.shelf.style == 3: TallCard {
-                            card: c;
-                            playing: root.card-trailer == c.id;
-                            video: root.video;
-                            crop-top: root.crop-top;
-                            crop-bottom: root.crop-bottom;
-                            tick: root.tick;
-                            hover(on) => { root.card-hover(c.id, on); }
-                            clicked => { root.open(c.id); }
-                        }
-                    }
-                }
+    Scroller {
+        step: root.step;
+        band-y: 34px + 14px - 30px;
+        band-h: 30px + root.art-h + 56px;
+        pad-top: 30px;
+        arrow-y: 34px + 14px + root.art-h / 2 - 20px;
+        if root.shelf.loading && root.shelf.cards.length == 0: Rectangle {
+            width: 6 * root.step;
+            height: root.art-h;
+            for i in 6: Rectangle {
+                x: i * root.step;
+                y: 0;
+                width: root.art-w;
+                height: root.art-h;
+                border-radius: Theme.r-card;
+                background: Theme.surface;
             }
         }
-    }
-    // Paging by about a screen.
-    property <length> page: max(root.step, floor((root.width - 2 * Theme.side) / root.step) * root.step);
-    la := Arrow {
-        visible: root.hot && fl.content-x < 0;
-        left: true;
-        x: 8px;
-        y: 34px + 14px + root.art-h / 2 - self.height / 2;
-        clicked => { fl.content-x = min(0, fl.content-x + root.page); }
-    }
-    ra := Arrow {
-        visible: root.hot && fl.content-x > fl.width - fl.content-width;
-        left: false;
-        x: root.width - self.width - 8px;
-        y: 34px + 14px + root.art-h / 2 - self.height / 2;
-        clicked => { fl.content-x = max(fl.width - fl.content-width, fl.content-x - root.page); }
+        for c in root.shelf.cards: Rectangle {
+            width: root.art-w;
+            height: root.art-h;
+            if root.shelf.style == 0: PosterCard {
+                card: c;
+                captions: false;
+                clicked => { root.open(c.id); }
+            }
+            if root.shelf.style == 1: WideCard {
+                card: c;
+                clicked => { root.open(c.id); }
+            }
+            if root.shelf.style == 2: RankCard {
+                card: c;
+                clicked => { root.open(c.id); }
+            }
+            if root.shelf.style == 3: TallCard {
+                card: c;
+                playing: root.card-trailer == c.id;
+                video: root.video;
+                crop-top: root.crop-top;
+                crop-bottom: root.crop-bottom;
+                tick: root.tick;
+                hover(on) => { root.card-hover(c.id, on); }
+                clicked => { root.open(c.id); }
+            }
+        }
     }
 }
 
