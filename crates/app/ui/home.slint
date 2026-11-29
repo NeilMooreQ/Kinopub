@@ -228,7 +228,7 @@ component HeroBanner inherits Rectangle {
             Rectangle { background: @linear-gradient(90deg, #000000b0 0%, #00000050 30%, #00000000 55%); }
             Rectangle { background: @linear-gradient(180deg, #00000080 0%, #00000000 18%); }
             // Last: the bottom is the page's own colour, whatever is above.
-            Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1e00 32%); }
+            Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, Theme.bg-clear 32%); }
             VerticalLayout {
                 x: Theme.side + 24px;
                 y: parent.height - self.height - 60px;
@@ -291,13 +291,13 @@ component HeroBanner inherits Rectangle {
                 }
                 Text {
                     text: h.info;
-                    color: #e0e0e6;
+                    color: Theme.on-art;
                     font-size: 13px;
                     font-weight: 600;
                 }
                 Text {
                     text: h.plot;
-                    color: #d0d0d6;
+                    color: Theme.on-art-soft;
                     font-size: 13px;
                     wrap: word-wrap;
                     overflow: elide;
@@ -523,7 +523,7 @@ component SearchView inherits Rectangle {
         border-radius: 14px;
         background: field.has-focus ? Theme.surface-hover : Theme.surface;
         border-width: 1px;
-        border-color: field.has-focus ? #ffffff40 : #ffffff14;
+        border-color: field.has-focus ? #ffffff40 : Theme.hairline;
         animate background, border-color { duration: 150ms; }
         // A magnifier.
         Path {
@@ -684,9 +684,9 @@ component SearchView inherits Rectangle {
         width: 240px;
         height: min(360px, ml.preferred-height + 12px);
         border-radius: 14px;
-        background: #2c2c2ef8;
+        background: Theme.menu;
         drop-shadow-blur: 24px;
-        drop-shadow-color: #00000090;
+        drop-shadow-color: Theme.menu-shadow;
         clip: true;
         Flickable {
             y: 6px;
@@ -696,7 +696,7 @@ component SearchView inherits Rectangle {
                 height: self.preferred-height;
                 for it[i] in root.menu-items: Rectangle {
                     height: 34px;
-                    background: ita.has-hover ? #ffffff14 : transparent;
+                    background: ita.has-hover ? Theme.hairline : transparent;
                     Text {
                         x: 34px;
                         width: parent.width - 44px;
@@ -739,7 +739,6 @@ export component HomePage inherits Rectangle {
     in property <bool> live: true;
     in property <[Hero]> heroes;
     in property <[Shelf]> shelves;
-    in property <string> user;
     in property <string> error;
     in-out property <int> hero-index;
     in-out property <length> scroll <=> page.content-y;
@@ -776,9 +775,7 @@ export component HomePage inherits Rectangle {
     in property <int> card-trailer;
     in property <int> video-tick;
     callback card-hover(int, bool);
-    /// Room at the bar's right end for the window's buttons; the bar's
-    /// empty places drag the window.
-    in property <length> caption-room;
+    /// The bar's empty places drag the window.
     callback drag();
     callback tall-shown(int, bool);
     /// The banner's height (Rust fits the trailer to it).
@@ -899,7 +896,7 @@ export component HomePage inherits Rectangle {
         height: 116px;
         opacity: (root.tab >= 5 || page.content-y < -40px) ? 1 : 0;
         animate opacity { duration: 220ms; }
-        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, #1c1c1e00 100%);
+        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, Theme.bg-clear 100%);
     }
     Rectangle {
         y: 0;

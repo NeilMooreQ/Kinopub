@@ -232,7 +232,7 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     let again = app.detail.borrow().item.as_ref().is_some_and(|i| i.id == item.id);
     let old = ui.get_detail();
     let next = next_up(&item);
-    let (title, original) = split_title(&item.title);
+    let (title, _) = split_title(&item.title);
     let model = |v: Vec<Fact>| ModelRc::from(Rc::new(VecModel::from(v)));
     ui.set_people(ModelRc::from(Rc::new(VecModel::from(people(&item)))));
     ui.set_facts(model(facts(&item)));
@@ -246,15 +246,11 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
     ui.set_detail(Detail {
         id: item.id as i32,
         title: title.into(),
-        original: original.into(),
         kind_line: kind_line(&item).into(),
         next_line: next.as_ref().and_then(|n| next_line(&item, n)).unwrap_or_default().into(),
-        chips: ModelRc::from(Rc::new(VecModel::from(chips(&item).into_iter().map(Into::into).collect::<Vec<slint::SharedString>>()))),
         play_progress: next.as_ref().map_or(0., |n| n.progress),
-        info: short_info(&item).into(),
         plot: item.plot.clone().into(),
         cast: item.cast.clone().into(),
-        director: item.director.clone().into(),
         imdb: item.imdb_rating.filter(|r| *r > 0.).map(|r| format!("IMDb {r:.1}")).unwrap_or_default().into(),
         kp: item.kinopoisk_rating.filter(|r| *r > 0.).map(|r| format!("КП {r:.1}")).unwrap_or_default().into(),
         art: if again { old.art.clone() } else { Default::default() },
@@ -692,44 +688,10 @@ fn next_line(i: &Item, n: &Next) -> Option<String> {
     Some(if e.title.trim().is_empty() { format!("С{s}, Э{}", e.number) } else { format!("С{s}, Э{} · {}", e.number, e.title.trim()) })
 }
 
-/// «1997 · 22 мин».
-fn short_info(i: &Item) -> String {
-    let mut parts: Vec<String> = vec![];
-    if i.year > 0 {
-        parts.push(i.year.to_string());
-    }
-    let secs = if i.duration.average > 0 { i.duration.average } else { i.videos.first().map_or(0, |v| v.duration) };
-    if secs > 0 {
-        let (h, m) = (secs / 3600, (secs % 3600 + 30) / 60);
-        parts.push(if h > 0 { format!("{h} ч {m} мин") } else { format!("{m} мин") });
-    }
-    if let Some(c) = i.countries.first() {
-        parts.push(c.title.clone());
-    }
-    parts.join(" · ")
-}
-
 /// The first video (a movie's, a series' first episode): what the chips
 /// and the facts tell.
 fn sample(i: &Item) -> Option<&Video> {
     i.videos.first().or_else(|| i.seasons.first().and_then(|s| s.episodes.first()))
-}
-
-/// «4K», «1080p», «5.1», «СУБ».
-fn chips(i: &Item) -> Vec<String> {
-    let mut out = vec![];
-    if let Some(v) = sample(i) {
-        if let Some(f) = v.files.first() {
-            out.push(if f.w >= 3000 { "4K".into() } else { f.quality.clone() });
-        }
-        if v.audios.iter().any(|a| a.channels >= 6) {
-            out.push("5.1".into());
-        }
-        if !v.subtitles.is_empty() {
-            out.push("СУБ".into());
-        }
-    }
-    out
 }
 
 /// The cast, then the directors, as circles with initials.

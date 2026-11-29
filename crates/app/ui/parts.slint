@@ -130,7 +130,7 @@ export component PosterCard inherits Rectangle {
         border-radius: Theme.r-card;
         drop-shadow-blur: root.hot ? 28px : 0px;
         drop-shadow-offset-y: root.hot ? 12px : 0px;
-        drop-shadow-color: #000000b0;
+        drop-shadow-color: Theme.card-shadow;
         animate drop-shadow-blur, drop-shadow-offset-y { duration: 220ms; }
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         transform-scale: art.transform-scale;
@@ -188,7 +188,7 @@ export component PosterCard inherits Rectangle {
             height: 22px;
             width: b.preferred-width + 14px;
             border-radius: 6px;
-            background: #000000a8;
+            background: Theme.badge;
             b := Text {
                 text: root.card.badge;
                 color: Theme.text;
@@ -263,7 +263,7 @@ component Lift inherits Rectangle {
         border-radius: root.radius;
         drop-shadow-blur: root.hot ? 28px : 0px;
         drop-shadow-offset-y: root.hot ? 12px : 0px;
-        drop-shadow-color: #000000b0;
+        drop-shadow-color: Theme.card-shadow;
         animate drop-shadow-blur, drop-shadow-offset-y { duration: 220ms; }
         background: Theme.bg;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
@@ -318,7 +318,7 @@ export component WideCard inherits Rectangle {
             height: 22px;
             width: b.preferred-width + 14px;
             border-radius: 6px;
-            background: #000000a8;
+            background: Theme.badge;
             b := Text {
                 text: root.card.badge;
                 color: Theme.text;
@@ -365,7 +365,7 @@ export component WideCard inherits Rectangle {
             }
             Text {
                 text: root.card.subtitle;
-                color: #e8e8ee;
+                color: Theme.card-title;
                 font-size: 12px;
                 font-weight: 600;
                 vertical-alignment: center;
@@ -408,7 +408,7 @@ export component RankCard inherits Rectangle {
             y: parent.height - 26px;
             width: parent.width;
             text: root.card.meta;
-            color: #e8e8ee;
+            color: Theme.card-title;
             font-size: 12px;
             font-weight: 600;
             horizontal-alignment: center;
@@ -502,7 +502,7 @@ export component TallCard inherits Rectangle {
             }
             Text {
                 text: root.card.meta;
-                color: #e0e0e6;
+                color: Theme.on-art;
                 font-size: 12px;
                 font-weight: 600;
                 overflow: elide;

@@ -11,18 +11,12 @@ import { Together } from "together.slint";
 export struct Detail {
     id: int,
     title: string,
-    original: string,
     /// «Сериал · Комедия · Мультфильм».
     kind-line: string,
     /// For a series: «С29, Э5 · Мы будем клубными».
     next-line: string,
-    /// «1997 · 22 мин».
-    info: string,
-    /// Little outlined chips after it: «1080p», «5.1», «СУБ».
-    chips: [string],
     plot: string,
     cast: string,
-    director: string,
     /// «IMDb 8.7», «КП 8.6»: empty when unknown.
     imdb: string,
     kp: string,
@@ -161,7 +155,7 @@ component EpisodeCard inherits Rectangle {
             width: 24px;
             height: 24px;
             border-radius: self.height / 2;
-            background: #000000a8;
+            background: Theme.badge;
             if root.ep.dl == 1: Path {
                 width: 14px;
                 height: 14px;
@@ -209,7 +203,7 @@ component EpisodeCard inherits Rectangle {
             width: 24px;
             height: 24px;
             border-radius: self.height / 2;
-            background: #000000a8;
+            background: Theme.badge;
             Path {
                 width: 12px;
                 height: 10px;
@@ -281,11 +275,11 @@ component EpisodeCard inherits Rectangle {
         height: ml.preferred-height;
         Rectangle {
             border-radius: 12px;
-            background: #2c2c2ef8;
+            background: Theme.menu;
             border-width: 1px;
-            border-color: #ffffff14;
+            border-color: Theme.hairline;
             drop-shadow-blur: 24px;
-            drop-shadow-color: #00000090;
+            drop-shadow-color: Theme.menu-shadow;
         }
         ml := VerticalLayout {
             padding: 6px;
@@ -398,7 +392,7 @@ component Through inherits HorizontalLayout {
     }
     Text {
         text: root.note;
-        color: #d0d0d6;
+        color: Theme.on-art-soft;
         font-size: 12px;
         font-weight: 600;
         vertical-alignment: center;
@@ -559,7 +553,7 @@ export component DetailPage inherits Rectangle {
                     }
                     Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
                     // Last: the bottom is the page's own colour, whatever is above.
-                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1ed0 20%, #1c1c1e00 52%); }
+                    Rectangle { background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg 3%, #1c1c1ed0 20%, Theme.bg-clear 52%); }
                     head := VerticalLayout {
                         x: Theme.side;
                         y: parent.height - self.height - 8px;
@@ -619,7 +613,7 @@ export component DetailPage inherits Rectangle {
                             }
                             Text {
                                 text: root.detail.kind-line;
-                                color: #e0e0e6;
+                                color: Theme.on-art;
                                 font-size: 13px;
                                 font-weight: 600;
                                 vertical-alignment: center;
@@ -634,7 +628,7 @@ export component DetailPage inherits Rectangle {
                         }
                         Text {
                             text: root.detail.plot;
-                            color: #d0d0d6;
+                            color: Theme.on-art-soft;
                             font-size: 14px;
                             wrap: word-wrap;
                             overflow: elide;
@@ -709,11 +703,11 @@ export component DetailPage inherits Rectangle {
                                     height: ml2.preferred-height;
                                     Rectangle {
                                         border-radius: 12px;
-                                        background: #2c2c2ef8;
+                                        background: Theme.menu;
                                         border-width: 1px;
-                                        border-color: #ffffff14;
+                                        border-color: Theme.hairline;
                                         drop-shadow-blur: 24px;
-                                        drop-shadow-color: #00000090;
+                                        drop-shadow-color: Theme.menu-shadow;
                                     }
                                     ml2 := VerticalLayout {
                                         padding: 6px;
@@ -788,7 +782,7 @@ export component DetailPage inherits Rectangle {
                         }
                         Text {
                             text: root.detail.cast;
-                            color: #e0e0e6;
+                            color: Theme.on-art;
                             font-size: 12px;
                             wrap: word-wrap;
                             overflow: elide;
@@ -1070,7 +1064,7 @@ export component DetailPage inherits Rectangle {
                                                     background: @linear-gradient(135deg, #4a4a52 0%, #2c2c30 100%);
                                                     Text {
                                                         text: p.initials;
-                                                        color: #e8e8ee;
+                                                        color: Theme.card-title;
                                                         font-size: 28px;
                                                         font-weight: 600;
                                                     }
@@ -1152,7 +1146,7 @@ export component DetailPage inherits Rectangle {
                                 }
                                 Text {
                                     text: root.detail.plot;
-                                    color: #d0d0d6;
+                                    color: Theme.on-art-soft;
                                     font-size: 13px;
                                     wrap: word-wrap;
                                 }
@@ -1201,7 +1195,7 @@ export component DetailPage inherits Rectangle {
         height: 116px;
         opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 1 : 0;
         animate opacity { duration: 220ms; }
-        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, #1c1c1e00 100%);
+        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, Theme.bg-clear 100%);
     }
     Rectangle {
         y: 0;

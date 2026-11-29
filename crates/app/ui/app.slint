@@ -353,7 +353,6 @@ export component AppWindow inherits Window {
             live: root.screen == 1;
             heroes: root.heroes;
             shelves: root.shelves;
-            user: root.user;
             error: root.home-error;
             hero-index <=> root.hero-index;
             scroll <=> root.home-scroll;
@@ -373,7 +372,6 @@ export component AppWindow inherits Window {
             card-trailer: root.card-trailer;
             video-tick: root.video-tick;
             card-hover(id, on) => { root.card-hover(id, on); }
-            caption-room: root.caption-room;
             drag => { root.bar-pressed(); }
             tall-shown(n, on) => { root.tall-shown(n, on); }
             search-kind <=> root.search-kind;
@@ -521,7 +519,7 @@ export component AppWindow inherits Window {
             border-radius: self.height / 2;
             background: Theme.surface;
             drop-shadow-blur: 24px;
-            drop-shadow-color: #00000090;
+            drop-shadow-color: Theme.menu-shadow;
             inv := HorizontalLayout {
                 padding-left: 22px;
                 padding-right: 10px;
@@ -581,7 +579,7 @@ export component AppWindow inherits Window {
         if root.screen == 1 || root.screen == 2: Rectangle {
             y: root.height - self.height;
             height: 64px;
-            background: @linear-gradient(0deg, Theme.bg 0%, #1c1c1e00 100%);
+            background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg-clear 100%);
         }
         // The window's buttons (drawn; Windows handles them).
         if root.caption-room > 0: HorizontalLayout {
