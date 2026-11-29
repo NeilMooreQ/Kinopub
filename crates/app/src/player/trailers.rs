@@ -42,7 +42,7 @@ pub fn page_shown(app: &Rc<App>, id: i64) {
 }
 
 pub(super) fn wait_trailer(app: &Rc<App>, screen: i32, id: i64, after_ms: u64) {
-    if !crate::settings::get().trailers || app.player.now.borrow().is_some() {
+    if !crate::settings::get().trailers || app.player.now.borrow().is_some() || crate::eco::on() {
         return;
     }
     app.player.trailers.trailer_for.set(id);
@@ -83,6 +83,7 @@ pub(super) fn start_trailer(app: &Rc<App>, id: i64, url: String) {
         || (page == 1 && ui.get_tab() == crate::home::SEARCH as i32)
         || ui.get_settings_open()
         || app.player.now.borrow().is_some()
+        || crate::eco::on()
     {
         return;
     }
@@ -115,6 +116,17 @@ pub(super) fn start_trailer(app: &Rc<App>, id: i64, url: String) {
 pub fn hero_hidden(app: &Rc<App>) {
     if app.player.trailers.trailer.get() && app.player.trailers.trailer_screen.get() == 1 {
         send(|mpv| mpv.set("pause", "yes"));
+    }
+}
+
+/// The sparing mode on: none starts, the one playing waits; off: it goes on
+/// (the banner's is asked for again by the page).
+pub fn trailer_rest(app: &Rc<App>, rest: bool) {
+    if rest {
+        app.player.trailers.trailer_wait.stop();
+    }
+    if app.player.trailers.trailer.get() && (rest || app.player.trailers.trailer_screen.get() != 1) {
+        send(move |mpv| mpv.set("pause", if rest { "yes" } else { "no" }));
     }
 }
 

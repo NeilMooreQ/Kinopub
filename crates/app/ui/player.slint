@@ -633,7 +633,7 @@ export component PlayerPage inherits Rectangle {
         Rectangle {
             x: root.compact ? 10px : 24px;
             y: root.compact ? 10px : 22px;
-            width: tl.preferred-width + 8px;
+            width: tl.preferred-width;
             height: 40px;
             border-radius: self.height / 2;
             background: #2a2a2cc8;
@@ -798,7 +798,7 @@ export component PlayerPage inherits Rectangle {
             visible: !root.compact;
             x: parent.width - self.width - 24px;
             y: parent.height - 72px - self.height - 14px;
-            width: br.preferred-width + 8px;
+            width: br.preferred-width;
             height: 40px;
             border-radius: 20px;
             background: #2a2a2cc8;

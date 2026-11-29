@@ -71,10 +71,11 @@ fn add(h: HWND) {
     let mut d = icon_data(h);
     d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     d.uCallbackMessage = WM_TRAY;
-    // SAFETY: the exe's own icon resource (id 1, icon/kinopub.rc), small size.
+    // SAFETY: the exe's own icon resource, small size; its id as a pointer
+    // (MAKEINTRESOURCE(1): id 1 of icon/kinopub.rc, the number itself).
     unsafe {
         let inst = GetModuleHandleW(std::ptr::null());
-        d.hIcon = LoadImageW(inst, std::ptr::dangling::<u16>(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR) as HICON;
+        d.hIcon = LoadImageW(inst, std::ptr::without_provenance::<u16>(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR) as HICON;
     }
     for (slot, c) in d.szTip.iter_mut().zip("Kinopub".encode_utf16()) {
         *slot = c;
@@ -156,12 +157,14 @@ pub fn show(app: &Rc<App>) {
         let _ = ui.show();
         crate::chrome::bring_forward();
     }
+    crate::eco::apply(app);
 }
 
 /// The close button: into the tray, what plays paused.
 pub fn hide(app: &Rc<App>) {
     crate::player::before_hide(app);
     HIDDEN.store(true, Ordering::Relaxed);
+    crate::eco::apply(app);
 }
 
 /// «Выход»: the place kept, the icon off, the app ends.

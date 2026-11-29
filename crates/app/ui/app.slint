@@ -132,6 +132,14 @@ export component AppWindow inherits Window {
     /// Home scrolled back to its banner: its trailer again.
     property <bool> home-top: root.home-scroll > -60px;
     callback hero-hidden();
+    /// The sparing mode (nobody looks at the pages, or a film plays): the
+    /// banner rests.
+    in property <bool> eco;
+    changed eco => {
+        if !root.eco && root.screen == 1 && root.home-top && root.heroes.length > root.hero-index {
+            root.hero-shown(root.heroes[root.hero-index].id);
+        }
+    }
     changed home-top => {
         if !root.home-top {
             root.hero-hidden();
@@ -353,7 +361,7 @@ export component AppWindow inherits Window {
         }
         if root.screen >= 1: HomePage {
             visible: root.screen == 1 || root.home-peek || root.detail-leaving;
-            live: root.screen == 1;
+            live: root.screen == 1 && !root.eco;
             heroes: root.heroes;
             shelves: root.shelves;
             error: root.home-error;

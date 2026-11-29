@@ -200,6 +200,8 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // No system title bar drawn when the window loses focus (it
             // showed over a full screen); the frame's look stays DWM's.
             WM_NCACTIVATE => return DefSubclassProc(hwnd, msg, w, -1),
+            // In use or not: the sparing mode follows.
+            WM_ACTIVATE => crate::eco::active(w & 0xFFFF != 0),
             // A new title or icon (winit sets them again with any of the
             // window's properties: picture in picture, full screen): Windows
             // paints its old, Windows 7 like title bar over the page for a

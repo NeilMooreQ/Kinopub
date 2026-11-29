@@ -22,6 +22,8 @@ enum Wake {
     Now,
     /// The viewer's own changed (a place, a list): to the server soon.
     Mine,
+    /// The sparing mode ended: what waited for it goes on.
+    Awake,
 }
 
 /// Starts the background sync (once).
@@ -43,6 +45,13 @@ pub fn start(client: Arc<Client>, lib: Arc<Library>, ui: slint::Weak<AppWindow>)
 pub fn mine() {
     if let Some(tx) = WAKE.get() {
         let _ = tx.lock().unwrap().send(Wake::Mine);
+    }
+}
+
+/// The sparing mode ended (see `eco`).
+pub fn awake() {
+    if let Some(tx) = WAKE.get() {
+        let _ = tx.lock().unwrap().send(Wake::Awake);
     }
 }
 
@@ -73,6 +82,9 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
         let mut done_pages = 0u32;
         let mut report = |kind: &str, page: u32, pages: u32| {
             done_pages += 1;
+            if crate::eco::on() {
+                std::thread::sleep(spare(Duration::ZERO));
+            }
             // Only a first pass is worth a line: updates take a page or two.
             if (!lib.sync_state(kind).done || page < pages)
                 && done_pages % 5 == 1 {
@@ -89,10 +101,15 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
         }
         // Until the next round, send what gets queued; through the
         // household server, the viewer's own every minute too.
+        // In the sparing mode the round waits for its end, and the viewer's
+        // own are asked for every ten minutes (what changes here still goes
+        // at once: `Outbox`, `Mine`).
         let mut left = Duration::from_secs(20 * 60);
+        let mut minutes = 0u32;
         loop {
             let t = std::time::Instant::now();
-            match rx.recv_timeout(left.min(Duration::from_secs(60))) {
+            let minute = Duration::from_secs(60);
+            match rx.recv_timeout(if left.is_zero() { minute } else { left.min(minute) }) {
                 Ok(Wake::Outbox) => {
                     // A moment for more to queue (a mark, then a toggle).
                     std::thread::sleep(Duration::from_millis(500));
@@ -105,11 +122,17 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
                     me_sync(client, lib, ui);
                 }
                 Ok(Wake::Now) => break,
-                Err(RecvTimeoutError::Timeout) => me_sync(client, lib, ui),
+                Ok(Wake::Awake) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    minutes += 1;
+                    if !crate::eco::on() || minutes % 10 == 0 {
+                        me_sync(client, lib, ui);
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             left = left.saturating_sub(t.elapsed());
-            if left.is_zero() {
+            if left.is_zero() && !crate::eco::on() {
                 break;
             }
         }
@@ -140,7 +163,7 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
             break;
         }
         status(ui, format!("Библиотека загружается с сервера: {} из {}", fmt(lib.count()), fmt(total)));
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(spare(Duration::from_millis(100)));
     }
     let (mut fetched, mut id) = (num("pages_fetched"), num("pages_id"));
     loop {
@@ -160,9 +183,15 @@ fn pull_catalog(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) -> 
         if v["more"] != true {
             break;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(spare(Duration::from_millis(100)));
     }
     Ok(())
+}
+
+/// The pause between a round's requests: two seconds in the sparing mode
+/// (a first fill goes on under a film, slowly).
+fn spare(usual: Duration) -> Duration {
+    if crate::eco::on() { Duration::from_secs(2) } else { usual }
 }
 
 /// Kept short of the server's catalog (a pull lost on the way, a library

@@ -5,6 +5,7 @@ mod bg;
 mod checks;
 mod chrome;
 mod detail;
+mod eco;
 mod downloads;
 mod extras;
 mod gl;

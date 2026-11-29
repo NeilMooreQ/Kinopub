@@ -21,7 +21,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `scroll:<px>`, `back`;
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
-    // (picked from the player's menu), `pip`, `full`, `dl` (the season
+    // (picked from the player's menu), `pip`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
     // the trace after each.
     if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
@@ -60,6 +60,14 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                     } else if let Some(i) = step.strip_prefix("out:").and_then(|n| n.parse().ok()) {
                         player::pick_output(app, i);
                         eprintln!("outputs: {:?}, picked {}", slint::Model::iter(&ui.get_player_outputs()).collect::<Vec<_>>(), ui.get_player_output());
+                    } else if step == "min" {
+                        ui.window().set_minimized(true);
+                    } else if step == "hide" {
+                        crate::tray::hide(app);
+                        let _ = ui.hide();
+                    } else if step == "show" {
+                        ui.window().set_minimized(false);
+                        crate::tray::show(app);
                     } else if step == "pip" {
                         pip::toggle(app);
                     } else if let Some(r) = step.strip_prefix("stretch:") {

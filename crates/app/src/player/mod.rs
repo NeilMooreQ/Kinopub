@@ -372,6 +372,7 @@ fn begin(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume: i
     app.player.subs.sub.set(sub);
     app.player.subs.sub_ids.borrow_mut().clear();
     ui.set_screen(3);
+    crate::eco::watch(app, true);
     app.player.place.marked.set(resume as f64);
     app.player.place.kept.set(resume as f64);
     app.player.place.watched_sent.set(video.watched == 1);
@@ -815,6 +816,7 @@ pub fn close(app: &Rc<App>) {
         let _ = mpv.command(&["stop"]);
     });
     app.player.now.borrow_mut().take();
+    crate::eco::watch(app, false);
     if let Some(ui) = app.ui.upgrade() {
         if ui.get_player_fullscreen() {
             crate::chrome::set_bare(false);

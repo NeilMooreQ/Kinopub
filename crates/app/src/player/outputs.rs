@@ -87,20 +87,31 @@ pub fn reopen_output() {
     });
 }
 
-/// Windows' default output looked at every two seconds: when it is another
+/// Windows' default output looked at every two seconds while a film is
+/// open: when it is another
 /// (headphones on, a screen plugged in) and none is picked, mpv opens its
 /// output again. (It is meant to follow by itself and does not always.)
 pub(super) fn follow_default() {
     let _ = std::thread::Builder::new().name("sound output".into()).spawn(|| {
         let Some(system) = crate::sound::Outputs::new() else { return };
         let mut last = system.default_id();
+        let mut looked = true;
         loop {
             std::thread::sleep(Duration::from_secs(2));
+            // Only a film's sound follows (a new one opens on the default).
+            if !crate::eco::watching() {
+                looked = false;
+                continue;
+            }
             let now = system.default_id();
             if now == last {
+                looked = true;
                 continue;
             }
             last = now;
+            if !std::mem::replace(&mut looked, true) {
+                continue;
+            }
             if last.is_none() || !PICKED.lock().unwrap().is_empty() {
                 continue;
             }
