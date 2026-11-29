@@ -125,7 +125,7 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
                 Ok(Wake::Awake) => {}
                 Err(RecvTimeoutError::Timeout) => {
                     minutes += 1;
-                    if !crate::eco::on() || minutes % 10 == 0 {
+                    if !crate::eco::on() || minutes.is_multiple_of(10) {
                         me_sync(client, lib, ui);
                     }
                 }
