@@ -398,12 +398,16 @@ export component PlayerPage inherits Rectangle {
     callback pip();
     callback drag-by(length, length);
     callback dropped();
+    /// Small and hidden past the screen's side (1 the left, 2 the right)
+    /// but for a tab with an arrow: a click brings it out.
+    in property <int> tucked;
+    callback untuck();
     property <bool> dragged;
     /// 0 none, 1 audio, 2 subtitles, 3 quality, 4 speed, 5 the sound's output.
     property <int> menu;
     property <int> idle;
     // (Held at 2×: the picture alone, as on YouTube.)
-    property <bool> shown: !root.fast && (root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed || vol.pressed);
+    property <bool> shown: !root.fast && root.tucked == 0 && (root.idle < 3 || root.menu != 0 || root.error != "" || bar.pressed || vol.pressed);
     /// Where a drag on the bar would seek to, 0..1.
     property <float> drag: 0;
     /// The picture (mpv's frame); before the first, where it was last time.
@@ -449,7 +453,7 @@ export component PlayerPage inherits Rectangle {
         running: false;
         triggered => {
             self.running = false;
-            if picture.pressed && !root.dragged && root.error == "" {
+            if picture.pressed && !root.dragged && root.error == "" && root.tucked == 0 {
                 root.fast = true;
                 root.hold-fast(true);
             }
@@ -504,11 +508,31 @@ export component PlayerPage inherits Rectangle {
             root.idle = 0;
             // The press that made it fast lets go: not a click (no pause).
             if root.fast || root.dragged { return; }
+            if root.tucked != 0 {
+                root.untuck();
+                return;
+            }
             if root.menu != 0 { root.menu = 0; } else { root.toggle-pause(); }
         }
         double-clicked => {
-            if root.fast { return; }
+            if root.fast || root.tucked != 0 { return; }
             if root.compact { root.pip(); } else { root.toggle-fullscreen(); }
+        }
+    }
+    // Hidden past the screen's side: the part in sight is a tab, its arrow
+    // pointing back to the screen.
+    if root.tucked != 0: Rectangle {
+        x: root.tucked == 1 ? parent.width - self.width : 0;
+        width: 30px;
+        background: #1c1c1ef0;
+        Path {
+            width: 8px;
+            height: 16px;
+            commands: root.tucked == 1 ? "M 0 0 L 7 8 L 0 16" : "M 7 0 L 0 8 L 7 16";
+            stroke: Theme.text;
+            stroke-width: 2.4px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
         }
     }
     // Shades so the controls read on any picture.

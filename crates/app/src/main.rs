@@ -160,6 +160,7 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_card_hover, |id, on| player::card_hover(&app, id, on));
     on!(app, on_tall_shown, |n, on| player::tall_shown(&app, n, on));
     on!(app, on_pip_dropped, || pip::dropped(&app));
+    on!(app, on_pip_untuck, || pip::untuck(&app));
     on!(app, on_pip_drag, |dx, dy| pip::drag(&app, dx, dy));
     on!(app, on_player_seek, |t| player::seek(&app, t));
     on!(app, on_player_step, |d| player::step(&app, d));

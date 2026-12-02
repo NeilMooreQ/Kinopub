@@ -39,6 +39,14 @@ static FULL: AtomicBool = AtomicBool::new(false);
 /// video's width / height, as f32 bits; 0: any).
 static SHAPE: AtomicU32 = AtomicU32::new(0);
 
+/// The scale of the screen the window is on (1.0 at 100 %).
+pub fn window_scale() -> Option<f32> {
+    let h = own()?;
+    // SAFETY: our own window's DPI.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(h) };
+    (dpi > 0).then(|| dpi as f32 / 96.)
+}
+
 /// The window keeps this shape (width / height) while resized; none: any.
 pub fn keep_shape(aspect: Option<f32>) {
     SHAPE.store(aspect.filter(|a| a.is_finite() && *a > 0.).map_or(0, f32::to_bits), Ordering::Relaxed);
@@ -308,6 +316,13 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // the screen (stretched past an edge, it hung off it).
             WM_EXITSIZEMOVE if SHAPE.load(Ordering::Relaxed) != 0 => {
                 slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(crate::pip::dropped));
+            }
+            // Picture in picture on a screen of another scale: winit sizes
+            // it first (for a framed window), then it is sized as it is.
+            0x02E0 /* WM_DPICHANGED */ if SHAPE.load(Ordering::Relaxed) != 0 => {
+                let r = DefSubclassProc(hwnd, msg, w, l);
+                slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(crate::pip::rescaled));
+                return r;
             }
             // winit recomputes styles (maximize, focus): keep the frame's.
             WM_STYLECHANGING if w as i32 == GWL_STYLE && !FULL.load(Ordering::Relaxed) => {

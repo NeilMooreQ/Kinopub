@@ -21,7 +21,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `keep` (it among the last searches), `scroll:<px>`, `back`;
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
-    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `random` (an episode), `pip`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
+    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `random` (an episode), `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
     // the trace after each.
     if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
@@ -95,6 +95,16 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         if let [x, y, w, h] = v[..] {
                             chrome::resized_to(x, y, w, h);
                         }
+                    } else if let Some(r) = step.strip_prefix("pipto:") {
+                        // `pipto:x/y`: picture in picture dragged there
+                        // (its left top) and let go.
+                        let v: Vec<i32> = r.split('/').filter_map(|n| n.parse().ok()).collect();
+                        if let ([x, y], Some((_, _, w, h))) = (&v[..], chrome::rect()) {
+                            chrome::place(*x, *y, w, h);
+                            pip::dropped(app);
+                        }
+                    } else if step == "untuck" {
+                        pip::untuck(app);
                     } else if step == "full" {
                         player::toggle_fullscreen(app);
                     } else if step == "dl" {

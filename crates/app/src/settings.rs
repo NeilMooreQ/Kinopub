@@ -27,6 +27,12 @@ pub struct Settings {
     pub server_on: bool,
     pub server_nick: String,
     pub server_key: String,
+    /// Picture in picture as it last rested: its middle on the screens (px)
+    /// and its width (logical px); `pip_set`: it has rested somewhere.
+    pub pip_set: bool,
+    pub pip_x: i32,
+    pub pip_y: i32,
+    pub pip_w: f32,
 }
 
 impl Default for Settings {
@@ -41,6 +47,10 @@ impl Default for Settings {
             server_on: false,
             server_nick: String::new(),
             server_key: String::new(),
+            pip_set: false,
+            pip_x: 0,
+            pip_y: 0,
+            pip_w: 0.,
         }
     }
 }
