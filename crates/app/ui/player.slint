@@ -466,7 +466,10 @@ export component PlayerPage inherits Rectangle {
         changed mouse-x => { root.idle = 0; }
         changed mouse-y => { root.idle = 0; }
         scroll-event(e) => {
-            if e.delta-y == 0 {
+            // In the window, near the bottom (the bar and the buttons above
+            // it, 126 px, and 100 px more): the wheel is the page's, which
+            // goes on below the video.
+            if e.delta-y == 0 || (!root.compact && !root.fullscreen && self.mouse-y > self.height - 126px - 100px) {
                 return reject;
             }
             root.volume-by(e.delta-y > 0 ? 5 : -5);
