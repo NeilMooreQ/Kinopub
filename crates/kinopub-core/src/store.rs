@@ -1,5 +1,6 @@
 //! Where the token lives: Windows' Credential Manager (a generic credential
-//! of this user, readable by nobody else), or memory for tests.
+//! of this user, readable by nobody else), macOS' login keychain (a generic
+//! password), or memory for tests.
 use crate::{Error, Result, Token};
 use std::sync::Mutex;
 
@@ -102,11 +103,127 @@ impl TokenStore for CredentialStore {
     }
 }
 
+/// The keychain's few C calls (Security.framework). The older SecKeychain
+/// API: plain buffers, no dictionaries to build; it still serves the login
+/// keychain.
+#[cfg(target_os = "macos")]
+mod keychain {
+    use std::ffi::c_void;
+    pub type Status = i32;
+    pub const NOT_FOUND: Status = -25300;
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        pub fn SecKeychainFindGenericPassword(kc: *const c_void, sl: u32, s: *const u8, al: u32, a: *const u8, len: *mut u32, data: *mut *mut c_void, item: *mut *mut c_void) -> Status;
+        pub fn SecKeychainAddGenericPassword(kc: *const c_void, sl: u32, s: *const u8, al: u32, a: *const u8, len: u32, data: *const c_void, item: *mut *mut c_void) -> Status;
+        pub fn SecKeychainItemModifyAttributesAndData(item: *mut c_void, attrs: *const c_void, len: u32, data: *const c_void) -> Status;
+        pub fn SecKeychainItemDelete(item: *mut c_void) -> Status;
+        pub fn SecKeychainItemFreeContent(attrs: *const c_void, data: *mut c_void) -> Status;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        pub fn CFRelease(cf: *const c_void);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl CredentialStore {
+    /// The service's name (UTF-8, without the NUL) and the account.
+    fn names(&self) -> (String, &'static str) {
+        (String::from_utf16_lossy(&self.target[..self.target.len() - 1]), "kino.pub")
+    }
+
+    /// The keychain item and (with `data`) its secret; none when there is none.
+    fn find(&self, data: bool) -> Result<Option<(*mut std::ffi::c_void, Vec<u8>)>> {
+        use keychain::*;
+        let (service, account) = self.names();
+        let (mut len, mut bytes, mut item) = (0u32, std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: lengths given with the buffers; what comes back is freed
+        // here (the secret) or by the caller (the item, CFRelease).
+        let r = unsafe {
+            SecKeychainFindGenericPassword(
+                std::ptr::null(),
+                service.len() as u32,
+                service.as_ptr(),
+                account.len() as u32,
+                account.as_ptr(),
+                if data { &mut len } else { std::ptr::null_mut() },
+                if data { &mut bytes } else { std::ptr::null_mut() },
+                &mut item,
+            )
+        };
+        if r == NOT_FOUND {
+            return Ok(None);
+        }
+        if r != 0 {
+            return Err(Error::Store(format!("SecKeychainFindGenericPassword: {r}")));
+        }
+        let mut secret = Vec::new();
+        if data && !bytes.is_null() {
+            secret = unsafe { std::slice::from_raw_parts(bytes as *const u8, len as usize) }.to_vec();
+            unsafe { SecKeychainItemFreeContent(std::ptr::null(), bytes) };
+        }
+        Ok(Some((item, secret)))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl TokenStore for CredentialStore {
+    fn load(&self) -> Result<Option<Token>> {
+        let Some((item, bytes)) = self.find(true)? else { return Ok(None) };
+        unsafe { keychain::CFRelease(item) };
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| Error::Store(e.to_string()))
+    }
+
+    fn save(&self, token: &Token) -> Result<()> {
+        use keychain::*;
+        let blob = serde_json::to_vec(token).map_err(|e| Error::Store(e.to_string()))?;
+        let r = match self.find(false)? {
+            Some((item, _)) => {
+                // SAFETY: the item found above, released after.
+                let r = unsafe { SecKeychainItemModifyAttributesAndData(item, std::ptr::null(), blob.len() as u32, blob.as_ptr().cast()) };
+                unsafe { CFRelease(item) };
+                r
+            }
+            None => {
+                let (service, account) = self.names();
+                // SAFETY: every buffer with its length, alive for the call.
+                unsafe {
+                    SecKeychainAddGenericPassword(
+                        std::ptr::null(),
+                        service.len() as u32,
+                        service.as_ptr(),
+                        account.len() as u32,
+                        account.as_ptr(),
+                        blob.len() as u32,
+                        blob.as_ptr().cast(),
+                        std::ptr::null_mut(),
+                    )
+                }
+            }
+        };
+        if r != 0 {
+            return Err(Error::Store(format!("keychain: {r}")));
+        }
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<()> {
+        let Some((item, _)) = self.find(false)? else { return Ok(()) };
+        // SAFETY: the item found above, released after.
+        let r = unsafe { keychain::SecKeychainItemDelete(item) };
+        unsafe { keychain::CFRelease(item) };
+        if r != 0 {
+            return Err(Error::Store(format!("SecKeychainItemDelete: {r}")));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn credential_round_trip() {
         let store = CredentialStore::new("kinopub:test-token");

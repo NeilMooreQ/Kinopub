@@ -1,5 +1,5 @@
 //! kino.pub without a UI: the device login, the token kept in Windows'
-//! Credential Manager, the API (api.srvkp.com/v1) and its models.
+//! Credential Manager (macOS: the login keychain), the API (api.srvkp.com/v1) and its models.
 //!
 //! The protocol follows the Kodi add-on kodi.kino.pub (BSD-3-Clause), whose
 //! client id this app uses too. Calls block: run them off the UI thread.
@@ -16,6 +16,17 @@ pub mod sync;
 pub mod trace;
 
 pub use api::{Client, ContentType, Feed, Via};
+
+/// Where the app keeps its things: %LOCALAPPDATA%\Kinopub on Windows,
+/// ~/Library/Application Support/Kinopub on macOS (the temp folder when
+/// neither is known).
+pub fn data_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Application Support"));
+    #[cfg(not(target_os = "macos"))]
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    base.unwrap_or_else(std::env::temp_dir).join("Kinopub")
+}
 pub use auth::{DeviceCode, Poll, Token};
 pub use model::*;
 

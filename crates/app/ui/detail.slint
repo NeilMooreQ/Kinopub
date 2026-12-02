@@ -508,6 +508,8 @@ export component DetailPage inherits Rectangle {
     in property <int> episode-focus-tick;
     /// The window's buttons in the top right; the page's top drags the window.
     in property <length> caption-room;
+    /// macOS' window buttons at the top left: the back button beside them.
+    in property <length> lights-room;
     callback drag();
     property <bool> entered;
     property <bool> on: root.entered && !root.leaving;
@@ -1062,7 +1064,7 @@ export component DetailPage inherits Rectangle {
     // shows once they scroll away (and closes the player).
     Rectangle {
         visible: !root.playing || page.content-y < -(root.grow - 72px);
-        x: 16px;
+        x: 16px + root.lights-room;
         y: 14px;
         width: 40px;
         height: 40px;

@@ -1,4 +1,5 @@
-//! libmpv (libmpv-2.dll next to the exe), loaded at run time: the client API
+//! libmpv (libmpv-2.dll next to the exe; on macOS libmpv.2.dylib from the
+//! app's bundle or Homebrew), loaded at run time: the client API
 //! for playback and its OpenGL render API to draw the video under Slint's
 //! UI. Only what the player uses is bound; names follow client.h/render.h.
 #![allow(non_camel_case_types)]
@@ -96,28 +97,20 @@ fn api() -> Result<&'static Api, String> {
     API.get_or_init(load).as_ref().map_err(Clone::clone)
 }
 
-/// libmpv-2.dll from the exe's folder, its dependencies from there or
-/// System32 (not from PATH or the working directory).
-fn load() -> Result<Api, String> {
-    use windows_sys::Win32::{
-        Foundation::GetLastError,
-        System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
-    };
-    let name: Vec<u16> = "libmpv-2.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: a NUL-terminated name; the library stays loaded for the run.
-    let lib = unsafe {
-        LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
-    };
-    if lib.is_null() {
-        return Err(format!("libmpv-2.dll не загрузилась (ошибка {})", unsafe { GetLastError() }));
-    }
+/// The table, each function found by `find` (its address, or none).
+fn table(find: impl Fn(&'static CStr) -> *mut c_void) -> Result<Api, String> {
     macro_rules! sym {
         ($name:literal) => {{
-            // SAFETY: the symbol's type is the one in client.h / render.h.
-            match unsafe { GetProcAddress(lib, concat!($name, "\0").as_ptr()) } {
-                Some(f) => unsafe { std::mem::transmute::<_, _>(f) },
-                None => return Err(format!("в libmpv нет {}", $name)),
+            let c: &'static CStr = match CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()) {
+                Ok(c) => c,
+                Err(_) => unreachable!(),
+            };
+            let f = find(c);
+            if f.is_null() {
+                return Err(format!("в libmpv нет {}", $name));
             }
+            // SAFETY: the symbol's type is the one in client.h / render.h.
+            unsafe { std::mem::transmute::<*mut c_void, _>(f) }
         }};
     }
     Ok(Api {
@@ -138,6 +131,53 @@ fn load() -> Result<Api, String> {
         render_report_swap: sym!("mpv_render_context_report_swap"),
         render_free: sym!("mpv_render_context_free"),
     })
+}
+
+/// libmpv-2.dll from the exe's folder, its dependencies from there or
+/// System32 (not from PATH or the working directory).
+#[cfg(windows)]
+fn load() -> Result<Api, String> {
+    use windows_sys::Win32::{
+        Foundation::GetLastError,
+        System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+    };
+    let name: Vec<u16> = "libmpv-2.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated name; the library stays loaded for the run.
+    let lib = unsafe {
+        LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
+    };
+    if lib.is_null() {
+        return Err(format!("libmpv-2.dll не загрузилась (ошибка {})", unsafe { GetLastError() }));
+    }
+    // SAFETY: a NUL-terminated name in a library loaded for the run.
+    table(|name| unsafe { GetProcAddress(lib, name.as_ptr().cast()) }.map_or(std::ptr::null_mut(), |f| f as *mut c_void))
+}
+
+/// libmpv.2.dylib: next to the binary, in the bundle's Frameworks, then
+/// Homebrew's (Apple silicon, then Intel). Full paths only.
+#[cfg(target_os = "macos")]
+fn load() -> Result<Api, String> {
+    const NAME: &str = "libmpv.2.dylib";
+    let mut places = Vec::new();
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
+        places.push(dir.join(NAME));
+        places.push(dir.join("../Frameworks").join(NAME));
+    }
+    places.push(std::path::PathBuf::from("/opt/homebrew/lib").join(NAME));
+    places.push(std::path::PathBuf::from("/usr/local/lib").join(NAME));
+    let mut why = String::from("libmpv не найдена (brew install mpv)");
+    for p in places.iter().filter(|p| p.exists()) {
+        let path = CString::new(p.to_string_lossy().as_bytes()).unwrap_or_default();
+        // SAFETY: a NUL-terminated path; the library stays loaded for the run.
+        let lib = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if lib.is_null() {
+            why = format!("libmpv не загрузилась: {}", unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy());
+            continue;
+        }
+        // SAFETY: a NUL-terminated name in a library loaded for the run.
+        return table(|name| unsafe { libc::dlsym(lib, name.as_ptr()) });
+    }
+    Err(why)
 }
 
 fn cstr(s: &str) -> CString {

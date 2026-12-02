@@ -1,8 +1,11 @@
-//! Kinopub: kino.pub for Windows, in the manner of the Apple TV app.
+//! Kinopub: kino.pub for Windows and macOS, in the manner of the Apple TV app.
+//! What differs per system lives in `chrome`, `tray`, `shell`, `sound` (the
+//! macOS ones under `mac/`), the rest is shared.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bg;
 mod checks;
+#[cfg_attr(target_os = "macos", path = "mac/chrome.rs")]
 mod chrome;
 mod detail;
 mod eco;
@@ -21,8 +24,11 @@ mod player;
 mod search;
 mod update;
 mod settings;
+#[cfg_attr(target_os = "macos", path = "mac/shell.rs")]
 mod shell;
+#[cfg_attr(target_os = "macos", path = "mac/sound.rs")]
 mod sound;
+#[cfg_attr(target_os = "macos", path = "mac/tray.rs")]
 mod tray;
 
 use kinopub_core::{Client, library::Library, store::CredentialStore};
@@ -186,6 +192,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         wait_for(pid);
     }
     let start_hidden = args.iter().any(|a| a == "--hidden");
+    // macOS: the title bar see-through, the pages under it, the system's own
+    // buttons over their top left corner.
+    #[cfg(target_os = "macos")]
+    chrome::select_backend()?;
     if !only_copy() {
         return Ok(());
     }
@@ -217,6 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let ui = AppWindow::new()?;
+    ui.set_mac(cfg!(target_os = "macos"));
     timing("window built");
     tray::install(start_hidden);
     // The close button (and Alt+F4): into the tray; «Выход» there ends it.
@@ -388,18 +399,41 @@ fn save(ui: &AppWindow, path: &std::ffi::OsStr) {
     }
 }
 
-/// %LOCALAPPDATA%\Kinopub: what the app keeps (answers, posters).
-/// %LOCALAPPDATA%\Kinopub; KINOPUB_DATA=<dir> for checks beside the
-/// viewer's own copy.
+/// What the app keeps (answers, posters): %LOCALAPPDATA%\Kinopub, on macOS
+/// ~/Library/Application Support/Kinopub; KINOPUB_DATA=<dir> for checks
+/// beside the viewer's own copy.
 pub fn data_dir() -> std::path::PathBuf {
     if let Some(d) = std::env::var_os("KINOPUB_DATA") {
         return d.into();
     }
-    std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Kinopub")
+    kinopub_core::data_dir()
+}
+
+/// One copy per data folder (two would write one library at once). On
+/// macOS: a lock on a file there, held for the run (a second start of the
+/// .app is the system's reopen, which brings the window up: `tray`).
+#[cfg(target_os = "macos")]
+fn only_copy() -> bool {
+    use std::os::fd::IntoRawFd;
+    let _ = std::fs::create_dir_all(data_dir());
+    let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(data_dir().join("lock")) else { return true };
+    // SAFETY: a descriptor of our own, kept open (and locked) for the run.
+    unsafe { libc::flock(f.into_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// Waits (up to 15 s) for the process `pid` to end.
+#[cfg(target_os = "macos")]
+fn wait_for(pid: u32) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    // SAFETY: signal 0 only asks whether the process is there.
+    while std::time::Instant::now() < until && unsafe { libc::kill(pid as i32, 0) } == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// One copy per data folder (two would write one library at once): a
 /// second start brings the first one's window up and leaves.
+#[cfg(windows)]
 fn only_copy() -> bool {
     use windows_sys::Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
@@ -431,6 +465,7 @@ fn only_copy() -> bool {
 }
 
 /// Waits (up to 15 s) for the process `pid` to end.
+#[cfg(windows)]
 fn wait_for(pid: u32) {
     use windows_sys::Win32::{
         Foundation::CloseHandle,

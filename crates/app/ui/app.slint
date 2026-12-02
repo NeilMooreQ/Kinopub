@@ -28,7 +28,11 @@ export component AppWindow inherits Window {
     /// screen and picture in picture. The pages' bars drag the window.
     in property <int> caption-hot;
     in property <bool> caption-pressed;
-    out property <length> caption-room: root.pip || root.player-fullscreen ? 0 : 3 * 46px;
+    out property <length> caption-room: root.mac || root.pip || root.player-fullscreen ? 0 : 3 * 46px;
+    /// macOS: the system's own buttons over the top left corner (`chrome`
+    /// in src/mac); what sits there moves aside for them.
+    in property <bool> mac;
+    out property <length> lights-room: root.mac && !root.pip && !root.player-fullscreen ? 72px : 0;
     callback bar-pressed();
     callback pip-toggle();
     callback pip-drag(length, length);
@@ -453,6 +457,7 @@ export component AppWindow inherits Window {
             season-watched: root.season-watched;
             episode-focus-tick: root.episode-focus-tick;
             caption-room: root.caption-room;
+            lights-room: root.lights-room;
             drag => { root.bar-pressed(); }
             nav: root.detail-nav;
             leaving: root.detail-leaving;
@@ -553,6 +558,7 @@ export component AppWindow inherits Window {
                 has-logo: root.detail.has-logo;
                 window-drag => { root.bar-pressed(); }
                 top-room: root.caption-room > 0 ? 32px : 0;
+                lights-top: root.lights-room > 0 ? 16px : 0;
                 pip => { root.pip-toggle(); }
                 drag-by(dx, dy) => { root.pip-drag(dx, dy); }
                 dropped => { root.pip-dropped(); }

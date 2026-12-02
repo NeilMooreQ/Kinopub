@@ -1,6 +1,6 @@
 [package]
 name = "kinopub"
-description = "kino.pub for Windows, in the manner of the Apple TV app."
+description = "kino.pub for Windows and macOS, in the manner of the Apple TV app."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -14,7 +14,15 @@ ureq.workspace = true
 serde_json.workspace = true
 qrcodegen.workspace = true
 serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+libc.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

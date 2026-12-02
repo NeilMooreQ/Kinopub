@@ -177,8 +177,7 @@ fn show(i: &Item) {
     }
 }
 
-/// The app's library (%LOCALAPPDATA%\Kinopub\library.db).
+/// The app's library (library.db in its data folder).
 fn library() -> Result<kinopub_core::library::Library, Error> {
-    let dir = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Kinopub");
-    kinopub_core::library::Library::open(&dir.join("library.db"))
+    kinopub_core::library::Library::open(&kinopub_core::data_dir().join("library.db"))
 }

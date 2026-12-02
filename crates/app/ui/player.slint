@@ -395,6 +395,8 @@ export component PlayerPage inherits Rectangle {
     in property <float> saved;
     /// Room at the top right for the window's buttons.
     in property <length> top-room;
+    /// macOS' window buttons at the top left: the controls there go below them.
+    in property <length> lights-top;
     callback pip();
     callback drag-by(length, length);
     callback dropped();
@@ -675,7 +677,7 @@ export component PlayerPage inherits Rectangle {
         // Top left: back, full screen.
         Rectangle {
             x: root.compact ? 10px : 24px;
-            y: root.compact ? 10px : 22px;
+            y: root.compact ? 10px : 22px + root.lights-top;
             width: tl.preferred-width;
             height: 40px;
             border-radius: self.height / 2;

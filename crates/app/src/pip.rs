@@ -88,7 +88,7 @@ fn enter(ui: &AppWindow) {
     });
 }
 
-/// The scale of the screen the window is on now, asked of Windows: Slint
+/// The scale of the screen the window is on now, asked of the system: Slint
 /// learns of another screen's a turn of the loop later.
 fn scale(ui: &AppWindow) -> f32 {
     crate::chrome::window_scale().unwrap_or_else(|| ui.window().scale_factor())
@@ -305,7 +305,23 @@ fn edge(work: Sides, size: (i32, i32), k: f32, point: (i32, i32)) -> (i32, i32) 
     (x, y)
 }
 
+/// The screen nearest `point`: its usable part (no menu bar, no Dock), and
+/// all of it.
+#[cfg(target_os = "macos")]
+fn screen(point: (i32, i32)) -> Option<(Sides, Sides)> {
+    crate::chrome::screen(point)
+}
+
+/// Another screen lies past the left (or the right) side of `full` at the
+/// height `y`.
+#[cfg(target_os = "macos")]
+fn screen_beyond(full: Sides, right: bool, y: i32) -> bool {
+    let x = if right { full.2 + 8 } else { full.0 - 8 };
+    crate::chrome::screen_has((x, y.clamp(full.1, full.3 - 1)))
+}
+
 /// The screen nearest `point`: its usable part (no taskbar), and all of it.
+#[cfg(windows)]
 fn screen(point: (i32, i32)) -> Option<(Sides, Sides)> {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
@@ -324,6 +340,7 @@ fn screen(point: (i32, i32)) -> Option<(Sides, Sides)> {
 
 /// Another screen lies past the left (or the right) side of `full` at the
 /// height `y`: the video goes over to it, not behind the side.
+#[cfg(windows)]
 fn screen_beyond(full: Sides, right: bool, y: i32) -> bool {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};

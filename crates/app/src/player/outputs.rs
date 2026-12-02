@@ -27,13 +27,16 @@ fn revive(mpv: &mpv::Mpv) {
     }
 }
 
-/// The outputs out of mpv's `audio-device-list`: the default and Windows'
-/// own (the same devices under mpv's other drivers are left out).
+/// The system's own driver among mpv's.
+const DRIVER: &str = if cfg!(target_os = "macos") { "coreaudio/" } else { "wasapi/" };
+
+/// The outputs out of mpv's `audio-device-list`: the default and the
+/// system's own (the same devices under mpv's other drivers are left out).
 fn parse(json: &str) -> Vec<(String, String)> {
     let all: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
     let mut list = vec![("auto".to_string(), "По умолчанию".to_string())];
     list.extend(all.iter().filter_map(|d| {
-        let name = d["name"].as_str().filter(|n| n.starts_with("wasapi/"))?;
+        let name = d["name"].as_str().filter(|n| n.starts_with(DRIVER))?;
         Some((name.to_string(), d["description"].as_str().unwrap_or(name).to_string()))
     }));
     list
@@ -128,6 +131,7 @@ pub(super) fn follow_default() {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn outputs_are_the_default_and_windows_own() {
         let list = parse(r#"[{"name":"auto","description":"Autoselect device"},{"name":"wasapi/{1}","description":"Динамики"},{"name":"openal/Динамики","description":"Динамики"}]"#);

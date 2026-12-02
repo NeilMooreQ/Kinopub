@@ -1,0 +1,85 @@
+# A release from a tag (vX.Y.Z, pushed by scripts/release.sh or
+# scripts/release.ps1): the Windows files and the macOS app built here, then
+# one GitHub release with all of them. Installed Windows copies pick it up by
+# themselves; they look only for kinopub.exe, libmpv-2.dll, KinopubSetup.exe.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # The player library the releases already carry (not in git): taken
+      # from the newest release and checked against GitHub's own digest.
+      - name: libmpv-2.dll
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/${{ github.repository }}/releases/latest | ConvertFrom-Json
+          $a = $rel.assets | Where-Object name -eq 'libmpv-2.dll'
+          if (-not $a) { throw "no libmpv-2.dll in $($rel.tag_name)" }
+          New-Item -ItemType Directory -Force vendor/mpv | Out-Null
+          Invoke-WebRequest $a.browser_download_url -OutFile vendor/mpv/libmpv-2.dll
+          $want = $a.digest -replace '^sha256:', ''
+          $got = (Get-FileHash vendor/mpv/libmpv-2.dll -Algorithm SHA256).Hash
+          if ($got -ne $want) { throw "libmpv-2.dll: $got, expected $want" }
+      - run: cargo test --workspace
+      - run: cargo build --release -p kinopub -p kinopub-setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            target/release/kinopub.exe
+            target/release/libmpv-2.dll
+            target/release/KinopubSetup.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: brew install mpv dylibbundler
+      # (The keychain test needs an unlocked login keychain: not on a runner.)
+      - run: cargo test -p kinopub -p kinopub-core -p kp -- --skip credential_round_trip
+      - run: scripts/macos-app.sh --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          if-no-files-found: error
+          path: target/release/Kinopub-macOS-*.zip
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The tag's message (after its first line) is what changed.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          notes=$(git for-each-ref --format='%(contents:body)' "refs/tags/$TAG")
+          [ -n "$notes" ] || notes="Kinopub ${TAG#v}"
+          printf '%s\n\n%s\n\n%s\n' "$notes" \
+            '**Windows:** скачайте `KinopubSetup.exe`. Уже установленный Kinopub обновится сам.' \
+            '**macOS** (Apple silicon): скачайте `Kinopub-macOS-arm64.zip`, распакуйте и перенесите Kinopub в «Программы». Приложение не подписано сертификатом Apple: при первом запуске откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть» или выполните `xattr -dr com.apple.quarantine /Applications/Kinopub.app`.' \
+            > notes.md
+          gh release create "$TAG" dist/* --repo "${{ github.repository }}" --title "Kinopub ${TAG#v}" --notes-file notes.md

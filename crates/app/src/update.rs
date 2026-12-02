@@ -36,12 +36,14 @@ fn dir() -> Option<PathBuf> {
 }
 
 /// The app's file (also after a quiet update renamed the running one).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn app_path() -> PathBuf {
     dir().map(|d| d.join(APP)).unwrap_or_else(|| PathBuf::from(APP))
 }
 
 fn enabled() -> bool {
-    if std::env::var_os("KINOPUB_NO_UPDATE").is_some() {
+    // The releases carry Windows' files only.
+    if cfg!(not(windows)) || std::env::var_os("KINOPUB_NO_UPDATE").is_some() {
         return false;
     }
     // A build being worked on is not replaced from the releases.
