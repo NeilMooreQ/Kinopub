@@ -341,7 +341,7 @@ export component PlayerPage inherits Rectangle {
     in property <int> output;
     callback pick-output(int);
     callback set-volume(float);
-    /// The wheel over the picture: louder or quieter by so much.
+    /// The wheel over the volume's block: louder or quieter by so much.
     callback volume-by(int);
     /// The pointer is over the window. Small (picture in picture), the
     /// controls go as it leaves, not a few seconds after.
@@ -465,17 +465,6 @@ export component PlayerPage inherits Rectangle {
         mouse-cursor: root.compact && self.pressed ? MouseCursor.grabbing : root.shown ? MouseCursor.default : MouseCursor.none;
         changed mouse-x => { root.idle = 0; }
         changed mouse-y => { root.idle = 0; }
-        scroll-event(e) => {
-            // In the window, near the bottom (the bar and the buttons above
-            // it, 126 px, and 100 px more): the wheel is the page's, which
-            // goes on below the video.
-            if e.delta-y == 0 || (!root.compact && !root.fullscreen && self.mouse-y > self.height - 126px - 100px) {
-                return reject;
-            }
-            root.volume-by(e.delta-y > 0 ? 5 : -5);
-            root.vol-local += 1;
-            return accept;
-        }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 root.dragged = false;
@@ -724,45 +713,59 @@ export component PlayerPage inherits Rectangle {
             border-radius: 20px;
             background: #2a2a2cc8;
             property <float> level: root.muted ? 0 : root.volume / 100;
-            vol := TouchArea {
-                x: 16px;
-                width: parent.width - 64px;
-                mouse-cursor: pointer;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down {
-                        root.set-volume(clamp(self.mouse-x / self.width, 0, 1) * 100); root.vol-local += 1;
+            // The wheel over the volume (its slider or its button): louder
+            // or quieter. Anywhere else the wheel is the page's.
+            TouchArea {
+                changed mouse-x => { root.idle = 0; }
+                changed mouse-y => { root.idle = 0; }
+                scroll-event(e) => {
+                    if e.delta-y == 0 {
+                        return reject;
                     }
+                    root.volume-by(e.delta-y > 0 ? 5 : -5);
+                    root.vol-local += 1;
+                    return accept;
                 }
-                moved => {
-                    if self.pressed {
-                        root.set-volume(clamp(self.mouse-x / self.width, 0, 1) * 100); root.vol-local += 1;
+                vol := TouchArea {
+                    x: 16px;
+                    width: parent.width - 64px;
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            root.set-volume(clamp(self.mouse-x / self.width, 0, 1) * 100); root.vol-local += 1;
+                        }
                     }
-                }
-                Rectangle {
-                    height: 4px;
-                    border-radius: 2px;
-                    background: #ffffff40;
+                    moved => {
+                        if self.pressed {
+                            root.set-volume(clamp(self.mouse-x / self.width, 0, 1) * 100); root.vol-local += 1;
+                        }
+                    }
                     Rectangle {
-                        x: 0;
-                        width: parent.width * clamp(volume-box.level, 0, 1);
+                        height: 4px;
                         border-radius: 2px;
+                        background: #ffffff40;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * clamp(volume-box.level, 0, 1);
+                            border-radius: 2px;
+                            background: Theme.text;
+                        }
+                    }
+                    Rectangle {
+                        x: parent.width * clamp(volume-box.level, 0, 1) - 7px;
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
                         background: Theme.text;
                     }
                 }
-                Rectangle {
-                    x: parent.width * clamp(volume-box.level, 0, 1) - 7px;
-                    width: 14px;
-                    height: 14px;
-                    border-radius: 7px;
-                    background: Theme.text;
+                PillButton {
+                    hovered => { root.idle = 0; }
+                    x: parent.width - self.width - 6px;
+                    glyph: root.muted || root.volume <= 0 ? "muted" : "volume";
+                    label: root.muted ? "Включить звук" : "Выключить звук";
+                    clicked => { root.toggle-mute(); root.vol-local += 1; }
                 }
-            }
-            PillButton {
-                hovered => { root.idle = 0; }
-                x: parent.width - self.width - 6px;
-                glyph: root.muted || root.volume <= 0 ? "muted" : "volume";
-                label: root.muted ? "Включить звук" : "Выключить звук";
-                clicked => { root.toggle-mute(); root.vol-local += 1; }
             }
         }
         // The middle: ⟲ ▶ ⟳ (aside while a mark is there).
