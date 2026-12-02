@@ -264,6 +264,8 @@ export component AppWindow inherits Window {
     callback player-pick-quality(int);
     callback player-toggle-fullscreen();
     callback player-volume(int);
+    /// The pointer is over the window (its procedure tells).
+    in property <bool> pointer-in: true;
     callback player-set-volume(float);
     callback player-toggle-mute();
     callback player-pick-speed(int);
@@ -537,6 +539,8 @@ export component AppWindow inherits Window {
                 flash: root.player-flash;
                 flash-tick: root.player-flash-tick;
                 vol-tick: root.player-vol-tick;
+                volume-by(d) => { root.player-volume(d); }
+                pointer-in: root.pointer-in;
                 cached: root.player-cached;
                 saved: root.player-saved;
                 still: root.player-still;

@@ -146,7 +146,27 @@ fn show_hot(h: u32, pressed: bool) {
     });
 }
 
+/// The pointer came over the window or left it: told to the pages (after
+/// the procedure returns; only a change is).
+fn pointer_in(yes: bool) {
+    static IN: AtomicBool = AtomicBool::new(true);
+    if IN.swap(yes, Ordering::Relaxed) != yes {
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            crate::with_app(|app| {
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_pointer_in(yes);
+                }
+            })
+        });
+    }
+}
+
 unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    match msg {
+        WM_MOUSEMOVE => pointer_in(true),
+        0x02A3 /* WM_MOUSELEAVE */ => pointer_in(false),
+        _ => {}
+    }
     unsafe {
         match msg {
             // No title bar: all client area. Maximized, the frame hangs off
