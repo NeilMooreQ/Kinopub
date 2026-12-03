@@ -6,8 +6,8 @@
 //! The glass follows the user's settings (light or dark, «Reduce
 //! transparency», clear or tinted) by itself.
 //!
-//! The native views live in the window's frame view, under Slint's.
-//! Now: the glass under the seek bar only.
+//! The native views live in the window's frame view, under Slint's. The
+//! pills' places come from the page (`Panes`, its layout's own numbers).
 use crate::App;
 use slint::ComponentHandle;
 use objc2::{
@@ -23,19 +23,13 @@ use std::{
     time::Duration,
 };
 
-/// The seek bar's pill (player.slint `seek-box`): from the sides and the
-/// bottom, its height, logical px (points).
-const SEEK_SIDE: f64 = 24.;
-const SEEK_BOTTOM: f64 = 22.;
-const SEEK_HEIGHT: f64 = 40.;
-
 struct Stage {
     /// Black, under everything; holds the video and the glass.
     root: Retained<NSView>,
     /// The video's layer (an AVSampleBufferDisplayLayer).
     layer: Retained<AnyObject>,
-    /// Glass under the seek bar.
-    seek: Retained<NSView>,
+    /// Glass under the player's pills (as many as there were pills).
+    panes: RefCell<Vec<Retained<NSView>>>,
 }
 
 thread_local! {
@@ -80,7 +74,7 @@ fn tick(app: &Rc<App>) {
     if !ON.get() {
         return;
     }
-    layout();
+    layout(app);
     // See-through once the layer has a picture (else a black moment).
     if !SEE.get()
         && crate::pip::frames() > 1
@@ -128,7 +122,7 @@ fn on(app: &Rc<App>) {
         return; // the thread is just ending: next tick
     }
     ON.set(true);
-    layout();
+    layout(app);
 }
 
 fn off(app: &Rc<App>) {
@@ -157,16 +151,20 @@ pub fn controls(shown: bool) {
     }
     STAGE.with(|s| {
         if let Some(st) = s.borrow().as_ref() {
-            let a: Retained<AnyObject> = unsafe { objc2::msg_send![&*st.seek, animator] };
-            let _: () = unsafe { objc2::msg_send![&*a, setAlphaValue: if shown { 1f64 } else { 0f64 }] };
+            for pane in st.panes.borrow().iter() {
+                let a: Retained<AnyObject> = unsafe { objc2::msg_send![&**pane, animator] };
+                let _: () = unsafe { objc2::msg_send![&*a, setAlphaValue: if shown { 1f64 } else { 0f64 }] };
+            }
         }
     });
 }
 
-/// The stage over the window's content, the glass where the bar is.
-fn layout() {
+/// The stage over the window's content, the glass where the pills are.
+fn layout(app: &Rc<App>) {
     let Some(w) = crate::chrome::ns_window() else { return };
     let Some(content) = w.contentView() else { return };
+    let Some(ui) = app.ui.upgrade() else { return };
+    let list: Vec<crate::Pane> = slint::Model::iter(&ui.global::<crate::Panes>().get_list()).collect();
     STAGE.with(|s| {
         let s = s.borrow();
         let Some(st) = s.as_ref() else { return };
@@ -176,16 +174,39 @@ fn layout() {
         }
         let b = NSRect::new(NSPoint::new(0., 0.), f.size);
         let _: () = unsafe { objc2::msg_send![&*st.layer, setFrame: b] };
-        let seek = NSRect::new(NSPoint::new(SEEK_SIDE, SEEK_BOTTOM), NSSize::new((f.size.width - 2. * SEEK_SIDE).max(0.), SEEK_HEIGHT));
-        if st.seek.frame() != seek {
-            st.seek.setFrame(seek);
+        let mut panes = st.panes.borrow_mut();
+        while panes.len() < list.len() {
+            let Some(pane) = glass() else { return };
+            st.root.addSubview(&pane);
+            panes.push(pane);
+        }
+        for (i, pane) in panes.iter().enumerate() {
+            let Some(p) = list.get(i).filter(|p| p.w > 0. && p.h > 0.) else {
+                pane.setHidden(true);
+                continue;
+            };
+            // (The page's y runs down, AppKit's up.)
+            let (x, y, wd, h) = (p.x as f64, p.y as f64, p.w as f64, p.h as f64);
+            let r = NSRect::new(NSPoint::new(x, f.size.height - y - h), NSSize::new(wd, h));
+            if pane.frame() != r {
+                pane.setFrame(r);
+                let _: () = unsafe { objc2::msg_send![&**pane, setCornerRadius: h / 2.] };
+            }
+            pane.setHidden(false);
         }
     });
 }
 
+/// A pane of Liquid Glass, shown as the controls are.
+fn glass() -> Option<Retained<NSView>> {
+    let class = AnyClass::get(c"NSGlassEffectView")?;
+    let pane: Retained<NSView> = unsafe { objc2::msg_send![class, new] };
+    pane.setAlphaValue(if SHOWN.get() { 1. } else { 0. });
+    Some(pane)
+}
+
 fn make() -> Option<Stage> {
     let mtm = MainThreadMarker::new()?;
-    let glass_class = AnyClass::get(c"NSGlassEffectView")?;
     let layer_class = AnyClass::get(c"AVSampleBufferDisplayLayer")?;
     let root = NSView::new(mtm);
     root.setWantsLayer(true);
@@ -197,13 +218,7 @@ fn make() -> Option<Stage> {
         let _: () = objc2::msg_send![&*root_layer, setBackgroundColor: black];
         let _: () = objc2::msg_send![&*root_layer, addSublayer: &*layer];
     }
-    let seek: Retained<NSView> = unsafe { objc2::msg_send![glass_class, new] };
-    unsafe {
-        let _: () = objc2::msg_send![&*seek, setCornerRadius: SEEK_HEIGHT / 2.];
-    }
-    seek.setAlphaValue(if SHOWN.get() { 1. } else { 0. });
-    root.addSubview(&seek);
-    Some(Stage { root, layer, seek })
+    Some(Stage { root, layer, panes: RefCell::new(Vec::new()) })
 }
 
 use std::ffi::c_void;

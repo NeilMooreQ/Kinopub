@@ -5,6 +5,15 @@
 // pointer rests. mpv draws the picture under it.
 import { Theme } from "theme.slint";
 
+/// A pill of the player's controls, in the window's logical px: the
+/// native glass goes under it (macOS). An empty one (w 0) has none.
+export struct Pane { x: length, y: length, w: length, h: length }
+
+/// The player's pills, for the native glass under them (macOS).
+export global Panes {
+    in-out property <[Pane]> list;
+}
+
 /// A vector glyph by name (16×16 box), in the text colour: soft, round
 /// ends and corners, one stroke weight.
 component Glyph inherits Rectangle {
@@ -248,6 +257,8 @@ component PillButton inherits Rectangle {
 /// A round button over the picture: ⟲10, ▶, ⟳10.
 component Circle inherits Rectangle {
     in property <length> size: 50px;
+    /// Native glass under it: no fill of its own.
+    in property <bool> glass;
     in property <string> glyph;
     /// ⟲ / ⟳ with «10» inside, instead of a glyph.
     in property <int> skip;
@@ -258,7 +269,7 @@ component Circle inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: self.height / 2;
-    background: ta.pressed ? #ffffff50 : (ta.has-hover ? #ffffff38 : #2a2a2cb8);
+    background: ta.pressed ? #ffffff50 : (ta.has-hover ? #ffffff38 : root.glass ? #ffffff00 : #2a2a2cb8);
     animate background { duration: 120ms; }
     if root.skip == 0: Glyph {
         name: root.glyph;
@@ -407,6 +418,23 @@ export component PlayerPage inherits Rectangle {
     /// picture here, no pill under the seek bar.
     in property <bool> glass;
     callback chrome-shown(bool);
+    // The pills' places for the native glass (layouts move them: the
+    // window's size, the buttons there).
+    Timer {
+        interval: 33ms;
+        running: root.glass;
+        triggered => {
+            Panes.list = [
+                { x: tl-box.absolute-position.x, y: tl-box.absolute-position.y, w: tl-box.width, h: tl-box.height },
+                { x: volume-box.absolute-position.x, y: volume-box.absolute-position.y, w: volume-box.visible ? volume-box.width : 0, h: volume-box.height },
+                { x: br-box.absolute-position.x, y: br-box.absolute-position.y, w: br-box.visible ? br-box.width : 0, h: br-box.height },
+                { x: seek-box.absolute-position.x, y: seek-box.absolute-position.y, w: seek-box.visible ? seek-box.width : 0, h: seek-box.height },
+                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: back-c.width, h: back-c.height },
+                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: play-c.visible ? play-c.width : 0, h: play-c.height },
+                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: fwd-c.width, h: fwd-c.height },
+            ];
+        }
+    }
     changed shown => {
         if root.mac && !root.compact { root.chrome-shown(self.shown); }
     }
@@ -693,13 +721,13 @@ export component PlayerPage inherits Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 250ms; }
         // Top left: back, full screen.
-        Rectangle {
+        tl-box := Rectangle {
             x: root.compact ? 10px : root.lights-room > 0 ? root.lights-room + 10px : 24px;
             y: root.compact ? 10px : root.mac ? root.bar-mid - self.height / 2 : 22px;
             width: tl.preferred-width;
             height: 40px;
             border-radius: self.height / 2;
-            background: #2a2a2cc8;
+            background: root.glass ? transparent : #2a2a2cc8;
             tl := HorizontalLayout {
                 padding: 4px;
                 spacing: 2px;
@@ -731,7 +759,7 @@ export component PlayerPage inherits Rectangle {
             width: 180px;
             height: 40px;
             border-radius: 20px;
-            background: #2a2a2cc8;
+            background: root.glass ? transparent : #2a2a2cc8;
             property <float> level: root.muted ? 0 : root.volume / 100;
             // The wheel over the volume (its slider or its button): louder
             // or quieter. Anywhere else the wheel is the page's.
@@ -801,7 +829,8 @@ export component PlayerPage inherits Rectangle {
                 alignment: center;
                 VerticalLayout {
                     alignment: center;
-                    Circle {
+                    back-c := Circle {
+                        glass: root.glass;
                         hovered => { root.idle = 0; }
                         skip: -5;
                         label: "Назад на 5 секунд";
@@ -810,7 +839,8 @@ export component PlayerPage inherits Rectangle {
                 }
                 // While the video opens the turning arc stands here
                 // instead (a pause then would only confuse).
-                Circle {
+                play-c := Circle {
+                    glass: root.glass;
                     visible: !root.buffering || root.error != "";
                     hovered => { root.idle = 0; }
                     size: 72px;
@@ -820,7 +850,8 @@ export component PlayerPage inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center;
-                    Circle {
+                    fwd-c := Circle {
+                        glass: root.glass;
                         hovered => { root.idle = 0; }
                         skip: 5;
                         label: "Вперёд на 5 секунд";
@@ -871,14 +902,14 @@ export component PlayerPage inherits Rectangle {
         }
 
         // Bottom right: next, subtitles, voices, quality, the output, speed.
-        Rectangle {
+        br-box := Rectangle {
             visible: !root.compact;
             x: parent.width - self.width - 24px;
             y: parent.height - 72px - self.height - 14px;
             width: br.preferred-width;
             height: 40px;
             border-radius: 20px;
-            background: #2a2a2cc8;
+            background: root.glass ? transparent : #2a2a2cc8;
             br := HorizontalLayout {
                 padding: 4px;
                 spacing: 2px;
