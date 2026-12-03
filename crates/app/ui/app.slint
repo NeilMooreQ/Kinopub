@@ -2,14 +2,49 @@
 import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
 import { Card, Shelf, Hero, Held, Pill } from "parts.slint";
-import { HomePage } from "home.slint";
+import { HomePage, Chip, Bar } from "home.slint";
 import { LoginPage } from "login.slint";
 import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.slint";
 import { PlayerPage, Pane, Panes } from "player.slint";
 import { SettingsSheet } from "settings.slint";
 import { RelaySheet } from "relay.slint";
 
-export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact, Pane, Panes }
+export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact, Pane, Panes, Chip, Bar }
+
+/// macOS: a see-through layer over the window, the page's floating controls
+/// drawn on it (labels, icons, their highlight) over the system's glass,
+/// which is in the window under it. The pointer goes through to the page.
+export component Floating inherits Window {
+    no-frame: true;
+    background: transparent;
+    in property <[Chip]> chips;
+    for c in root.chips: Rectangle {
+        visible: !c.glass && c.w > 0;
+        x: c.x;
+        y: c.y;
+        width: c.w;
+        height: c.h;
+        border-radius: c.r;
+        opacity: c.a;
+        background: c.on ? #ffffff38 : c.hover ? #ffffff1e : #ffffff00;
+        animate background { duration: 150ms; }
+        if c.label != "": Text {
+            text: c.label;
+            color: c.on || c.hover ? Theme.text : Theme.muted;
+            font-size: Theme.size-body;
+            font-weight: 600;
+        }
+        if c.icon != "": Path {
+            width: 18px;
+            height: 18px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: c.icon;
+            stroke: Theme.text;
+            stroke-width: c.weight > 0 ? c.weight * 1px : 1.6px;
+        }
+    }
+}
 
 export component AppWindow inherits Window {
     title: "Kinopub";
@@ -25,6 +60,8 @@ export component AppWindow inherits Window {
     /// The player's video in a native layer under the window, Liquid Glass
     /// under its controls (macOS): the window see-through but for those.
     in property <bool> see-through;
+    /// The home bar floats on native glass (macOS, `Floating`).
+    in property <bool> native-bar;
     always-on-top: root.pip;
     /// No title bar: the window's buttons over the page's top right corner
     /// (Windows handles them: `chrome.rs`); the one under the pointer
@@ -422,6 +459,7 @@ export component AppWindow inherits Window {
             visible: root.screen == 1 || root.home-peek || root.detail-leaving;
             live: root.screen == 1 && !root.eco;
             mac: root.mac;
+            native-bar: root.native-bar;
             lights-room: root.lights-room;
             bar-mid: root.bar-mid;
             heroes: root.heroes;
@@ -479,6 +517,7 @@ export component AppWindow inherits Window {
             lights-room: root.lights-room;
             bar-mid: root.bar-mid;
             mac: root.mac;
+            native-bar: root.native-bar;
             drag => { root.bar-pressed(); }
             nav: root.detail-nav;
             leaving: root.detail-leaving;

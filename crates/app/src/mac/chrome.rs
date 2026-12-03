@@ -77,6 +77,8 @@ pub fn install(window: &slint::Window) -> bool {
     WINDOW.with(|w| *w.borrow_mut() = Some(nsw));
     slint::Timer::single_shot(Duration::ZERO, measure);
     crate::stage::install();
+    // (After this event: a window made inside winit's own call.)
+    slint::Timer::single_shot(Duration::from_millis(50), crate::floating::install);
     crate::with_app(|app| {
         if let Some(ui) = app.ui.upgrade() {
             ui.on_lights_shown(lights);

@@ -21,6 +21,9 @@ mod nav;
 #[cfg(target_os = "macos")]
 #[path = "mac/stage.rs"]
 mod stage;
+#[cfg(target_os = "macos")]
+#[path = "mac/floating.rs"]
+mod floating;
 #[cfg_attr(target_os = "macos", path = "mac/pip.rs")]
 mod pip;
 mod relay;

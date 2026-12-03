@@ -4,6 +4,7 @@
 // you got, «+» — and the cast at the bottom right. Below: the season and its
 // episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
+import { Bar } from "home.slint";
 import { Card, Pill, Arrow, Wheel, PosterCard, Scroller, ProgressLine, MuteButton } from "parts.slint";
 
 /// A title's page head.
@@ -513,6 +514,9 @@ export component DetailPage inherits Rectangle {
     in property <length> lights-room;
     in property <length> bar-mid: 34px;
     in property <bool> mac;
+    /// macOS: the back button floats on native glass, drawn by a layer
+    /// over the window (`Bar.detail`).
+    in property <bool> native-bar;
     callback drag();
     property <bool> entered;
     property <bool> on: root.entered && !root.leaving;
@@ -1075,18 +1079,19 @@ export component DetailPage inherits Rectangle {
     }
     // While playing, the player's own controls are at the top: this one
     // shows once they scroll away (and closes the player).
-    Rectangle {
+    back-b := Rectangle {
         visible: !root.playing || page.content-y < -(root.grow - 72px);
         x: root.lights-room > 0 ? root.lights-room + 10px : 16px;
         y: root.mac ? root.bar-mid - self.height / 2 : 14px;
         width: 40px;
         height: 40px;
         border-radius: self.height / 2;
-        background: ba.has-hover ? #3a3a44f0 : #2a2a2cd8;
+        background: root.native-bar ? transparent : ba.has-hover ? #3a3a44f0 : #2a2a2cd8;
         animate background { duration: 150ms; }
-        drop-shadow-blur: 12px;
+        drop-shadow-blur: root.native-bar ? 0 : 12px;
         drop-shadow-color: #00000080;
         Path {
+            visible: !root.native-bar;
             width: 9px;
             height: 16px;
             commands: "M 8 1 L 1 8 L 8 15";
@@ -1099,6 +1104,18 @@ export component DetailPage inherits Rectangle {
         }
         accessible-role: button;
         accessible-label: "Назад";
+    }
+    // The back button's place and state for the layer over the window
+    // (macOS); gone under a list over the page.
+    Timer {
+        interval: 16ms;
+        running: root.native-bar && root.visible;
+        triggered => {
+            Bar.detail = [
+                { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, glass: true },
+                { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, icon: "M 14.5 4 L 8 12 L 14.5 20", weight: 2.2, hover: ba.has-hover },
+            ];
+        }
     }
     // A list over the page: the seasons, or the bookmark folders.
     if root.seasons-open || root.save-open: Rectangle {
