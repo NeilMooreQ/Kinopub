@@ -191,7 +191,7 @@ fn layout(app: &Rc<App>) {
             let r = NSRect::new(NSPoint::new(x, f.size.height - y - h), NSSize::new(wd, h));
             if pane.frame() != r {
                 pane.setFrame(r);
-                let _: () = unsafe { objc2::msg_send![&**pane, setCornerRadius: h / 2.] };
+                let _: () = unsafe { objc2::msg_send![&**pane, setCornerRadius: p.r as f64] };
             }
             pane.setHidden(false);
         }

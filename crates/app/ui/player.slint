@@ -7,7 +7,7 @@ import { Theme } from "theme.slint";
 
 /// A pill of the player's controls, in the window's logical px: the
 /// native glass goes under it (macOS). An empty one (w 0) has none.
-export struct Pane { x: length, y: length, w: length, h: length }
+export struct Pane { x: length, y: length, w: length, h: length, r: length }
 
 /// The player's pills, for the native glass under them (macOS).
 export global Panes {
@@ -425,13 +425,15 @@ export component PlayerPage inherits Rectangle {
         running: root.glass;
         triggered => {
             Panes.list = [
-                { x: tl-box.absolute-position.x, y: tl-box.absolute-position.y, w: tl-box.width, h: tl-box.height },
-                { x: volume-box.absolute-position.x, y: volume-box.absolute-position.y, w: volume-box.visible ? volume-box.width : 0, h: volume-box.height },
-                { x: br-box.absolute-position.x, y: br-box.absolute-position.y, w: br-box.visible ? br-box.width : 0, h: br-box.height },
-                { x: seek-box.absolute-position.x, y: seek-box.absolute-position.y, w: seek-box.visible ? seek-box.width : 0, h: seek-box.height },
-                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: back-c.width, h: back-c.height },
-                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: play-c.visible ? play-c.width : 0, h: play-c.height },
-                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: fwd-c.width, h: fwd-c.height },
+                { x: tl-box.absolute-position.x, y: tl-box.absolute-position.y, w: tl-box.width, h: tl-box.height, r: tl-box.height / 2 },
+                { x: volume-box.absolute-position.x, y: volume-box.absolute-position.y, w: volume-box.visible ? volume-box.width : 0, h: volume-box.height, r: volume-box.height / 2 },
+                { x: br-box.absolute-position.x, y: br-box.absolute-position.y, w: br-box.visible ? br-box.width : 0, h: br-box.height, r: br-box.height / 2 },
+                { x: seek-box.absolute-position.x, y: seek-box.absolute-position.y, w: seek-box.visible ? seek-box.width : 0, h: seek-box.height, r: seek-box.height / 2 },
+                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: back-c.width, h: back-c.height, r: back-c.height / 2 },
+                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: play-c.visible ? play-c.width : 0, h: play-c.height, r: play-c.height / 2 },
+                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: fwd-c.width, h: fwd-c.height, r: fwd-c.height / 2 },
+                { x: next-box.absolute-position.x, y: next-box.absolute-position.y, w: next-box.visible ? next-box.width : 0, h: next-box.height, r: 16px },
+                { x: menu-box.absolute-position.x, y: menu-box.absolute-position.y, w: menu-box.visible ? menu-box.width : 0, h: menu-box.height, r: 16px },
             ];
         }
     }
@@ -953,13 +955,14 @@ export component PlayerPage inherits Rectangle {
         }
         // The last fifth: the next episode, its picture and name; a click
         // goes on to it.
-        if root.has-next && !root.compact && root.menu == 0 && root.error == "" && root.duration > 0 && root.time > root.duration * 0.8: Rectangle {
+        next-box := Rectangle {
+            visible: root.has-next && !root.compact && root.menu == 0 && root.error == "" && root.duration > 0 && root.time > root.duration * 0.8;
             x: parent.width - self.width - 24px;
             y: parent.height - 72px - 40px - 14px - self.height - 10px;
             width: min(380px, parent.width - 48px);
             height: 88px;
             border-radius: 16px;
-            background: nta.has-hover ? #3a3a3ce0 : #2a2a2cc8;
+            background: nta.has-hover ? #3a3a3ce0 : root.glass ? transparent : #2a2a2cc8;
             animate background { duration: 120ms; }
             Rectangle {
                 x: 8px;
@@ -1149,7 +1152,8 @@ export component PlayerPage inherits Rectangle {
         }
     }
     // The open menu: a list over the buttons, the current one marked.
-    if root.menu != 0: menu-box := Rectangle {
+    menu-box := Rectangle {
+        visible: root.menu != 0;
         property <[string]> options: root.menu == 1 ? root.audios : root.menu == 2 ? root.subs : root.menu == 3 ? root.qualities : root.menu == 5 ? root.outputs : root.speeds;
         property <int> current: root.menu == 1 ? root.audio : root.menu == 2 ? root.sub : root.menu == 3 ? root.quality : root.menu == 5 ? root.output : root.speed;
         x: parent.width - 24px - self.width;
@@ -1157,8 +1161,8 @@ export component PlayerPage inherits Rectangle {
         height: min(parent.height - 260px, list.preferred-height + 16px);
         y: parent.height - 140px - self.height;
         border-radius: 16px;
-        background: #2a2a2cf4;
-        drop-shadow-blur: 30px;
+        background: root.glass ? transparent : #2a2a2cf4;
+        drop-shadow-blur: root.glass ? 0 : 30px;
         drop-shadow-color: #000000a0;
         clip: true;
         Flickable {
