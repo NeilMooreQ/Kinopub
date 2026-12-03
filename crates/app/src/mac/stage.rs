@@ -1,5 +1,5 @@
-//! The player's picture under native glass (prototype, KINOPUB_GLASS=1,
-//! macOS 26 and later). While a film plays the window is three layers: the
+//! The player's picture under native glass (macOS 26 and later; off with
+//! KINOPUB_GLASS=0). While a film plays the window is three layers: the
 //! video in a layer of its own at the bottom (mpv's frames from the drawing
 //! thread of `pip`), the system's Liquid Glass over it where the player's
 //! controls are, and Slint's page on top, see-through but for the controls.
@@ -43,9 +43,10 @@ thread_local! {
     static SHOWN: Cell<bool> = const { Cell::new(true) };
 }
 
-/// The prototype asked for, and the system has Liquid Glass.
+/// The system has Liquid Glass (macOS 26 and later), and it is not turned
+/// off (`KINOPUB_GLASS=0`: the page draws its own pills and the video).
 pub fn enabled() -> bool {
-    std::env::var_os("KINOPUB_GLASS").is_some() && AnyClass::get(c"NSGlassEffectView").is_some()
+    std::env::var_os("KINOPUB_GLASS").is_none_or(|v| v != "0") && AnyClass::get(c"NSGlassEffectView").is_some()
 }
 
 /// Once the window is up: the stage follows the player from now on.
