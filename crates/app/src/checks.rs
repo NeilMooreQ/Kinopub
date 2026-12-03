@@ -86,6 +86,8 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                     } else if step == "show" {
                         ui.window().set_minimized(false);
                         crate::tray::show(app);
+                    } else if step == "close" {
+                        player::close(app);
                     } else if step == "pause" {
                         player::pause(app);
                     } else if step == "pip" {

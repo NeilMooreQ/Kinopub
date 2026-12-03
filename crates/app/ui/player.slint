@@ -403,6 +403,9 @@ export component PlayerPage inherits Rectangle {
     /// The video plays in the system's picture in picture (macOS): black
     /// in its place.
     in property <bool> elsewhere;
+    /// The video and the glass are native, under this page (macOS): no
+    /// picture here, no pill under the seek bar.
+    in property <bool> glass;
     callback chrome-shown(bool);
     changed shown => {
         if root.mac && !root.compact { root.chrome-shown(self.shown); }
@@ -434,8 +437,9 @@ export component PlayerPage inherits Rectangle {
     /// Pressed and moved on the picture: the window follows (not small,
     /// not full screen: there it drags itself).
     callback window-drag();
-    background: #000000;
+    background: root.glass ? transparent : #000000;
     Image {
+        visible: !root.glass;
         source: root.still;
         width: parent.width;
         height: parent.height;
@@ -445,6 +449,7 @@ export component PlayerPage inherits Rectangle {
     }
     if root.still-dim && !root.has-frame: Rectangle { background: #00000088; }
     Image {
+        visible: !root.glass;
         source: root.video;
         width: parent.width;
         height: parent.height;
@@ -1000,7 +1005,7 @@ export component PlayerPage inherits Rectangle {
             width: parent.width - 48px;
             height: 40px;
             border-radius: 20px;
-            background: #2a2a2cc8;
+            background: root.glass ? transparent : #2a2a2cc8;
             property <float> at: bar.pressed ? root.drag : (root.duration > 0 ? root.time / root.duration : 0);
             // Pause and the next episode at the bar's start.
             property <length> lead: 4px + 34px + (root.has-next ? 34px : 0) + 6px;

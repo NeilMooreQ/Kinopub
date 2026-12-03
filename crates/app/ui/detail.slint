@@ -526,7 +526,10 @@ export component DetailPage inherits Rectangle {
     // In: 300 ms; out: 220 ms; a reset (a new title): at once.
     animate opacity { duration: root.on ? 300ms : root.leaving ? 220ms : 0ms; easing: ease-out; }
     property <bool> trailer-shown: root.trailer && page.content-y > -6px;
-    background: Theme.bg;
+    /// The player's video is native, under the window (macOS): nothing of
+    /// the page under the player shows.
+    in property <bool> see-through;
+    background: root.see-through ? transparent : Theme.bg;
     page := Flickable {
         x: root.on ? 0 : 40px;
         animate x { duration: root.on ? 300ms : root.leaving ? 220ms : 0ms; easing: ease-out; }
@@ -542,6 +545,7 @@ export component DetailPage inherits Rectangle {
             room: root.pip ? 0 : page.content-height - page.height;
             // The page's own background under everything but the head.
             Rectangle {
+                visible: !root.see-through;
                 y: root.head-height;
                 height: max(col.preferred-height, page.height) - self.y;
                 background: Theme.bg;
@@ -555,8 +559,11 @@ export component DetailPage inherits Rectangle {
                     height: root.playing ? root.grow : max(root.head-height, root.grow);
                     // The page's colour (not black): its last row, half
                     // covered while scrolling, showed as a dark line.
-                    background: Theme.bg;
+                    background: root.see-through ? transparent : Theme.bg;
                     clip: true;
+                    // (All but the player.)
+                    Rectangle {
+                    visible: !root.see-through;
                     Image {
                         source: root.detail.art;
                         width: parent.width;
@@ -815,6 +822,7 @@ export component DetailPage inherits Rectangle {
                             height: min(self.preferred-height, 3 * 16px);
                         }
                     }
+                    }
                     // The player, when playing.
                     @children
                 }
@@ -1032,6 +1040,7 @@ export component DetailPage inherits Rectangle {
     // The page sinks into its own colour under the bar once scrolled; at
     // the top of a picture only a light shade (the bar reads on it).
     Rectangle {
+        visible: !root.see-through;
         y: 0;
         height: 116px;
         opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 1 : 0;
@@ -1039,6 +1048,7 @@ export component DetailPage inherits Rectangle {
         background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, Theme.bg-clear 100%);
     }
     Rectangle {
+        visible: !root.see-through;
         y: 0;
         height: 110px;
         opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 0 : 1;

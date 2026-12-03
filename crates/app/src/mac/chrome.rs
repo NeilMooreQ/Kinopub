@@ -76,6 +76,7 @@ pub fn install(window: &slint::Window) -> bool {
     TOOLBAR.with(|t| *t.borrow_mut() = Some(toolbar));
     WINDOW.with(|w| *w.borrow_mut() = Some(nsw));
     slint::Timer::single_shot(Duration::ZERO, measure);
+    crate::stage::install();
     crate::with_app(|app| {
         if let Some(ui) = app.ui.upgrade() {
             ui.on_lights_shown(lights);
@@ -153,6 +154,7 @@ fn buttons() {
 
 /// The player's controls came or went: the buttons with them.
 pub fn lights(shown: bool) {
+    crate::stage::controls(shown);
     if LIGHTS.replace(shown) != shown {
         buttons();
     }

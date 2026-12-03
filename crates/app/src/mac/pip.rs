@@ -156,6 +156,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     static kCMSampleAttachmentKey_DisplayImmediately: CFTypeRef;
     fn CMClockGetHostTimeClock() -> CMClockRef;
+    fn CMClockGetTime(clock: CMClockRef) -> CMTime;
     fn CMTimebaseCreateWithSourceClock(a: CFTypeRef, clock: CMClockRef, out: *mut CMTimebaseRef) -> i32;
     fn CMTimebaseSetTime(tb: CMTimebaseRef, t: CMTime) -> i32;
     fn CMTimebaseSetRate(tb: CMTimebaseRef, rate: f64) -> i32;
@@ -209,11 +210,60 @@ const GL_RGBA: u32 = 0x1908;
 const GL_BGRA: u32 = 0x80E1;
 const GL_UNSIGNED_INT_8_8_8_8_REV: u32 = 0x8367;
 
-/// A pointer handed to the PiP thread (the layer and the timebase are safe
-/// to use from any thread; both outlive it).
+/// A layer the drawing thread hands frames to, and its clock (null: the
+/// host's). Both are safe to use from any thread and outlive the thread.
 #[derive(Clone, Copy)]
-struct Shared(*mut c_void, CMTimebaseRef);
+pub(crate) struct Shared(*mut c_void, CMTimebaseRef);
 unsafe impl Send for Shared {}
+
+impl Shared {
+    /// `layer` (an AVSampleBufferDisplayLayer kept alive by its owner).
+    pub(crate) fn layer(layer: &AnyObject) -> Self {
+        Self((layer as *const AnyObject).cast_mut().cast(), std::ptr::null_mut())
+    }
+}
+
+/// Where the drawing thread's frames go now (PiP's layer, or the window's
+/// own video layer: `stage`); switched without a new renderer.
+static TARGET: Mutex<Option<Shared>> = Mutex::new(None);
+/// A frame wanted at once (a new target), new in mpv or not.
+static FORCE: AtomicBool = AtomicBool::new(false);
+
+/// mpv's drawing to `target`, on the thread (started, the window's renderer
+/// taken, if not running). False: the thread is just ending; again later.
+pub(crate) fn claim(app: &Rc<App>, target: Shared) -> bool {
+    match OWNER.load(Ordering::Acquire) {
+        BACK => false,
+        WINDOW => {
+            *TARGET.lock().unwrap() = Some(target);
+            FORCE.store(true, Ordering::Relaxed);
+            FRAMES.store(0, Ordering::Relaxed);
+            OWNER.store(WANTED, Ordering::Release);
+            std::thread::Builder::new().name("video".into()).spawn(draw_thread).ok();
+            take_from_window(app);
+            true
+        }
+        _ => {
+            *TARGET.lock().unwrap() = Some(target);
+            FORCE.store(true, Ordering::Relaxed);
+            wake();
+            true
+        }
+    }
+}
+
+/// mpv's drawing back to the window's own renderer.
+pub(crate) fn release() {
+    if matches!(OWNER.load(Ordering::Acquire), WANTED | GIVEN) {
+        OWNER.store(BACK, Ordering::Release);
+        wake();
+    }
+}
+
+/// Frames handed to a layer since the thread started.
+pub(crate) fn frames() -> u32 {
+    FRAMES.load(Ordering::Relaxed)
+}
 
 thread_local! {
     /// AVKit's controller, the layer it takes the video from (in a view
@@ -321,7 +371,7 @@ pub fn toggle(app: &Rc<App>) {
 
 fn enter(app: &Rc<App>) {
     let Some(ui) = app.ui.upgrade() else { return };
-    if !crate::player::playing(app) || OWNER.load(Ordering::Acquire) != WINDOW {
+    if !crate::player::playing(app) || OWNER.load(Ordering::Acquire) == BACK {
         return;
     }
     if ui.get_player_fullscreen() {
@@ -348,13 +398,15 @@ fn enter(app: &Rc<App>) {
             cover(kit, true);
         }
     });
-    // The renderer to the thread: the window gives it up at its next frame.
-    FRAMES.store(0, Ordering::Relaxed);
-    OWNER.store(WANTED, Ordering::Release);
+    // The frames to PiP's layer (from the window's renderer, or from the
+    // window's own video layer).
     let shared = KIT.with(|k| k.borrow().as_ref().map(|kit| Shared(Retained::as_ptr(&kit.layer).cast_mut().cast(), kit.timebase)));
     let Some(shared) = shared else { return };
-    std::thread::Builder::new().name("pip".into()).spawn(move || draw_thread(shared)).ok();
-    take_from_window(app);
+    FRAMES.store(0, Ordering::Relaxed);
+    if !claim(app, shared) {
+        ACTIVE.store(false, Ordering::Relaxed);
+        return;
+    }
     ui.window().request_redraw();
     ui.set_pip_native(true);
     app.pip.tick.start(slint::TimerMode::Repeated, Duration::from_millis(200), || {
@@ -424,11 +476,12 @@ fn over(app: &Rc<App>) {
         eprintln!("pip: {} frames", FRAMES.load(Ordering::Relaxed));
     }
     app.pip.tick.stop();
-    if OWNER.load(Ordering::Acquire) != WINDOW {
-        OWNER.store(BACK, Ordering::Release);
-        wake();
-    }
     ACTIVE.store(false, Ordering::Relaxed);
+    // The frames to the window's video layer if it shows one, else back to
+    // the window's renderer.
+    if !crate::stage::take_over(app) {
+        release();
+    }
     KIT.with(|k| {
         if let Some(kit) = k.borrow().as_ref() {
             cover(kit, false);
@@ -736,7 +789,7 @@ fn due() {
 }
 
 /// mpv's picture into frames for the layer, until PiP is over.
-fn draw_thread(shared: Shared) {
+fn draw_thread() {
     // The window gives its renderer up first.
     {
         let mut d = DUE.lock().unwrap();
@@ -766,11 +819,11 @@ fn draw_thread(shared: Shared) {
         // video's size from it and may start, buffering or not.
         let mut first = true;
         while OWNER.load(Ordering::Acquire) == GIVEN {
-            if std::mem::take(&mut first) {
+            if std::mem::take(&mut first) || FORCE.swap(false, Ordering::Relaxed) {
                 let (w, h) = (VIDEO_W.load(Ordering::Relaxed), VIDEO_H.load(Ordering::Relaxed));
-                if let Some(pb) = pool.buffer(w, h) {
+                if let (Some(pb), Some(target)) = (pool.buffer(w, h), *TARGET.lock().unwrap()) {
                     gl.draw_into(pb, w, h, |fbo| r.draw_with(fbo, w as i32, h as i32, false, false));
-                    enqueue(shared, pb);
+                    enqueue(target, pb);
                     unsafe { CFRelease(pb) };
                 }
             }
@@ -787,6 +840,9 @@ fn draw_thread(shared: Shared) {
             if OWNER.load(Ordering::Acquire) != GIVEN {
                 break;
             }
+            if FORCE.load(Ordering::Relaxed) {
+                continue;
+            }
             if r.update() & 1 == 0 {
                 continue;
             }
@@ -796,7 +852,9 @@ fn draw_thread(shared: Shared) {
                 if FRAMES.load(Ordering::Relaxed) % 120 == 60 {
                     shot(pb, w, h);
                 }
-                enqueue(shared, pb);
+                if let Some(target) = *TARGET.lock().unwrap() {
+                    enqueue(target, pb);
+                }
                 unsafe { CFRelease(pb) };
                 r.swapped();
             }
@@ -839,7 +897,8 @@ fn enqueue(shared: Shared, pb: CVPixelBufferRef) {
         if CMVideoFormatDescriptionCreateForImageBuffer(std::ptr::null(), pb, &mut format) != 0 {
             return;
         }
-        let timing = CMSampleTimingInfo { duration: INVALID, presentation: CMTimebaseGetTime(shared.1), decode: INVALID };
+        let now = if shared.1.is_null() { CMClockGetTime(CMClockGetHostTimeClock()) } else { CMTimebaseGetTime(shared.1) };
+        let timing = CMSampleTimingInfo { duration: INVALID, presentation: now, decode: INVALID };
         let mut sb: CMSampleBufferRef = std::ptr::null_mut();
         CMSampleBufferCreateReadyWithImageBuffer(std::ptr::null(), pb, format, &timing, &mut sb);
         CFRelease(format);

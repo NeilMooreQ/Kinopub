@@ -22,6 +22,9 @@ export component AppWindow inherits Window {
     in-out property <bool> pip;
     /// The system's picture in picture shows the video (macOS).
     in property <bool> pip-native;
+    /// The player's video in a native layer under the window, Liquid Glass
+    /// under its controls (macOS): the window see-through but for those.
+    in property <bool> see-through;
     always-on-top: root.pip;
     /// No title bar: the window's buttons over the page's top right corner
     /// (Windows handles them: `chrome.rs`); the one under the pointer
@@ -51,7 +54,7 @@ export component AppWindow inherits Window {
     in property <int> pip-tucked;
     callback pip-untuck();
     // Black under the video: mpv draws it before the UI.
-    background: root.screen == 3 ? #000000 : Theme.bg;
+    background: root.see-through ? transparent : root.screen == 3 ? #000000 : Theme.bg;
     default-font-family: "Inter Variable";
     /// 0 login, 1 home, 2 a title (home stays under it, scrolled as it was),
     /// 3 the player (the title's page stays under it).
@@ -466,6 +469,7 @@ export component AppWindow inherits Window {
         }
         if root.screen >= 2: DetailPage {
             visible: root.screen >= 2;
+            see-through: root.see-through;
             playing: root.screen == 3;
             pip: root.pip;
             episode-focus: root.episode-focus;
@@ -579,6 +583,7 @@ export component AppWindow inherits Window {
                 bar-mid: root.bar-mid;
                 mac: root.mac;
                 elsewhere: root.pip-native;
+                glass: root.see-through;
                 chrome-shown(on) => { root.lights-shown(on); }
                 pip => { root.pip-toggle(); }
                 drag-by(dx, dy) => { root.pip-drag(dx, dy); }
