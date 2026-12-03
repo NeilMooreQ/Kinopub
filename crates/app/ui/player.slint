@@ -395,8 +395,18 @@ export component PlayerPage inherits Rectangle {
     in property <float> saved;
     /// Room at the top right for the window's buttons.
     in property <length> top-room;
-    /// macOS' window buttons at the top left: the controls there go below them.
-    in property <length> lights-top;
+    /// macOS' window buttons at the top left: the controls there go beside
+    /// them, on their line, and the buttons come and go with the controls.
+    in property <length> lights-room;
+    in property <length> bar-mid: 42px;
+    in property <bool> mac;
+    /// The video plays in the system's picture in picture (macOS): black
+    /// in its place.
+    in property <bool> elsewhere;
+    callback chrome-shown(bool);
+    changed shown => {
+        if root.mac && !root.compact { root.chrome-shown(self.shown); }
+    }
     callback pip();
     callback drag-by(length, length);
     callback dropped();
@@ -441,9 +451,12 @@ export component PlayerPage inherits Rectangle {
         image-fit: contain;
         // Only once it plays (mpv's black first frames would cover the
         // loading picture): after the picture has gone to dark, from dark.
-        opacity: root.has-frame ? 1 : 0;
+        opacity: root.has-frame && !root.elsewhere ? 1 : 0;
         animate opacity { duration: 420ms; delay: root.has-frame ? 300ms : 0ms; easing: ease-out; }
     }
+    // (The system writes its own note over it.)
+    if root.elsewhere: Rectangle { background: #000000; }
+
     Timer {
         interval: 1s;
         running: root.idle < 3;
@@ -676,8 +689,8 @@ export component PlayerPage inherits Rectangle {
         animate opacity { duration: 250ms; }
         // Top left: back, full screen.
         Rectangle {
-            x: root.compact ? 10px : 24px;
-            y: root.compact ? 10px : 22px + root.lights-top;
+            x: root.compact ? 10px : root.lights-room > 0 ? root.lights-room + 10px : 24px;
+            y: root.compact ? 10px : root.mac ? root.bar-mid - self.height / 2 : 22px;
             width: tl.preferred-width;
             height: 40px;
             border-radius: self.height / 2;
@@ -709,7 +722,7 @@ export component PlayerPage inherits Rectangle {
         volume-box := Rectangle {
             visible: !root.compact;
             x: parent.width - self.width - 24px;
-            y: 22px + root.top-room;
+            y: root.mac ? root.bar-mid - self.height / 2 : 22px + root.top-room;
             width: 180px;
             height: 40px;
             border-radius: 20px;

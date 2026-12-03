@@ -28,7 +28,17 @@ pub fn attach(ui: &AppWindow) {
                     *gl = crate::gl::Gl::load(get_proc_address);
                 }
                 let Some(gl) = gl.as_ref() else { return };
+                crate::pip::note_gl();
                 let mut render = app.player.draw.render.borrow_mut();
+                // Picture in picture draws it (macOS): the renderer given up.
+                if crate::pip::renders_elsewhere() {
+                    render.take();
+                    crate::pip::handed_over();
+                    if let Some(url) = app.player.draw.pending.borrow_mut().take() {
+                        load(url);
+                    }
+                    return;
+                }
                 if render.is_none()
                     && let Ok(mpv) = mpv_get()
                 {
@@ -36,6 +46,7 @@ pub fn attach(ui: &AppWindow) {
                         Ok(r) => {
                             r.on_update(frame_due);
                             *render = Some(r);
+                            crate::pip::window_renderer_made();
                         }
                         Err(e) => ui.set_player_error(e.into()),
                     }

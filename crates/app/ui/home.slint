@@ -117,6 +117,9 @@ component HeroBanner inherits Rectangle {
     in property <int> crop-top;
     in property <int> crop-bottom;
     in property <bool> muted;
+    /// macOS: the sound's button at the bottom right, on the «Смотреть» line
+    /// (as the TV app's); on Windows under the window's buttons and «Настройки».
+    in property <bool> mac;
     callback open(int);
     callback play(int);
     callback mute();
@@ -329,7 +332,8 @@ component HeroBanner inherits Rectangle {
         // The trailer's sound, top right.
         if root.trailer: MuteButton {
             x: parent.width - Theme.side - self.width;
-            y: 80px;
+            // (The line of «Смотреть»: 44 px tall, 60 px off the bottom.)
+            y: root.mac ? parent.height - 60px - 22px - self.height / 2 : 80px;
             muted: root.muted;
             clicked => { root.mute(); }
         }
@@ -732,6 +736,11 @@ component SearchView inherits Rectangle {
 /// The app's pages under one bar: Главная, Фильмы, Сериалы, Закладки (a
 /// banner, then shelves) and Поиск.
 export component HomePage inherits Rectangle {
+    /// macOS: the system's window buttons at the top left (the tabs start
+    /// past them) and the line they sit on (the tabs and «Настройки» on it).
+    in property <bool> mac;
+    in property <length> lights-room;
+    in property <length> bar-mid: 32px;
     /// On screen (not kept under a title's page or the player).
     in property <bool> live: true;
     in property <[Hero]> heroes;
@@ -822,6 +831,7 @@ export component HomePage inherits Rectangle {
                 if root.heroes.length == 0: Rectangle { height: 86px; }
                 if root.heroes.length > 0: HeroBanner {
                     live: root.live && root.tab < 5;
+                    mac: root.mac;
                     height: root.hero-height;
                     trailer: root.trailer-shown;
                     video: root.video;
@@ -923,13 +933,13 @@ export component HomePage inherits Rectangle {
             }
         }
         HorizontalLayout {
-            padding-left: Theme.side;
+            padding-left: max(Theme.side, root.lights-room + 14px);
             padding-right: Theme.side;
             spacing: 22px;
             for tab[i] in ["Главная", "Фильмы", "Сериалы", "Аниме", "Моё", "Поиск"]: Rectangle {
                 width: tt.preferred-width + 24px;
                 height: 34px;
-                y: (64px - 34px) / 2;
+                y: root.bar-mid - 17px;
                 border-radius: 17px;
                 background: i == root.tab ? Theme.glass-hover : (ta.has-hover ? Theme.glass : transparent);
                 animate background { duration: 150ms; }
@@ -950,10 +960,11 @@ export component HomePage inherits Rectangle {
 
         }
     }
-    // «Настройки»: under the window's buttons; gone once the page scrolls.
+    // «Настройки»: under the window's buttons (on macOS, with nothing there,
+    // on the tabs' line); gone once the page scrolls.
     Rectangle {
-        x: root.width - Theme.side - self.width + 6px;
-        y: 40px;
+        x: root.width - Theme.side - self.width + (root.mac ? 0 : 6px);
+        y: root.mac ? root.bar-mid - 17px : 40px;
         width: 34px;
         height: 34px;
         border-radius: 17px;

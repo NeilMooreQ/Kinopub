@@ -1,38 +1,35 @@
 //! The window on macOS: the title bar see-through and the pages under it,
-//! the system's own three buttons over their top left corner (the UI leaves
-//! them room: `mac` in app.slint). Full screen is the quick kind (no Space of
-//! its own, no animation: picture in picture goes straight from it), picture
-//! in picture a window without the buttons, over the others (Slint's
-//! `always-on-top`), kept to the video's shape while resized.
+//! the system's own three buttons over their top left corner, set lower by
+//! an empty toolbar (the «unified» bar of Music or Safari) so they sit on
+//! the line of the pages' top bar. Where they end and their middle's height
+//! go to the UI (`lights-right`, `lights-mid`): the tabs, «назад» and the
+//! player's controls line up with them. In the player they come and go with
+//! the controls. Full screen is the quick kind (no Space of its own).
 //!
 //! Rects are in pixels with the top left of the main screen at (0, 0), y
 //! down, as on Windows: AppKit's points (y up from the main screen's bottom)
 //! times the window's scale.
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSApplication, NSScreen, NSView, NSWindow, NSWindowButton};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2_app_kit::{NSApplication, NSScreen, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowButton, NSWindowToolbarStyle};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use std::{
     cell::{Cell, RefCell},
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
-/// A rect as (left, top, right, bottom).
-type Sides = (i32, i32, i32, i32);
-
 /// Full screen now.
 static FULL: AtomicBool = AtomicBool::new(false);
-/// Picture in picture: the shape the window keeps while resized (width /
-/// height as f32 bits; 0: any).
-static SHAPE: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static WINDOW: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
-    /// The usual window's frame (points) before full screen or picture in picture.
+    static TOOLBAR: RefCell<Option<Retained<NSToolbar>>> = const { RefCell::new(None) };
+    /// The usual window's frame (points) before full screen.
     static NORMAL: Cell<Option<NSRect>> = const { Cell::new(None) };
-    /// Picture in picture resized: settled once the resizing stops.
-    static SETTLE: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    /// No buttons at all (full screen); hidden with the player's controls.
+    static BARE: Cell<bool> = const { Cell::new(false) };
+    static LIGHTS: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Before the first window: Slint's winit backend, its windows made with a
@@ -49,7 +46,7 @@ fn mtm() -> Option<MainThreadMarker> {
     MainThreadMarker::new()
 }
 
-fn ns_window() -> Option<Retained<NSWindow>> {
+pub(crate) fn ns_window() -> Option<Retained<NSWindow>> {
     WINDOW.with(|w| w.borrow().clone())
 }
 
@@ -70,22 +67,30 @@ pub fn install(window: &slint::Window) -> bool {
         view.window()
     });
     let Some(Some(nsw)) = found else { return false };
+    let Some(mtm) = mtm() else { return false };
+    // The buttons lower, on the bar's line: an empty, see-through toolbar.
+    let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &NSString::from_str("kinopub"));
+    nsw.setToolbar(Some(&toolbar));
+    nsw.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    nsw.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    TOOLBAR.with(|t| *t.borrow_mut() = Some(toolbar));
     WINDOW.with(|w| *w.borrow_mut() = Some(nsw));
+    slint::Timer::single_shot(Duration::ZERO, measure);
+    crate::with_app(|app| {
+        if let Some(ui) = app.ui.upgrade() {
+            ui.on_lights_shown(lights);
+        }
+    });
     window.on_winit_window_event(|_, e| {
         use winit::event::{ElementState, MouseButton, WindowEvent};
         match e {
             WindowEvent::Focused(yes) => crate::eco::active(*yes),
+            WindowEvent::Occluded(hidden) => crate::eco::active(!*hidden),
             WindowEvent::CursorEntered { .. } => pointer_in(true),
             WindowEvent::CursorLeft { .. } => pointer_in(false),
             // The mouse's side buttons: back and forward.
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Back, .. } => go(false),
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Forward, .. } => go(true),
-            // Picture in picture resized by the viewer: back to a side once
-            // the resizing stops (AppKit tells no end of it).
-            WindowEvent::Resized(_) if SHAPE.load(Ordering::Relaxed) != 0 => settle_later(),
-            WindowEvent::ScaleFactorChanged { .. } if SHAPE.load(Ordering::Relaxed) != 0 => {
-                slint::Timer::single_shot(Duration::ZERO, || crate::with_app(crate::pip::rescaled));
-            }
             _ => {}
         }
         EventResult::Propagate
@@ -93,11 +98,23 @@ pub fn install(window: &slint::Window) -> bool {
     true
 }
 
-fn settle_later() {
-    SETTLE.with(|s| {
-        let mut s = s.borrow_mut();
-        let t = s.get_or_insert_with(slint::Timer::default);
-        t.start(slint::TimerMode::SingleShot, Duration::from_millis(300), || crate::with_app(crate::pip::dropped));
+/// Where the system's buttons are, told to the UI: where they end (from
+/// the window's left) and the height of their middle, logical px.
+fn measure() {
+    let Some(w) = ns_window() else { return };
+    let Some(zoom) = w.standardWindowButton(NSWindowButton::ZoomButton) else { return };
+    let Some(content) = w.contentView() else { return };
+    let r = zoom.convertRect_toView(zoom.bounds(), None);
+    let height = content.bounds().size.height;
+    let (right, mid) = (r.origin.x + r.size.width, height - (r.origin.y + r.size.height / 2.));
+    if !(right > 0. && mid > 0.) {
+        return;
+    }
+    crate::with_app(|app| {
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_lights_right(right as f32);
+            ui.set_lights_mid(mid as f32);
+        }
     });
 }
 
@@ -120,6 +137,31 @@ fn pointer_in(yes: bool) {
             })
         });
     }
+}
+
+/// The three buttons shown, or hidden (full screen, or the player's
+/// controls gone).
+fn buttons() {
+    let Some(w) = ns_window() else { return };
+    let hidden = BARE.get() || !LIGHTS.get();
+    for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(b) = w.standardWindowButton(b) {
+            b.setHidden(hidden);
+        }
+    }
+}
+
+/// The player's controls came or went: the buttons with them.
+pub fn lights(shown: bool) {
+    if LIGHTS.replace(shown) != shown {
+        buttons();
+    }
+}
+
+/// No buttons (full screen), or back.
+pub fn set_bare(bare: bool) {
+    BARE.set(bare);
+    buttons();
 }
 
 /// The scale of the screen the window is on (1.0 for a plain screen, 2.0 Retina).
@@ -152,11 +194,7 @@ fn from_px(x: i32, y: i32, w: i32, hh: i32, k: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, h - y - hh), NSSize::new(w, hh))
 }
 
-fn sides(r: (i32, i32, i32, i32)) -> Sides {
-    (r.0, r.1, r.0 + r.2, r.1 + r.3)
-}
-
-/// The window's outer rect (left, top, width, height), px.
+/// The window's outer rect (left, top, width, height), px (checks).
 pub fn rect() -> Option<(i32, i32, i32, i32)> {
     ns_window().map(|w| to_px(w.frame(), k(), main_height()))
 }
@@ -169,7 +207,7 @@ pub fn client() -> Option<(i32, i32)> {
     Some(((r.size.width * k).round() as i32, (r.size.height * k).round() as i32))
 }
 
-/// The window's outer rect, px, exactly.
+/// The window's outer rect, px, exactly (checks).
 pub fn place(x: i32, y: i32, w: i32, h: i32) {
     let Some(nsw) = ns_window() else { return };
     nsw.setFrame_display(from_px(x, y, w, h, k(), main_height()), true);
@@ -178,64 +216,9 @@ pub fn place(x: i32, y: i32, w: i32, h: i32) {
 /// As if the viewer resized the window to this rect (checks).
 pub fn resized_to(x: i32, y: i32, w: i32, h: i32) {
     place(x, y, w, h);
-    if SHAPE.load(Ordering::Relaxed) != 0 {
-        settle_later();
-    }
 }
 
-/// The screen nearest `point` (px): its usable part (no menu bar, no Dock)
-/// and all of it, as sides.
-pub fn screen(point: (i32, i32)) -> Option<(Sides, Sides)> {
-    let m = mtm()?;
-    let (k, h) = (k(), main_height());
-    let screens = NSScreen::screens(m);
-    let mut best: Option<(i64, Sides, Sides)> = None;
-    for s in screens.iter() {
-        let full = sides(to_px(s.frame(), k, h));
-        let work = sides(to_px(s.visibleFrame(), k, h));
-        let dx = i64::from((full.0 - point.0).max(0).max(point.0 - full.2));
-        let dy = i64::from((full.1 - point.1).max(0).max(point.1 - full.3));
-        let d = dx * dx + dy * dy;
-        if best.as_ref().is_none_or(|b| d < b.0) {
-            best = Some((d, work, full));
-        }
-    }
-    best.map(|(_, w, f)| (w, f))
-}
-
-/// A screen holds `point` (px).
-pub fn screen_has(point: (i32, i32)) -> bool {
-    let Some(m) = mtm() else { return false };
-    let (k, h) = (k(), main_height());
-    NSScreen::screens(m).iter().any(|s| {
-        let f = sides(to_px(s.frame(), k, h));
-        point.0 >= f.0 && point.0 < f.2 && point.1 >= f.1 && point.1 < f.3
-    })
-}
-
-/// The window keeps this shape (width / height) while resized; none: any.
-pub fn keep_shape(aspect: Option<f32>) {
-    let aspect = aspect.filter(|a| a.is_finite() && *a > 0.);
-    SHAPE.store(aspect.map_or(0, f32::to_bits), Ordering::Relaxed);
-    let Some(w) = ns_window() else { return };
-    match aspect {
-        Some(a) => w.setContentAspectRatio(NSSize::new(f64::from(a), 1.)),
-        // (Increments and a shape exclude each other: this undoes the shape.)
-        None => w.setContentResizeIncrements(NSSize::new(1., 1.)),
-    }
-}
-
-/// No buttons (picture in picture, full screen), or back.
-pub fn set_bare(bare: bool) {
-    let Some(w) = ns_window() else { return };
-    for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
-        if let Some(b) = w.standardWindowButton(b) {
-            b.setHidden(bare);
-        }
-    }
-}
-
-/// The window in front (back from the menu bar, the Dock, a second start).
+/// The window in front (from the Dock, a second start, picture in picture).
 pub fn bring_forward() {
     let Some(w) = ns_window() else { return };
     if w.isMiniaturized() {
@@ -255,56 +238,34 @@ pub fn centre() {
     }
 }
 
-/// Keeps the window as it is now (if it is the usual window: nothing kept yet).
-pub fn remember_normal() {
-    let Some(w) = ns_window() else { return };
-    if NORMAL.get().is_none() && !FULL.load(Ordering::Relaxed) {
-        NORMAL.set(Some(w.frame()));
-    }
-}
-
-/// The usual window again, as and where it was (in the middle of a screen
-/// if that one is gone).
-pub fn restore_normal() {
-    let Some(r) = NORMAL.take() else { return };
-    let Some(w) = ns_window() else { return };
-    w.setFrame_display(r, true);
-    let (x, y, ww, hh) = to_px(r, k(), main_height());
-    if !screen_has((x + ww / 2, y + hh / 2)) {
-        w.center();
-    }
-}
-
-/// Not zoomed (picture in picture sizes the window itself).
-pub fn unmaximize() {
-    if let Some(w) = ns_window()
-        && w.isZoomed()
-    {
-        w.zoom(None);
-    }
-}
-
-/// Full screen (or back): the quick kind, over the menu bar and the Dock.
-/// Off: `restore` puts the usual window back (else picture in picture follows).
+/// Full screen (or back): the quick kind, over the menu bar and the Dock,
+/// without the buttons and the toolbar. Off: `restore` puts the window back
+/// as it was.
 pub fn full_screen(on: bool, restore: bool) {
     use winit::platform::macos::WindowExtMacOS;
     if FULL.load(Ordering::Relaxed) == on {
         return;
     }
-    if on {
-        remember_normal();
-    }
+    let Some(w) = ns_window() else { return };
     FULL.store(on, Ordering::Relaxed);
-    winit_window(|w| w.set_simple_fullscreen(on));
-    if !on {
-        // The see-through bar again (the quick full screen sets the old one back).
-        if let Some(w) = ns_window() {
-            w.setTitlebarAppearsTransparent(true);
-        }
-        if restore {
-            restore_normal();
-        }
+    if on {
+        NORMAL.set(Some(w.frame()));
+        w.setToolbar(None);
+        winit_window(|ww| ww.set_simple_fullscreen(true));
+        return;
     }
+    winit_window(|ww| ww.set_simple_fullscreen(false));
+    // The see-through bar and the toolbar again (the quick full screen
+    // sets the old title bar back).
+    w.setTitlebarAppearsTransparent(true);
+    TOOLBAR.with(|t| w.setToolbar(t.borrow().as_deref()));
+    w.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    if let Some(r) = NORMAL.take()
+        && restore
+    {
+        w.setFrame_display(r, true);
+    }
+    slint::Timer::single_shot(Duration::ZERO, measure);
 }
 
 /// The page's bar pressed: the window follows the pointer.
@@ -314,9 +275,14 @@ pub fn drag(window: &slint::Window) {
     });
 }
 
-/// The bar double-clicked: zoomed, or back (as a title bar's double click).
+/// The bar double-clicked: as the system's title bars (Desktop & Dock ›
+/// «Double-click a window's title bar to»): zoom, minimize, or nothing.
 pub fn toggle_maximized(_window: &slint::Window) {
-    if let Some(w) = ns_window() {
-        w.zoom(None);
+    let Some(w) = ns_window() else { return };
+    let action = NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleActionOnDoubleClick")).map(|s| s.to_string());
+    match action.as_deref() {
+        Some("Minimize") => w.miniaturize(None),
+        Some("None") => {}
+        _ => w.zoom(None),
     }
 }

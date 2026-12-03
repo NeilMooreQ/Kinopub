@@ -35,7 +35,7 @@ pub(super) const WATCHED: [(&str, std::ffi::c_int); 13] = [
 /// UI this often (the last value always, a moment later).
 pub(super) const THIN: std::time::Duration = std::time::Duration::from_millis(200);
 
-pub(super) fn mpv_get() -> Result<&'static mpv::Mpv, String> {
+pub(crate) fn mpv_get() -> Result<&'static mpv::Mpv, String> {
     MPV.get_or_init(|| {
         let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
         let log = std::env::var("KINOPUB_MPV_LOG").unwrap_or_default();
@@ -106,7 +106,7 @@ pub(super) fn send(f: impl FnOnce(&'static mpv::Mpv) + Send + 'static) {
 }
 
 /// mpv's thread: a frame is ready.
-pub(super) fn frame_due() {
+pub(crate) fn frame_due() {
     if let Some(w) = WINDOW.get() {
         let w = w.clone();
         let _ = slint::invoke_from_event_loop(move || {

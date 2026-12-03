@@ -49,6 +49,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Kinopub</string>
+  <key>CFBundleDevelopmentRegion</key><string>ru</string>
+  <key>CFBundleLocalizations</key><array><string>ru</string></array>
   <key>CFBundleDisplayName</key><string>Kinopub</string>
   <key>CFBundleIdentifier</key><string>pub.kino.kinopub</string>
   <key>CFBundleVersion</key><string>$VERSION</string>

@@ -18,6 +18,7 @@ mod library_sync;
 mod login;
 mod mpv;
 mod nav;
+#[cfg_attr(target_os = "macos", path = "mac/pip.rs")]
 mod pip;
 mod relay;
 mod player;

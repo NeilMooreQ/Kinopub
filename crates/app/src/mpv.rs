@@ -315,11 +315,18 @@ impl Render {
     /// Draws the current frame into framebuffer `fbo`, `w`×`h` px (OpenGL's
     /// own orientation: bottom row first).
     pub fn draw(&self, fbo: u32, w: i32, h: i32) {
-        let mut target = mpv_opengl_fbo { fbo: fbo as c_int, w, h, internal_format: 0 };
-        let mut flip: c_int = 0;
         // Never wait for the frame's moment here: this is the UI's thread
         // (waiting held every UI frame to the video's, ~40 ms).
-        let mut block: c_int = 0;
+        self.draw_with(fbo, w, h, false, false);
+    }
+
+    /// Draws into framebuffer `fbo`: `top_first` puts the picture's top row
+    /// first (for an image read as rows from the top); `wait` holds until
+    /// the frame's moment (a thread of its own only).
+    pub fn draw_with(&self, fbo: u32, w: i32, h: i32, top_first: bool, wait: bool) {
+        let mut target = mpv_opengl_fbo { fbo: fbo as c_int, w, h, internal_format: 0 };
+        let mut flip: c_int = c_int::from(top_first);
+        let mut block: c_int = c_int::from(wait);
         let mut params = [
             mpv_render_param { kind: RENDER_OPENGL_FBO, data: (&mut target as *mut mpv_opengl_fbo).cast() },
             mpv_render_param { kind: RENDER_FLIP_Y, data: (&mut flip as *mut c_int).cast() },

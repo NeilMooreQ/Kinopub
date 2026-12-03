@@ -20,7 +20,7 @@ use std::{
     sync::{Mutex, OnceLock, mpsc},
 };
 
-mod engine;
+pub(crate) mod engine;
 mod names;
 mod outputs;
 mod progress;
@@ -266,7 +266,8 @@ pub fn play(app: &Rc<App>, item: &Item, season: Option<i32>, number: i32, resume
         mpv.set("start", &start_at);
         mpv.set("end", "none");
     });
-    if app.player.draw.render.borrow().is_some() {
+    // (In picture in picture, macOS, its thread's renderer is there.)
+    if app.player.draw.render.borrow().is_some() || crate::pip::renders_elsewhere() {
         load(url);
     } else {
         // The first play: the render context comes with the next frame.
@@ -720,6 +721,19 @@ pub fn toggle_mute(_app: &Rc<App>) {
     send(|mpv| {
         let _ = mpv.command(&["cycle", "mute"]);
     });
+}
+
+/// The window's mpv renderer dropped (its OpenGL context current: macOS'
+/// picture in picture takes mpv's drawing over).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn drop_render(app: &Rc<App>) {
+    app.player.draw.render.borrow_mut().take();
+}
+
+/// Paused (whatever it was).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn pause(_app: &Rc<App>) {
+    send(|mpv| mpv.set("pause", "yes"));
 }
 
 pub fn toggle_pause(_app: &Rc<App>) {

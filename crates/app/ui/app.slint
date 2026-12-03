@@ -20,6 +20,8 @@ export component AppWindow inherits Window {
     min-height: root.pip ? 68px : 480px;
     /// Picture in picture: a small frameless video over other windows.
     in-out property <bool> pip;
+    /// The system's picture in picture shows the video (macOS).
+    in property <bool> pip-native;
     always-on-top: root.pip;
     /// No title bar: the window's buttons over the page's top right corner
     /// (Windows handles them: `chrome.rs`); the one under the pointer
@@ -30,9 +32,17 @@ export component AppWindow inherits Window {
     in property <bool> caption-pressed;
     out property <length> caption-room: root.mac || root.pip || root.player-fullscreen ? 0 : 3 * 46px;
     /// macOS: the system's own buttons over the top left corner (`chrome`
-    /// in src/mac); what sits there moves aside for them.
+    /// in src/mac): where they end and their middle's height, measured by
+    /// the window. What sits there moves aside for them and lines up with
+    /// them.
     in property <bool> mac;
-    out property <length> lights-room: root.mac && !root.pip && !root.player-fullscreen ? 72px : 0;
+    in property <length> lights-right: 78px;
+    in property <length> lights-mid: 26px;
+    out property <length> lights-room: root.mac && !root.pip && !root.player-fullscreen ? root.lights-right : 0;
+    /// The middle of the top bar's controls: the system buttons' on macOS.
+    out property <length> bar-mid: root.mac ? root.lights-mid : 32px;
+    /// macOS: the player's controls came or went; the system buttons follow.
+    callback lights-shown(bool);
     callback bar-pressed();
     callback pip-toggle();
     callback pip-drag(length, length);
@@ -281,6 +291,8 @@ export component AppWindow inherits Window {
     forward-focus: keys;
     changed screen => {
         keys.focus();
+        // Off the player: the window's buttons back (they go with its controls).
+        if root.screen != 3 { root.lights-shown(true); }
         // Playing: the page at its top (the head is the video).
         if root.screen == 3 {
             root.detail-scroll = 0;
@@ -406,6 +418,9 @@ export component AppWindow inherits Window {
         if root.screen >= 1: HomePage {
             visible: root.screen == 1 || root.home-peek || root.detail-leaving;
             live: root.screen == 1 && !root.eco;
+            mac: root.mac;
+            lights-room: root.lights-room;
+            bar-mid: root.bar-mid;
             heroes: root.heroes;
             shelves: root.shelves;
             error: root.home-error;
@@ -458,6 +473,8 @@ export component AppWindow inherits Window {
             episode-focus-tick: root.episode-focus-tick;
             caption-room: root.caption-room;
             lights-room: root.lights-room;
+            bar-mid: root.bar-mid;
+            mac: root.mac;
             drag => { root.bar-pressed(); }
             nav: root.detail-nav;
             leaving: root.detail-leaving;
@@ -558,7 +575,11 @@ export component AppWindow inherits Window {
                 has-logo: root.detail.has-logo;
                 window-drag => { root.bar-pressed(); }
                 top-room: root.caption-room > 0 ? 32px : 0;
-                lights-top: root.lights-room > 0 ? 16px : 0;
+                lights-room: root.lights-room;
+                bar-mid: root.bar-mid;
+                mac: root.mac;
+                elsewhere: root.pip-native;
+                chrome-shown(on) => { root.lights-shown(on); }
                 pip => { root.pip-toggle(); }
                 drag-by(dx, dy) => { root.pip-drag(dx, dy); }
                 dropped => { root.pip-dropped(); }

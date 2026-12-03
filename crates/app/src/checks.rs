@@ -21,7 +21,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `keep` (it among the last searches), `scroll:<px>`, `back`;
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
-    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `random` (an episode), `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
+    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `random` (an episode), `pause`, `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
     // the trace after each.
     if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
@@ -86,6 +86,8 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                     } else if step == "show" {
                         ui.window().set_minimized(false);
                         crate::tray::show(app);
+                    } else if step == "pause" {
+                        player::pause(app);
                     } else if step == "pip" {
                         pip::toggle(app);
                     } else if let Some(r) = step.strip_prefix("stretch:") {

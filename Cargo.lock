@@ -2229,6 +2229,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kinopub"
 version = "0.6.8"
 dependencies = [
+ "block2 0.6.2",
  "image",
  "kinopub-core",
  "libc",
