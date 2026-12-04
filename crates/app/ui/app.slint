@@ -53,6 +53,11 @@ export component Floating inherits Window {
 /// `video`.
 export component PipWindow inherits Window {
     title: "Kinopub";
+    // Frameless to winit too (the app draws no frame either): else winit
+    // counts a caption and borders it has not got whenever Slint asks it
+    // to keep the size (its limits change with the layout), and the
+    // window grew by them each time, without end.
+    no-frame: true;
     icon: @image-url("../icon/icon.png");
     background: #000000;
     always-on-top: true;

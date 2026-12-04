@@ -452,8 +452,9 @@ fn small_window(app: &Rc<App>) -> Option<PipWindow> {
     app.pip.window.borrow().as_ref().map(|w| w.clone_strong())
 }
 
-/// The video's shape became known or changed (the next episode): the
-/// small window takes it, as large as it was, where it rests.
+/// The video's shape became known or changed (the next episode, a film
+/// wider than its first seconds): the small window takes it, as wide as it
+/// was (only its height follows), where it rests.
 pub fn reshape(app: &Rc<App>) {
     let Some(w) = small_window(app) else { return };
     let aspect = shape();
@@ -464,12 +465,11 @@ pub fn reshape(app: &Rc<App>) {
         return;
     }
     let k = scale(&w);
-    let size = sized((cw * ch * aspect).sqrt(), aspect);
+    let Some((work, full)) = screen(middle(was)) else { return };
+    let size = fit(sized(cw, aspect), work, k);
     app.pip.width.set(size.0 as f32 / k);
-    if let Some((work, full)) = screen(middle(was)) {
-        let (x, y) = rest(app, work, full, size, k, middle(was));
-        crate::chrome::pip_place(x, y, size.0, size.1);
-    }
+    let (x, y) = rest(app, work, full, size, k, middle(was));
+    crate::chrome::pip_place(x, y, size.0, size.1);
 }
 
 /// The small window came onto a screen of another scale. Windows and
