@@ -21,7 +21,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `keep` (it among the last searches), `scroll:<px>`, `back`;
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
-    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `random` (an episode), `pause`, `fail:<why>` / `spin` (the player's error, its loading), `settings`, `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
+    // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `jump:<±n>` / `vol:<±n>` / `mute` / `toggle` (as the keys, with their marks; `<step>@<file.png>` shoots the window a moment after), `random` (an episode), `pause`, `fail:<why>` / `spin` (the player's error, its loading), `settings`, `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
     // the trace after each.
     if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
@@ -31,7 +31,34 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                 kinopub_core::trace::note(&format!("-- {step}"), std::time::Duration::ZERO);
                 with_app(|app| {
                     let Some(ui) = app.ui.upgrade() else { return };
-                    if let Some(n) = step.strip_prefix("tab:").and_then(|n| n.parse().ok()) {
+                    // `<step>@<file.png>`: the step, then the window's picture a
+                    // third of a second after (a mark at its fullest).
+                    let (step, at) = match step.split_once('@') {
+                        Some((s, f)) => (s.to_string(), Some(f.to_string())),
+                        None => (step.clone(), None),
+                    };
+                    if let Some(path) = at {
+                        let weak = ui.as_weak();
+                        slint::Timer::single_shot(std::time::Duration::from_millis(330), move || {
+                            if let Some(ui) = weak.upgrade() {
+                                player::shot_window(&ui, std::ffi::OsStr::new(&path));
+                            }
+                        });
+                    }
+                    if let Some(d) = step.strip_prefix("jump:").and_then(|n| n.parse::<i32>().ok()) {
+                        // As the arrow keys: the jump and its mark.
+                        player::step(app, 5. * d as f32);
+                        ui.set_player_flash(d.signum());
+                        ui.set_player_flash_tick(ui.get_player_flash_tick() + 1);
+                    } else if let Some(d) = step.strip_prefix("vol:").and_then(|n| n.parse::<i32>().ok()) {
+                        player::volume(app, d);
+                        ui.set_player_vol_tick(ui.get_player_vol_tick() + 1);
+                    } else if step == "mute" {
+                        player::toggle_mute(app);
+                        ui.set_player_vol_tick(ui.get_player_vol_tick() + 1);
+                    } else if step == "toggle" {
+                        player::toggle_pause(app);
+                    } else if let Some(n) = step.strip_prefix("tab:").and_then(|n| n.parse().ok()) {
                         home::pick_tab(app, n);
                     } else if let Some(q) = step.strip_prefix("q:") {
                         home::pick_tab(app, home::SEARCH);

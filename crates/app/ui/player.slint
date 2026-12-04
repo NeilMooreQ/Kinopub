@@ -168,33 +168,34 @@ component Glyph inherits Rectangle {
     }
 }
 
-/// A mark over the picture for a moment (a jump, the volume, pause):
-/// bumped `tick` shows it again with a pulse; `on` while it shows.
+/// A mark over the picture for a moment (pause, the volume, a jump), as
+/// YouTube's: bumped `tick`, it comes in a quarter of a second (growing to
+/// `grow`), stays half a second and goes in a quarter; `on` while it shows.
 component Pop inherits Rectangle {
     in property <int> tick;
-    in property <duration> hold: 700ms;
-    out property <bool> on;
-    property <bool> grown;
+    in property <float> grow: 1;
+    out property <bool> on: root.phase != 0;
+    /// 0 gone, 1 in (and held), 2 going.
+    property <int> phase;
     changed tick => {
-        root.on = true;
-        root.grown = false;
-        hold-t.restart();
+        root.phase = 1;
+        held.restart();
+    }
+    held := Timer {
+        interval: 750ms;
+        running: root.phase == 1;
+        triggered => { root.phase = 2; }
     }
     Timer {
-        interval: 16ms;
-        running: root.on && !root.grown;
-        triggered => { root.grown = true; }
+        interval: 250ms;
+        running: root.phase == 2;
+        triggered => { root.phase = 0; }
     }
-    hold-t := Timer {
-        interval: root.hold;
-        running: root.on;
-        triggered => { root.on = false; }
-    }
-    opacity: root.on ? 1 : 0;
-    animate opacity { duration: root.on ? 90ms : 280ms; }
+    opacity: root.phase == 1 ? 1 : 0;
+    animate opacity { duration: 250ms; easing: cubic-bezier(0.05, 0, 0, 1); }
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale: root.grown ? 1 : 0.78;
-    animate transform-scale { duration: root.grown ? 280ms : 0ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    transform-scale: root.phase == 1 ? root.grow : 1;
+    animate transform-scale { duration: 250ms; easing: cubic-bezier(0.05, 0, 0, 1); }
     @children
 }
 
@@ -412,8 +413,8 @@ export component PlayerPage inherits Rectangle {
     /// Small (picture in picture): the picture, play and the way back; the
     /// picture drags the window.
     in property <bool> compact;
-    /// A jump by the keys (−1 back, 1 on), shown a moment on its side when
-    /// the controls are hidden; bumped `flash-tick` each time.
+    /// A jump by the keys (−1 back, 1 on), shown a moment at its side;
+    /// bumped `flash-tick` each time.
     in property <int> flash;
     in property <int> flash-tick;
     /// Seconds jumped in a row the same way (shown: «+10», «−15»…).
@@ -471,9 +472,9 @@ export component PlayerPage inherits Rectangle {
                 { x: volume-box.absolute-position.x, y: volume-box.absolute-position.y, w: volume-box.visible ? volume-box.width : 0, h: volume-box.height, r: volume-box.height / 2 },
                 { x: br-box.absolute-position.x, y: br-box.absolute-position.y, w: br-box.visible ? br-box.width : 0, h: br-box.height, r: br-box.height / 2 },
                 { x: seek-box.absolute-position.x, y: seek-box.absolute-position.y, w: seek-box.visible ? seek-box.width : 0, h: seek-box.height, r: seek-box.height / 2 },
-                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: root.error == "" ? back-c.width : 0, h: back-c.height, r: back-c.height / 2 },
-                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: play-c.visible && root.error == "" ? play-c.width : 0, h: play-c.height, r: play-c.height / 2 },
-                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: root.error == "" ? fwd-c.width : 0, h: fwd-c.height, r: fwd-c.height / 2 },
+                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: mid.visible ? back-c.width : 0, h: back-c.height, r: back-c.height / 2 },
+                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: mid.visible && play-c.visible ? play-c.width : 0, h: play-c.height, r: play-c.height / 2 },
+                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: mid.visible ? fwd-c.width : 0, h: fwd-c.height, r: fwd-c.height / 2 },
                 { x: next-box.absolute-position.x, y: next-box.absolute-position.y, w: next-box.visible ? next-box.width : 0, h: next-box.height, r: 16px },
                 { x: menu-box.absolute-position.x, y: menu-box.absolute-position.y, w: menu-box.visible ? menu-box.width : 0, h: menu-box.height, r: 16px },
                 { x: err-box.absolute-position.x, y: err-box.absolute-position.y, w: err-box.visible ? err-box.width : 0, h: err-box.height, r: err-box.border-radius },
@@ -768,72 +769,90 @@ export component PlayerPage inherits Rectangle {
             }
         }
     }
-    // The jump, at its edge: arrows and the seconds (YouTube's).
+    // The jump, at its edge, as YouTube's: «‹ − 5» on the left, «+ 5 ›»
+    // on the right, the seconds adding up while the key is pressed again.
     jump := Pop {
         tick: root.jump-tick;
-        x: root.flash < 0 ? 40px : parent.width - 40px - self.width;
+        x: root.flash < 0 ? (root.compact ? 16px : 48px) : parent.width - (root.compact ? 16px : 48px) - self.width;
         y: (parent.height - self.height) / 2;
-        width: 116px;
-        height: 84px;
-        border-radius: 42px;
-        background: #00000078;
-        VerticalLayout {
+        width: jump-row.preferred-width;
+        height: 40px;
+        jump-row := HorizontalLayout {
+            spacing: root.compact ? 10px : 20px;
             alignment: center;
-            spacing: 6px;
-            HorizontalLayout {
+            if root.flash < 0: VerticalLayout {
                 alignment: center;
-                Arrows { back: root.flash < 0; size: 16px; }
+                Chevron { left: true; size: root.compact ? 16px : 22px; }
             }
-            Text {
-                text: (root.flash < 0 ? "−" : "+") + root.flash-sum + " с";
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 700;
-                horizontal-alignment: center;
-            }
-        }
-    }
-    // The volume, in the middle: the level above its glyph.
-    vpop := Pop {
-        tick: root.vol-tick + root.vol-local;
-        hold: 900ms;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: 120px;
-        height: 104px;
-        border-radius: 24px;
-        background: #000000a0;
-        VerticalLayout {
-            alignment: center;
-            spacing: 8px;
-            Text {
-                text: root.muted ? "Без звука" : round(root.volume) + "%";
-                color: Theme.text;
-                font-size: 17px;
-                font-weight: 700;
-                horizontal-alignment: center;
-            }
-            HorizontalLayout {
-                alignment: center;
-                Glyph {
-                    name: root.muted || root.volume < 1 ? "muted" : "volume";
-                    size: 34px;
+            Rectangle {
+                width: jump-text.preferred-width;
+                // (A faint shadow: it reads on a light picture too.)
+                Text {
+                    x: 1px;
+                    y: 1px;
+                    text: jump-text.text;
+                    color: #00000099;
+                    font-size: jump-text.font-size;
+                    font-weight: 700;
+                }
+                jump-text := Text {
+                    text: (root.flash < 0 ? "− " : "+ ") + root.flash-sum;
+                    color: Theme.text;
+                    font-size: root.compact ? 18px : 24px;
+                    font-weight: 700;
                 }
             }
+            if root.flash > 0: VerticalLayout {
+                alignment: center;
+                Chevron { left: false; size: root.compact ? 16px : 22px; }
+            }
         }
     }
-    // Paused / playing again: its glyph in the middle a moment.
-    ppop := Pop {
-        tick: root.pause-tick;
+    // The volume, as YouTube's: its glyph in a circle in the middle, the
+    // level in a box at the top (none when muted).
+    vpop := Pop {
+        tick: root.vol-tick + root.vol-local;
+        grow: 1.33;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 84px;
-        height: 84px;
+        width: root.compact ? 56px : 78px;
+        height: self.width;
         border-radius: self.height / 2;
-        background: #00000090;
+        background: #00000099;
+        Glyph {
+            name: root.muted || root.volume < 1 ? "muted" : "volume";
+            size: root.compact ? 26px : 36px;
+        }
+    }
+    level-pop := Pop {
+        tick: root.vol-tick + root.vol-local;
+        visible: !root.muted;
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.1;
+        width: level-text.preferred-width + (root.compact ? 20px : 40px);
+        height: level-text.preferred-height + (root.compact ? 10px : 20px);
+        border-radius: 4px;
+        background: #00000099;
+        level-text := Text {
+            text: round(root.volume) + "%";
+            color: Theme.text;
+            font-size: root.compact ? 14px : 19px;
+        }
+    }
+    // Paused or playing again, as YouTube's: the new state's glyph in a
+    // circle in the middle.
+    ppop := Pop {
+        tick: root.pause-tick;
+        grow: 1.33;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.compact ? 56px : 78px;
+        height: self.width;
+        border-radius: self.height / 2;
+        background: #00000099;
         Glyph {
             name: root.paused ? "pause" : "play";
-            size: 30px;
+            size: root.compact ? 24px : 34px;
         }
     }
     // Everything else fades together.
@@ -938,10 +957,11 @@ export component PlayerPage inherits Rectangle {
                 }
             }
         }
-        // The middle: ⟲ ▶ ⟳ (aside while a mark is there; none on an error,
-        // nor over the note of picture in picture: pause is on the bar).
-        Rectangle {
-            visible: root.error == "" && !(root.elsewhere && !root.mac);
+        // The middle: ⟲ ▶ ⟳ in picture in picture only (it has no bar; the
+        // window has pause on its bar and on the picture, the jumps by the
+        // keys). Aside while a mark is there; none on an error.
+        mid := Rectangle {
+            visible: root.compact && root.error == "";
             opacity: vpop.on || ppop.on ? 0 : 1;
             animate opacity { duration: 150ms; }
         HorizontalLayout {
