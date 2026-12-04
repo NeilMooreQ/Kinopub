@@ -570,10 +570,10 @@ export component DetailPage inherits Rectangle {
             offset <=> page.content-y;
             // Picture in picture: the window is the video, nothing scrolls.
             room: root.pip ? 0 : page.content-height - page.height;
-            // The page's own background under everything but the head.
+            // The page's own background under everything but the head (the
+            // player's picture, native, stays in the head).
             Rectangle {
-                visible: !root.see-through;
-                y: root.head-height;
+                y: root.playing ? root.grow : root.head-height;
                 height: max(col.preferred-height, page.height) - self.y;
                 background: Theme.bg;
             }

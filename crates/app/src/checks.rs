@@ -39,7 +39,8 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         search::edited(app, q);
                     } else if let Some(px) = step.strip_prefix("scroll:").and_then(|n| n.parse::<f32>().ok()) {
                         // `scroll:<px>`: the page shown, that far down.
-                        if ui.get_screen() == 2 {
+                        // (The player is at the head of the title's page.)
+                        if ui.get_screen() == 2 || ui.get_screen() == 3 {
                             ui.set_detail_scroll(-px);
                         } else {
                             ui.set_home_scroll(-px);

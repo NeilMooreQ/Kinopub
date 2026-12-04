@@ -536,7 +536,10 @@ fn sync() {
 }
 
 /// The overlay over where the picture shows in the window (its shape:
-/// AVKit maps the layer's rect into its own window), or gone.
+/// AVKit maps the layer's rect into its own window; it draws its «plays in
+/// picture in picture» there meanwhile), or gone. The picture is the
+/// player's, at the head of the title's page: scrolled up with it, the
+/// overlay keeps to the part still in the window (none: it fades).
 fn cover(kit: &Kit, on: bool) {
     let Some(w) = crate::chrome::ns_window() else { return };
     if !on {
@@ -546,18 +549,57 @@ fn cover(kit: &Kit, on: bool) {
     }
     let Some(content) = w.contentView() else { return };
     let b = content.bounds();
+    let (bw, bh) = (b.size.width, b.size.height);
+    // How far the page has scrolled the player up (0 on its own screen).
+    let up = crate::with_app_ret(|app| app.ui.upgrade().filter(|ui| ui.get_screen() == 3).map(|ui| -f64::from(ui.get_detail_scroll()))).flatten().unwrap_or(0.).max(0.);
     let aspect = f64::from(VIDEO_W.load(Ordering::Relaxed)) / f64::from(VIDEO_H.load(Ordering::Relaxed).max(1));
-    let (vw, vh) = if b.size.width / b.size.height > aspect { (b.size.height * aspect, b.size.height) } else { (b.size.width, b.size.width / aspect) };
-    let inner = objc2_foundation::NSRect::new(
-        objc2_foundation::NSPoint::new(((b.size.width - vw) / 2.).round(), ((b.size.height - vh) / 2.).round()),
-        objc2_foundation::NSSize::new(vw.round(), vh.round()),
+    let (vw, vh) = if bw / bh > aspect { (bh * aspect, bh) } else { (bw, bw / aspect) };
+    // The picture's top and bottom from the window's top, whole; the
+    // overlay is the part inside the window, the picture in it at its full
+    // size (the layer's size is what PiP's window mirrors), the rest cut.
+    let (top, bottom) = ((bh - vh) / 2. - up, (bh + vh) / 2. - up);
+    let (seen_top, seen_bottom) = (top.max(0.), bottom.min(bh));
+    let shown = seen_bottom - seen_top >= 48.;
+    let (seen_top, seen_bottom) = if shown { (seen_top, seen_bottom) } else { (top, bottom) };
+    let y = if content.isFlipped() { seen_top } else { bh - seen_bottom };
+    let seen = objc2_foundation::NSRect::new(
+        objc2_foundation::NSPoint::new(((bw - vw) / 2.).round(), y.round()),
+        objc2_foundation::NSSize::new(vw.round(), (seen_bottom - seen_top).round()),
     );
-    let screen = w.convertRectToScreen(content.convertRect_toView(inner, None));
-    kit.overlay.setFrame_display(screen, true);
+    let screen = w.convertRectToScreen(content.convertRect_toView(seen, None));
+    if kit.overlay.frame() != screen {
+        kit.overlay.setFrame_display(screen, true);
+    }
+    // (The overlay's view runs up: the picture's bottom below its own.)
+    if let Some(pic) = kit.overlay.contentView().and_then(|c| c.subviews().firstObject()) {
+        let r = objc2_foundation::NSRect::new(
+            objc2_foundation::NSPoint::new(0., (seen_bottom - bottom).round()),
+            objc2_foundation::NSSize::new(vw.round(), vh.round()),
+        );
+        if pic.frame() != r {
+            pic.setFrame(r);
+        }
+    }
+    kit.overlay.setAlphaValue(if shown { 1. } else { 0. });
     if kit.overlay.parentWindow().is_none() {
         unsafe { w.addChildWindow_ordered(&kit.overlay, objc2_app_kit::NSWindowOrderingMode::Above) };
+        kit.overlay.orderFront(None);
     }
-    kit.overlay.orderFront(None);
+}
+
+/// Before each of the window's frames: while the video is in picture in
+/// picture, its place in the window follows the page's scroll.
+pub fn follow() {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    KIT.with(|k| {
+        if let Ok(k) = k.try_borrow()
+            && let Some(kit) = k.as_ref()
+        {
+            cover(kit, true);
+        }
+    });
 }
 
 // ---- AVKit ----
@@ -597,13 +639,20 @@ fn make() -> Option<Kit> {
     overlay.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
     overlay.setIgnoresMouseEvents(true);
     overlay.setHasShadow(false);
-    // Its view hosts the layer itself (sized with the window).
+    // A view hosts the layer itself (the picture's size), in one that cuts
+    // it to the window (the page scrolled it partly out).
     let host = objc2_app_kit::NSView::new(mtm);
     unsafe {
         let _: () = objc2::msg_send![&*host, setLayer: &*layer];
     }
     host.setWantsLayer(true);
-    overlay.setContentView(Some(&host));
+    let clip = objc2_app_kit::NSView::new(mtm);
+    clip.setWantsLayer(true);
+    if let Some(l) = clip.layer() {
+        l.setMasksToBounds(true);
+    }
+    clip.addSubview(&host);
+    overlay.setContentView(Some(&clip));
     let delegate: Retained<AnyObject> = unsafe { objc2::msg_send![delegate_class(), new] };
     let source: Retained<AnyObject> = unsafe {
         let a: objc2::rc::Allocated<AnyObject> = objc2::msg_send![source_class, alloc];

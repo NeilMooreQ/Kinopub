@@ -86,6 +86,14 @@ fn tick(app: &Rc<App>) {
     }
 }
 
+/// Before each of the window's frames: the picture keeps to the page's
+/// scroll (the timer's 50 ms would trail it).
+pub fn follow(app: &Rc<App>) {
+    if ON.get() {
+        layout(app);
+    }
+}
+
 /// PiP is over: the frames come here again (false: no stage now).
 pub fn take_over(app: &Rc<App>) -> bool {
     if !enabled() || !wanted(app) {
@@ -180,8 +188,18 @@ fn layout(app: &Rc<App>) {
         if st.root.frame() != f {
             st.root.setFrame(f);
         }
-        let b = NSRect::new(NSPoint::new(0., 0.), f.size);
-        let _: () = unsafe { objc2::msg_send![&*st.layer, setFrame: b] };
+        // The picture at the head of the title's page: scrolled up with it
+        // (the layer's y runs up).
+        let up = -f64::from(ui.get_detail_scroll()).min(0.);
+        let b = NSRect::new(NSPoint::new(0., up), f.size);
+        let now: NSRect = unsafe { objc2::msg_send![&*st.layer, frame] };
+        if now != b {
+            // (No implicit animation: it keeps to the page's frame.)
+            let _: () = unsafe { objc2::msg_send![objc2::class!(CATransaction), begin] };
+            let _: () = unsafe { objc2::msg_send![objc2::class!(CATransaction), setDisableActions: true] };
+            let _: () = unsafe { objc2::msg_send![&*st.layer, setFrame: b] };
+            let _: () = unsafe { objc2::msg_send![objc2::class!(CATransaction), commit] };
+        }
         let mut panes = st.panes.borrow_mut();
         while panes.len() < list.len() {
             let Some(pane) = glass() else { return };
