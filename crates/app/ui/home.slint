@@ -383,35 +383,16 @@ component HeroBanner inherits Rectangle {
             }
         }
         // ‹ › at the sides.
-        if root.heroes.length > 1: TouchArea {
-            x: 0;
-            y: 0;
-            width: 56px;
-            height: root.height;
-            mouse-cursor: pointer;
+        if root.heroes.length > 1: Arrow {
+            left: true;
+            x: 16px;
+            y: (root.height - self.height) / 2;
             clicked => { root.current = mod(root.current - 1 + root.heroes.length, root.heroes.length); }
-            Path {
-                width: 12px;
-                height: 22px;
-                commands: "M 11 1 L 1 11 L 11 21";
-                stroke: #ffffffc0;
-                stroke-width: 2px;
-            }
         }
-        if root.heroes.length > 1: TouchArea {
-            x: root.width - 56px;
-            y: 0;
-            width: 56px;
-            height: root.height;
-            mouse-cursor: pointer;
+        if root.heroes.length > 1: Arrow {
+            x: root.width - self.width - 16px;
+            y: (root.height - self.height) / 2;
             clicked => { root.current = mod(root.current + 1, root.heroes.length); }
-            Path {
-                width: 12px;
-                height: 22px;
-                commands: "M 1 1 L 11 11 L 1 21";
-                stroke: #ffffffc0;
-                stroke-width: 2px;
-            }
         }
         // Which title shows, centred under it.
         if root.heroes.length > 1: HorizontalLayout {
@@ -1023,13 +1004,12 @@ export component HomePage inherits Rectangle {
         background: @linear-gradient(180deg, #00000070 0%, #00000000 100%);
     }
     // The floating controls' places and states for the layer over the
-    // window (macOS): the tabs in one pane of glass, «Настройки» in its own.
+    // window (macOS): the tabs with their highlight, «Настройки» on glass.
     Timer {
         interval: 16ms;
         running: root.native-bar && root.visible;
         triggered => {
             Bar.home = [
-                { x: t0.absolute-position.x - 4px, y: t0.absolute-position.y - 4px, w: t5.absolute-position.x + t5.width - t0.absolute-position.x + 8px, h: t0.height + 8px, r: t0.height / 2 + 4px, a: 1, glass: true },
                 { x: t0.absolute-position.x, y: t0.absolute-position.y, w: t0.width, h: t0.height, r: t0.height / 2, a: 1, label: t0.label, on: t0.on, hover: t0.hover },
                 { x: t1.absolute-position.x, y: t1.absolute-position.y, w: t1.width, h: t1.height, r: t1.height / 2, a: 1, label: t1.label, on: t1.on, hover: t1.hover },
                 { x: t2.absolute-position.x, y: t2.absolute-position.y, w: t2.width, h: t2.height, r: t2.height / 2, a: 1, label: t2.label, on: t2.on, hover: t2.hover },
@@ -1058,9 +1038,8 @@ export component HomePage inherits Rectangle {
         }
         HorizontalLayout {
             padding-right: Theme.side;
-            spacing: root.native-bar ? 2px : 22px;
-            // (On glass the bar's pane starts 4px before the first tab.)
-            padding-left: max(Theme.side, root.lights-room + (root.native-bar ? 20px : 14px));
+            spacing: 22px;
+            padding-left: max(Theme.side, root.lights-room + 14px);
             t0 := TabChip {
                 label: "Главная";
                 on: root.tab == 0;

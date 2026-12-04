@@ -26,16 +26,13 @@ export component Floating inherits Window {
         height: c.h;
         border-radius: c.r;
         opacity: c.a;
-        // Labels show the tab by their colour only; an icon's button lights
-        // under the pointer.
-        background: c.icon != "" && c.hover ? #ffffff1e : #ffffff00;
+        background: c.on ? #ffffff38 : c.hover ? #ffffff1e : #ffffff00;
         animate background { duration: 150ms; }
         if c.label != "": Text {
             text: c.label;
-            color: c.on ? Theme.text : c.hover ? #d8d8de : Theme.muted;
-            animate color { duration: 150ms; }
+            color: c.on || c.hover ? Theme.text : Theme.muted;
             font-size: Theme.size-body;
-            font-weight: c.on ? 700 : 600;
+            font-weight: 600;
         }
         if c.icon != "": Path {
             width: 18px;
@@ -45,6 +42,7 @@ export component Floating inherits Window {
             commands: c.icon;
             stroke: Theme.text;
             stroke-width: c.weight > 0 ? c.weight * 1px : 1.6px;
+            stroke-line-cap: round;
         }
     }
 }

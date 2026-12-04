@@ -5,7 +5,7 @@
 // episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
 import { Bar, Chip } from "home.slint";
-import { Card, Pill, Arrow, Wheel, PosterCard, Scroller, ProgressLine, MuteButton } from "parts.slint";
+import { Card, Pill, Arrow, Chevron, Wheel, PosterCard, Scroller, ProgressLine, MuteButton } from "parts.slint";
 
 /// A title's page head.
 export struct Detail {
@@ -1126,13 +1126,9 @@ export component DetailPage inherits Rectangle {
         animate background { duration: 150ms; }
         drop-shadow-blur: root.native-bar ? 0 : 12px;
         drop-shadow-color: #00000080;
-        Path {
+        Chevron {
             visible: !root.native-bar;
-            width: 9px;
-            height: 16px;
-            commands: "M 8 1 L 1 8 L 8 15";
-            stroke: Theme.text;
-            stroke-width: 2.2px;
+            size: 18px;
         }
         ba := TouchArea {
             mouse-cursor: pointer;
@@ -1151,7 +1147,7 @@ export component DetailPage inherits Rectangle {
             let shown = !root.seasons-open && !root.save-open && root.detail.play-label != "";
             Bar.detail = [
                 { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, glass: true },
-                { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, icon: "M 14.5 4 L 8 12 L 14.5 20", weight: 2.2, hover: ba.has-hover },
+                { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, icon: "M 15 3.75 L 6.75 12 L 15 20.25", weight: 2.1, hover: ba.has-hover },
                 { x: root.row-chips[0].x, y: root.row-chips[0].y, w: shown ? root.row-chips[0].w : 0, h: root.row-chips[0].h, r: root.row-chips[0].r, a: 1, glass: true, symbol: root.row-chips[0].symbol, label: root.row-chips[0].label, prominent: root.row-chips[0].prominent, hover: root.row-chips[0].hover, scrolls: true },
                 { x: root.row-chips[1].x, y: root.row-chips[1].y, w: shown ? root.row-chips[1].w : 0, h: root.row-chips[1].h, r: root.row-chips[1].r, a: 1, glass: true, symbol: root.row-chips[1].symbol, label: root.row-chips[1].label, prominent: root.row-chips[1].prominent, hover: root.row-chips[1].hover, scrolls: true },
                 { x: root.row-chips[2].x, y: root.row-chips[2].y, w: shown ? root.row-chips[2].w : 0, h: root.row-chips[2].h, r: root.row-chips[2].r, a: 1, glass: true, symbol: root.row-chips[2].symbol, label: root.row-chips[2].label, prominent: root.row-chips[2].prominent, hover: root.row-chips[2].hover, scrolls: true },

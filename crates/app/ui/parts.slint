@@ -168,6 +168,24 @@ export component ProgressLine inherits Rectangle {
 }
 
 /// A round arrow to page a shelf.
+/// ‹ or ›: the app's one chevron (the shelves, the banner, «назад», the
+/// player's jumps), round ends, one weight for its size.
+export component Chevron inherits Path {
+    in property <bool> left: true;
+    in property <length> size: 16px;
+    in property <color> ink: Theme.text;
+    width: root.size;
+    height: root.size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    commands: root.left ? "M 10 2.5 L 4.5 8 L 10 13.5" : "M 6 2.5 L 11.5 8 L 6 13.5";
+    stroke: root.ink;
+    stroke-width: 1.9px * root.size / 16px;
+    stroke-line-cap: round;
+}
+
+/// A round ‹ / › button over pictures (the shelves, the banner): as the
+/// player's round buttons.
 export component Arrow inherits Rectangle {
     in property <bool> left;
     out property <bool> hovered: ta.has-hover;
@@ -175,15 +193,13 @@ export component Arrow inherits Rectangle {
     width: 40px;
     height: 40px;
     border-radius: self.height / 2;
-    background: ta.has-hover ? #ffffffe6 : #ffffffb8;
+    background: ta.pressed ? #ffffff50 : ta.has-hover ? #ffffff38 : #2a2a2cb8;
+    animate background { duration: 120ms; }
     drop-shadow-blur: 12px;
-    drop-shadow-color: #00000080;
-    Text {
-        text: root.left ? "‹" : "›";
-        color: Theme.on-primary;
-        font-size: 26px;
-        font-weight: 700;
-        y: (parent.height - self.height) / 2 - 2px;
+    drop-shadow-color: #00000060;
+    Chevron {
+        left: root.left;
+        size: 18px;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
