@@ -17,6 +17,8 @@ pub fn attach(ui: &AppWindow) {
             RenderingState::BeforeRendering => {
                 static FIRST: std::sync::Once = std::sync::Once::new();
                 FIRST.call_once(|| crate::timing("first frame"));
+                #[cfg(target_os = "macos")]
+                crate::floating::before_frame(app);
                 let Some(ui) = weak.upgrade() else { return };
                 let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
                 keep_and_clear(app, &ui);

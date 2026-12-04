@@ -169,6 +169,13 @@ fn layout(app: &Rc<App>) {
     STAGE.with(|s| {
         let s = s.borrow();
         let Some(st) = s.as_ref() else { return };
+        // (A new frame view, the window's style changed: in it again.)
+        if let Some(frame) = unsafe { content.superview() }
+            && unsafe { st.root.superview() }.is_none_or(|s| s != frame)
+        {
+            st.root.removeFromSuperview();
+            frame.addSubview_positioned_relativeTo(&st.root, NSWindowOrderingMode::Below, Some(&content));
+        }
         let f = content.frame();
         if st.root.frame() != f {
             st.root.setFrame(f);

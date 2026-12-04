@@ -4,13 +4,13 @@
 //! the line of the pages' top bar. Where they end and their middle's height
 //! go to the UI (`lights-right`, `lights-mid`): the tabs, «назад» and the
 //! player's controls line up with them. In the player they come and go with
-//! the controls. Full screen is the quick kind (no Space of its own).
+//! the controls. Full screen is the system's own (the green button's).
 //!
 //! Rects are in pixels with the top left of the main screen at (0, 0), y
 //! down, as on Windows: AppKit's points (y up from the main screen's bottom)
 //! times the window's scale.
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
-use objc2_app_kit::{NSApplication, NSScreen, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowButton, NSWindowToolbarStyle};
+use objc2_app_kit::{NSApplication, NSScreen, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowToolbarStyle};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use std::{
@@ -25,10 +25,6 @@ static FULL: AtomicBool = AtomicBool::new(false);
 thread_local! {
     static WINDOW: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
     static TOOLBAR: RefCell<Option<Retained<NSToolbar>>> = const { RefCell::new(None) };
-    /// The usual window's frame (points) before full screen.
-    static NORMAL: Cell<Option<NSRect>> = const { Cell::new(None) };
-    /// No buttons at all (full screen); hidden with the player's controls.
-    static BARE: Cell<bool> = const { Cell::new(false) };
     static LIGHTS: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -48,10 +44,6 @@ fn mtm() -> Option<MainThreadMarker> {
 
 pub(crate) fn ns_window() -> Option<Retained<NSWindow>> {
     WINDOW.with(|w| w.borrow().clone())
-}
-
-fn winit_window<T>(f: impl FnOnce(&winit::window::Window) -> T) -> Option<T> {
-    crate::with_app_ret(|app| app.ui.upgrade().and_then(|ui| slint::ComponentHandle::window(&ui).with_winit_window(f))).flatten()
 }
 
 /// Once the window exists (false until then).
@@ -89,6 +81,7 @@ pub fn install(window: &slint::Window) -> bool {
         match e {
             WindowEvent::Focused(yes) => crate::eco::active(*yes),
             WindowEvent::Occluded(hidden) => crate::eco::active(!*hidden),
+            WindowEvent::Resized(_) => sync_full(),
             WindowEvent::CursorEntered { .. } => pointer_in(true),
             WindowEvent::CursorLeft { .. } => pointer_in(false),
             // The mouse's side buttons: back and forward.
@@ -105,6 +98,10 @@ pub fn install(window: &slint::Window) -> bool {
 /// the window's left) and the height of their middle, logical px.
 fn measure() {
     let Some(w) = ns_window() else { return };
+    // (In full screen the buttons are elsewhere, over the screen's top.)
+    if is_full(&w) {
+        return;
+    }
     let Some(zoom) = w.standardWindowButton(NSWindowButton::ZoomButton) else { return };
     let Some(content) = w.contentView() else { return };
     let r = zoom.convertRect_toView(zoom.bounds(), None);
@@ -146,7 +143,7 @@ fn pointer_in(yes: bool) {
 /// controls gone).
 fn buttons() {
     let Some(w) = ns_window() else { return };
-    let hidden = BARE.get() || !LIGHTS.get();
+    let hidden = !LIGHTS.get();
     for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
         if let Some(b) = w.standardWindowButton(b) {
             b.setHidden(hidden);
@@ -162,11 +159,8 @@ pub fn lights(shown: bool) {
     }
 }
 
-/// No buttons (full screen), or back.
-pub fn set_bare(bare: bool) {
-    BARE.set(bare);
-    buttons();
-}
+/// No buttons: the system's full screen hides them by itself.
+pub fn set_bare(_bare: bool) {}
 
 /// The scale of the screen the window is on (1.0 for a plain screen, 2.0 Retina).
 pub fn window_scale() -> Option<f32> {
@@ -242,34 +236,49 @@ pub fn centre() {
     }
 }
 
-/// Full screen (or back): the quick kind, over the menu bar and the Dock,
-/// without the buttons and the toolbar. Off: `restore` puts the window back
-/// as it was.
-pub fn full_screen(on: bool, restore: bool) {
-    use winit::platform::macos::WindowExtMacOS;
-    if FULL.load(Ordering::Relaxed) == on {
-        return;
-    }
+/// Full screen (or back): the system's own, as the green button's (a Space
+/// of its own). The window keeps its frame view (the video's layer and the
+/// glass are in it). What it is now comes from the window (`sync_full`):
+/// the green button and Esc go there too.
+pub fn full_screen(on: bool, _restore: bool) {
     let Some(w) = ns_window() else { return };
-    FULL.store(on, Ordering::Relaxed);
-    if on {
-        NORMAL.set(Some(w.frame()));
-        w.setToolbar(None);
-        winit_window(|ww| ww.set_simple_fullscreen(true));
+    if is_full(&w) != on {
+        if on {
+            // (Else full screen keeps the toolbar's strip over the top.)
+            w.setToolbar(None);
+        }
+        w.toggleFullScreen(None);
+    }
+}
+
+fn is_full(w: &NSWindow) -> bool {
+    w.styleMask().contains(NSWindowStyleMask::FullScreen)
+}
+
+/// The window went into full screen or out (its size changed): the UI told.
+fn sync_full() {
+    let Some(w) = ns_window() else { return };
+    let full = is_full(&w);
+    if FULL.swap(full, Ordering::Relaxed) == full {
         return;
     }
-    winit_window(|ww| ww.set_simple_fullscreen(false));
-    // The see-through bar and the toolbar again (the quick full screen
-    // sets the old title bar back).
-    w.setTitlebarAppearsTransparent(true);
-    TOOLBAR.with(|t| w.setToolbar(t.borrow().as_deref()));
-    w.setToolbarStyle(NSWindowToolbarStyle::Unified);
-    if let Some(r) = NORMAL.take()
-        && restore
-    {
-        w.setFrame_display(r, true);
+    if full {
+        w.setToolbar(None);
+    } else {
+        // The see-through bar and the toolbar again: the buttons on the
+        // pages' line.
+        w.setTitlebarAppearsTransparent(true);
+        TOOLBAR.with(|t| w.setToolbar(t.borrow().as_deref()));
+        w.setToolbarStyle(NSWindowToolbarStyle::Unified);
     }
-    slint::Timer::single_shot(Duration::ZERO, measure);
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        crate::with_app(|app| {
+            if let Some(ui) = app.ui.upgrade() {
+                ui.set_player_fullscreen(full);
+            }
+        });
+        measure();
+    });
 }
 
 /// The page's bar pressed: the window follows the pointer.

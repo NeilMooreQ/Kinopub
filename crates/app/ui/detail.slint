@@ -4,7 +4,7 @@
 // you got, «+» — and the cast at the bottom right. Below: the season and its
 // episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
-import { Bar } from "home.slint";
+import { Bar, Chip } from "home.slint";
 import { Card, Pill, Arrow, Wheel, PosterCard, Scroller, ProgressLine, MuteButton } from "parts.slint";
 
 /// A title's page head.
@@ -326,11 +326,14 @@ component Chip inherits Rectangle {
 /// «▶ ━━━ 38 мин»: the play button with how far you got.
 component PlayButton inherits Rectangle {
     in property <string> label;
+    /// Drawn natively elsewhere (macOS glass): only its place and the pointer.
+    in property <bool> bare;
+    out property <bool> hover: ta.has-hover;
     callback clicked();
     height: 48px;
     width: max(180px, row.preferred-width + 48px);
     border-radius: self.height / 2;
-    background: ta.has-hover ? #ffffff : Theme.primary;
+    background: root.bare ? transparent : ta.has-hover ? #ffffff : Theme.primary;
     animate background { duration: 150ms; }
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     transform-scale: ta.pressed ? 0.97 : 1;
@@ -345,12 +348,12 @@ component PlayButton inherits Rectangle {
                 width: 13px;
                 height: 15px;
                 commands: "M 0 0 L 13 7.5 L 0 15 Z";
-                fill: Theme.on-primary;
+                fill: root.bare ? transparent : Theme.on-primary;
             }
         }
         Text {
             text: root.label;
-            color: Theme.on-primary;
+            color: root.bare ? transparent : Theme.on-primary;
             font-size: 15px;
             font-weight: 700;
             vertical-alignment: center;
@@ -518,6 +521,9 @@ export component DetailPage inherits Rectangle {
     /// over the window (`Bar.detail`).
     in property <bool> native-bar;
     callback drag();
+    /// The action row's buttons on glass (macOS), as it told them.
+    property <[Chip]> row-chips;
+    property <Chip> random-chip;
     property <bool> entered;
     property <bool> on: root.entered && !root.leaving;
     changed nav => { root.entered = false; }
@@ -585,12 +591,6 @@ export component DetailPage inherits Rectangle {
                         image-fit: cover;
                         opacity: root.trailer-shown ? 1 : 0;
                         animate opacity { duration: 600ms; }
-                    }
-                    if root.trailer-shown: MuteButton {
-                        x: parent.width - Theme.side - self.width;
-                        y: 46px;
-                        muted: root.trailer-muted;
-                        clicked => { root.trailer-mute(); }
                     }
                     Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 55%); }
                     // Last: the bottom is the page's own colour, whatever is above.
@@ -683,26 +683,49 @@ export component DetailPage inherits Rectangle {
                             spacing: 12px;
                             alignment: start;
                             padding-top: 8px;
-                            PlayButton {
+                            pbtn := PlayButton {
                                 label: root.detail.play-label;
+                                bare: root.native-bar;
                                 clicked => { root.play(); }
                             }
                             // A series: any episode of it, at once.
                             if root.detail.series: VerticalLayout {
                                 alignment: center;
-                                Pill {
+                                rnd := Pill {
                                     label: "Случайная серия";
+                                    bare: root.native-bar;
                                     clicked => { root.play-random(); }
+                                }
+                                Timer {
+                                    interval: 16ms;
+                                    running: root.native-bar && root.visible;
+                                    triggered => {
+                                        root.random-chip = { x: rnd.absolute-position.x, y: rnd.absolute-position.y - page.content-y, w: rnd.width, h: rnd.height, r: rnd.height / 2, a: 1, glass: true, symbol: "shuffle", label: rnd.label, hover: rnd.hover, scrolls: true };
+                                    }
                                 }
                             }
                             // In the bookmarks: «✓», else «+».
-                            Rectangle {
+                            sv := Rectangle {
                                 width: 48px;
                                 height: 48px;
                                 border-radius: self.height / 2;
-                                background: sa.has-hover ? Theme.glass-hover : Theme.glass;
+                                background: root.native-bar ? transparent : sa.has-hover ? Theme.glass-hover : Theme.glass;
                                 animate background { duration: 150ms; }
+                                // The row's places for the glass (macOS), on the page.
+                                Timer {
+                                    interval: 16ms;
+                                    running: root.native-bar && root.visible;
+                                    triggered => {
+                                        root.row-chips = [
+                                            { x: pbtn.absolute-position.x, y: pbtn.absolute-position.y - page.content-y, w: pbtn.width, h: pbtn.height, r: pbtn.height / 2, a: 1, glass: true, symbol: "play.fill", label: pbtn.label, prominent: true, hover: pbtn.hover, scrolls: true },
+                                            { x: sv.absolute-position.x, y: sv.absolute-position.y - page.content-y, w: sv.width, h: sv.height, r: sv.height / 2, a: 1, glass: true, symbol: root.detail.saved ? "checkmark" : "plus", hover: sa.has-hover, scrolls: true },
+                                            { x: mr.absolute-position.x, y: mr.absolute-position.y - page.content-y, w: mr.width, h: mr.height, r: mr.height / 2, a: 1, glass: true, symbol: "ellipsis", hover: ma2.has-hover, scrolls: true },
+                                            { x: dmb.absolute-position.x, y: dmb.absolute-position.y - page.content-y, w: dmb.visible ? dmb.width : 0, h: dmb.height, r: dmb.height / 2, a: 1, glass: true, symbol: root.trailer-muted ? "speaker.slash.fill" : "speaker.wave.2.fill", hover: dmb.hover, scrolls: true },
+                                        ];
+                                    }
+                                }
                                 Path {
+                                    visible: !root.native-bar;
                                     width: 16px;
                                     height: 16px;
                                     commands: root.detail.saved ? "M 1 8 L 6 13 L 15 3" : "M 8 1 L 8 15 M 1 8 L 15 8";
@@ -717,13 +740,14 @@ export component DetailPage inherits Rectangle {
                                 accessible-label: root.detail.saved ? "В моём списке" : "В мой список";
                             }
                             // More: download, watched marks.
-                            Rectangle {
+                            mr := Rectangle {
                                 width: 48px;
                                 height: 48px;
                                 border-radius: self.height / 2;
-                                background: ma2.has-hover ? Theme.glass-hover : Theme.glass;
+                                background: root.native-bar ? transparent : ma2.has-hover ? Theme.glass-hover : Theme.glass;
                                 animate background { duration: 150ms; }
                                 HorizontalLayout {
+                                    visible: !root.native-bar;
                                     alignment: center;
                                     spacing: 4px;
                                     for d in 3: VerticalLayout {
@@ -773,6 +797,18 @@ export component DetailPage inherits Rectangle {
                                 }
                                 accessible-role: button;
                                 accessible-label: "Ещё";
+                            }
+                            // The trailer's sound: the row's last round button
+                            // (as on the home page's banner).
+                            VerticalLayout {
+                                alignment: center;
+                                dmb := MuteButton {
+                                    visible: root.trailer-shown;
+                                    width: self.visible ? 36px : 0;
+                                    muted: root.trailer-muted;
+                                    bare: root.native-bar;
+                                    clicked => { root.trailer-mute(); }
+                                }
                             }
                         }
                         if root.note != "": Text {
@@ -1111,9 +1147,16 @@ export component DetailPage inherits Rectangle {
         interval: 16ms;
         running: root.native-bar && root.visible;
         triggered => {
+            // (The row's: under a list over the page, or before it is there, none.)
+            let shown = !root.seasons-open && !root.save-open && root.detail.play-label != "";
             Bar.detail = [
                 { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, glass: true },
                 { x: back-b.absolute-position.x, y: back-b.absolute-position.y, w: back-b.visible && !root.seasons-open && !root.save-open ? back-b.width : 0, h: back-b.height, r: back-b.height / 2, a: 1, icon: "M 14.5 4 L 8 12 L 14.5 20", weight: 2.2, hover: ba.has-hover },
+                { x: root.row-chips[0].x, y: root.row-chips[0].y, w: shown ? root.row-chips[0].w : 0, h: root.row-chips[0].h, r: root.row-chips[0].r, a: 1, glass: true, symbol: root.row-chips[0].symbol, label: root.row-chips[0].label, prominent: root.row-chips[0].prominent, hover: root.row-chips[0].hover, scrolls: true },
+                { x: root.row-chips[1].x, y: root.row-chips[1].y, w: shown ? root.row-chips[1].w : 0, h: root.row-chips[1].h, r: root.row-chips[1].r, a: 1, glass: true, symbol: root.row-chips[1].symbol, label: root.row-chips[1].label, prominent: root.row-chips[1].prominent, hover: root.row-chips[1].hover, scrolls: true },
+                { x: root.row-chips[2].x, y: root.row-chips[2].y, w: shown ? root.row-chips[2].w : 0, h: root.row-chips[2].h, r: root.row-chips[2].r, a: 1, glass: true, symbol: root.row-chips[2].symbol, label: root.row-chips[2].label, prominent: root.row-chips[2].prominent, hover: root.row-chips[2].hover, scrolls: true },
+                { x: root.row-chips[3].x, y: root.row-chips[3].y, w: shown ? root.row-chips[3].w : 0, h: root.row-chips[3].h, r: root.row-chips[3].r, a: 1, glass: true, symbol: root.row-chips[3].symbol, label: root.row-chips[3].label, prominent: root.row-chips[3].prominent, hover: root.row-chips[3].hover, scrolls: true },
+                { x: root.random-chip.x, y: root.random-chip.y, w: shown && root.detail.series ? root.random-chip.w : 0, h: root.random-chip.h, r: root.random-chip.r, a: 1, glass: true, symbol: root.random-chip.symbol, label: root.random-chip.label, hover: root.random-chip.hover, scrolls: true },
             ];
         }
     }

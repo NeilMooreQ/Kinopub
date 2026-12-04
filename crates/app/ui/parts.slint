@@ -74,13 +74,16 @@ export component Pill inherits Rectangle {
     in property <bool> primary;
     /// A play triangle before the label.
     in property <bool> play;
+    /// Drawn natively elsewhere (macOS glass): only its place and the pointer.
+    in property <bool> bare;
+    out property <bool> hover: ta.has-hover;
     callback clicked();
     height: 44px;
     min-width: t.preferred-width + 44px + (root.play ? 22px : 0px);
     border-radius: self.height / 2;
-    background: root.primary ? (ta.has-hover ? #ffffff : Theme.primary) : (ta.has-hover ? Theme.glass-hover : Theme.glass);
+    background: root.bare ? transparent : root.primary ? (ta.has-hover ? #ffffff : Theme.primary) : (ta.has-hover ? Theme.glass-hover : Theme.glass);
     animate background { duration: 150ms; }
-    if root.play: Path {
+    if root.play && !root.bare: Path {
         x: (parent.width - t.preferred-width - 22px) / 2;
         y: (parent.height - 14px) / 2;
         width: 12px;
@@ -91,7 +94,7 @@ export component Pill inherits Rectangle {
     t := Text {
         x: (parent.width - self.preferred-width + (root.play ? 22px : 0px)) / 2;
         text: root.label;
-        color: root.primary ? Theme.on-primary : Theme.text;
+        color: root.bare ? transparent : root.primary ? Theme.on-primary : Theme.text;
         font-size: Theme.size-body;
         font-weight: 600;
     }
@@ -106,12 +109,16 @@ export component Pill inherits Rectangle {
 /// A trailer's sound, on or off: a round button over the picture.
 export component MuteButton inherits Rectangle {
     in property <bool> muted;
+    /// Drawn natively elsewhere (macOS glass): only its place and the pointer.
+    in property <bool> bare;
+    out property <bool> hover: ta.has-hover;
     callback clicked();
     width: 36px;
     height: 36px;
     border-radius: self.height / 2;
-    background: ta.has-hover ? #ffffff40 : #00000070;
+    background: root.bare ? transparent : ta.has-hover ? #ffffff40 : #00000070;
     Path {
+        visible: !root.bare;
         width: 16px;
         height: 16px;
         viewbox-width: 16;

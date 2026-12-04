@@ -7,7 +7,11 @@
 //! window that lets the pointer through) draws the labels and the icons on
 //! the glass.
 //!
-//! Now: the home bar (the tabs, «Настройки»), a title's back button.
+//! The page's own buttons that scroll with it (the banner's «Смотреть», a
+//! title's row) have their faces native on their glass (SF Symbols, the
+//! system's text): the glass and its face move as one, put where the page
+//! is drawn just before each frame (`before_frame`), so they keep up with
+//! the scroll.
 use crate::{App, Chip, Floating};
 use objc2::{rc::Retained, runtime::AnyClass};
 use objc2_app_kit::{NSColor, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask};
@@ -19,7 +23,7 @@ struct Layer {
     ui: Floating,
     window: Retained<NSWindow>,
     /// The glass, in the app's window over its page; one per glass chip.
-    panes: Vec<Retained<NSView>>,
+    panes: Vec<Pane>,
     /// The chips the layer draws now.
     shown: Vec<Chip>,
 }
@@ -126,37 +130,139 @@ fn tick(app: &Rc<App>) {
             layer.ui.set_chips(Rc::new(VecModel::from(chips.clone())).into());
             layer.shown = chips.clone();
         }
-        glass(layer, &main, &chips);
+        glass(app, layer, &main, &chips);
     });
 }
 
+/// Just before the window draws a frame: the glass on the page's buttons
+/// where they are in it (the scroll as it is drawn, not a moment ago).
+pub fn before_frame(app: &Rc<App>) {
+    let Some(main) = crate::chrome::ns_window() else { return };
+    LAYER.with(|l| {
+        if let Ok(mut l) = l.try_borrow_mut()
+            && let Some(layer) = l.as_mut()
+        {
+            let chips = layer.shown.clone();
+            glass(app, layer, &main, &chips);
+        }
+    });
+}
+
+/// A glass pane: the pointer over it, or its face (a native symbol and
+/// label) when it is a button of its own.
+struct Pane {
+    view: Retained<NSView>,
+    /// What its face shows now (symbol, label, main action).
+    face: (String, String, bool),
+    /// Its tint now (main action, the pointer over it).
+    tint: (bool, bool),
+}
+
+/// The scroll of the page shown (the chips that scroll move with it).
+fn scroll(app: &Rc<App>) -> f64 {
+    let Some(ui) = app.ui.upgrade() else { return 0. };
+    f64::from(if ui.get_screen() == 2 { ui.get_detail_scroll() } else { ui.get_home_scroll() })
+}
+
+/// The bar's line: a page's button scrolled up to it goes (the bar's own
+/// glass is there).
+const UNDER_BAR: f64 = 58.;
+
 /// A pane of glass under each glass chip, over the page.
-fn glass(layer: &mut Layer, main: &NSWindow, chips: &[Chip]) {
+fn glass(app: &Rc<App>, layer: &mut Layer, main: &NSWindow, chips: &[Chip]) {
     let Some(content) = main.contentView() else { return };
     let Some(frame) = (unsafe { content.superview() }) else { return };
     let height = content.frame().size.height;
+    let scroll = scroll(app);
     let wanted: Vec<&Chip> = chips.iter().filter(|c| c.glass).collect();
     while layer.panes.len() < wanted.len() {
         let Some(class) = AnyClass::get(c"NSGlassEffectView") else { return };
-        let pane: Retained<NSView> = unsafe { objc2::msg_send![class, new] };
-        frame.addSubview_positioned_relativeTo(&pane, NSWindowOrderingMode::Above, Some(&content));
-        layer.panes.push(pane);
+        let view: Retained<NSView> = unsafe { objc2::msg_send![class, new] };
+        frame.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Above, Some(&content));
+        layer.panes.push(Pane { view, face: Default::default(), tint: (false, false) });
     }
-    for (i, pane) in layer.panes.iter().enumerate() {
+    for (i, pane) in layer.panes.iter_mut().enumerate() {
+        let view = &pane.view;
+        // (A new frame view, the window's style changed: in it again.)
+        if unsafe { view.superview() }.is_none_or(|s| s != frame) {
+            view.removeFromSuperview();
+            frame.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, Some(&content));
+        }
         let Some(c) = wanted.get(i).filter(|c| c.w > 0. && c.h > 0. && c.a > 0.01) else {
-            pane.setHidden(true);
+            view.setHidden(true);
             continue;
         };
+        let y = f64::from(c.y) + if c.scrolls { scroll } else { 0. };
+        if c.scrolls && y < UNDER_BAR {
+            view.setHidden(true);
+            continue;
+        }
         // (The page's y runs down, AppKit's up.)
-        let (x, y, w, h) = (c.x as f64, c.y as f64, c.w as f64, c.h as f64);
+        let (x, w, h) = (f64::from(c.x), f64::from(c.w), f64::from(c.h));
         let r = NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h));
-        if pane.frame() != r {
-            pane.setFrame(r);
-            let _: () = unsafe { objc2::msg_send![&**pane, setCornerRadius: c.r as f64] };
+        if view.frame() != r {
+            view.setFrame(r);
+            let _: () = unsafe { objc2::msg_send![&**view, setCornerRadius: f64::from(c.r)] };
         }
-        if (pane.alphaValue() - c.a as f64).abs() > 0.001 {
-            pane.setAlphaValue(c.a as f64);
+        if (view.alphaValue() - f64::from(c.a)).abs() > 0.001 {
+            view.setAlphaValue(f64::from(c.a));
         }
-        pane.setHidden(false);
+        let face = (c.symbol.to_string(), if c.symbol.is_empty() { String::new() } else { c.label.to_string() }, c.prominent);
+        if pane.face != face {
+            let _: () = unsafe { objc2::msg_send![&**view, setContentView: face_view(&face.0, &face.1, face.2).as_deref()] };
+            pane.face = face;
+        }
+        let tint = (c.prominent, c.hover);
+        if pane.tint != tint {
+            let a = match tint {
+                (true, true) => 0.34,
+                (true, false) => 0.22,
+                (false, true) => 0.14,
+                (false, false) => 0.,
+            };
+            let color = (a > 0.).then(|| NSColor::colorWithWhite_alpha(1., a));
+            let _: () = unsafe { objc2::msg_send![&**view, setTintColor: color.as_deref()] };
+            pane.tint = tint;
+        }
+        view.setHidden(false);
     }
+}
+
+/// A button's face on its glass: the symbol and the label, in the middle,
+/// white (none: nothing).
+fn face_view(symbol: &str, label: &str, prominent: bool) -> Option<Retained<NSView>> {
+    use objc2_app_kit::{NSFont, NSFontWeightBold, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation};
+    use objc2_foundation::NSString;
+    if symbol.is_empty() {
+        return None;
+    }
+    let mtm = objc2::MainThreadMarker::new()?;
+    let weight = unsafe { if prominent { NSFontWeightBold } else { NSFontWeightSemibold } };
+    let white = NSColor::whiteColor();
+    let mut parts: Vec<Retained<NSView>> = Vec::new();
+    let size = if label.is_empty() { 17. } else { 14. };
+    if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None) {
+        let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, weight);
+        let image = image.imageWithSymbolConfiguration(&config).unwrap_or(image);
+        let iv = NSImageView::imageViewWithImage(&image, mtm);
+        iv.setContentTintColor(Some(&white));
+        parts.push(Retained::into_super(Retained::into_super(iv)));
+    }
+    if !label.is_empty() {
+        let tf = NSTextField::labelWithString(&NSString::from_str(label), mtm);
+        tf.setFont(Some(&NSFont::systemFontOfSize_weight(15., weight)));
+        tf.setTextColor(Some(&white));
+        parts.push(Retained::into_super(Retained::into_super(tf)));
+    }
+    let refs: Vec<&NSView> = parts.iter().map(|p| &**p).collect();
+    let stack = NSStackView::stackViewWithViews(&objc2_foundation::NSArray::from_slice(&refs), mtm);
+    stack.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+    stack.setSpacing(9.);
+    stack.setAlignment(NSLayoutAttribute::CenterY);
+    stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let holder = NSView::new(mtm);
+    holder.addSubview(&stack);
+    stack.centerXAnchor().constraintEqualToAnchor(&holder.centerXAnchor()).setActive(true);
+    stack.centerYAnchor().constraintEqualToAnchor(&holder.centerYAnchor()).setActive(true);
+    Some(holder)
 }

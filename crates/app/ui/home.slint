@@ -17,6 +17,12 @@ export struct Chip {
     hover: bool,
     /// The icon's stroke, px (0: 1.6).
     weight: float,
+    /// A glass button with its face native (macOS): an SF Symbol, a label.
+    symbol: string,
+    /// The main action (a light glass).
+    prominent: bool,
+    /// `y` is on the page (it scrolls): the window's is `y` + the scroll.
+    scrolls: bool,
 }
 
 /// What the page floats over itself now (macOS).
@@ -174,6 +180,11 @@ component HeroBanner inherits Rectangle {
     /// macOS: the sound's button at the bottom right, on the «Смотреть» line
     /// (as the TV app's); on Windows under the window's buttons and «Настройки».
     in property <bool> mac;
+    /// macOS: the buttons on native glass (`placed` tells where).
+    in property <bool> bare;
+    /// The page's scroll (the buttons' places are told on the page).
+    in property <length> scroll;
+    callback placed([Chip]);
     callback open(int);
     callback play(int);
     callback mute();
@@ -204,7 +215,7 @@ component HeroBanner inherits Rectangle {
         }
         // The titles side by side, the current one in view: they slide
         // (the nearer way round), the picture and its words together.
-        for h[i] in root.heroes: Rectangle {
+        for h[i] in root.heroes: slide := Rectangle {
             property <int> d: i - root.current;
             property <int> off: self.d * 2 > root.heroes.length ? self.d - root.heroes.length : (self.d * 2 < -root.heroes.length ? self.d + root.heroes.length : self.d);
             x: self.off * root.width + root.pull;
@@ -230,6 +241,18 @@ component HeroBanner inherits Rectangle {
                 image-fit: cover;
                 opacity: root.trailer ? 1 : 0;
                 animate opacity { duration: 600ms; }
+            }
+            // The current title's buttons on glass (macOS): told where, on
+            // the page, without the slide's own move (the glass stays).
+            Timer {
+                interval: 16ms;
+                running: root.bare && i == root.current;
+                triggered => {
+                    root.placed([
+                        { x: pl.absolute-position.x - slide.x, y: pl.absolute-position.y - root.scroll, w: pl.width, h: pl.height, r: pl.height / 2, a: 1, glass: true, symbol: "play.fill", label: "Смотреть", prominent: true, hover: pl.hover, scrolls: true },
+                        { x: mb.absolute-position.x - slide.x, y: mb.absolute-position.y - root.scroll, w: mb.visible ? mb.width : 0, h: mb.height, r: mb.height / 2, a: 1, glass: true, symbol: root.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", hover: mb.hover, scrolls: true },
+                    ]);
+                }
             }
             // Shades: the text reads on the left, the page flows on at the bottom.
             Rectangle { background: @linear-gradient(90deg, #000000b0 0%, #00000050 30%, #00000000 55%); }
@@ -309,19 +332,33 @@ component HeroBanner inherits Rectangle {
                     spacing: 12px;
                     alignment: start;
                     padding-top: 6px;
-                    Pill {
+                    pl := Pill {
                         label: "Смотреть";
                         primary: true;
                         play: true;
+                        bare: root.bare;
                         clicked => { root.play(h.id); }
                     }
                     // Its place on kino.pub now.
-                    if h.rank > 0: Rectangle {
+                    if h.rank > 0: HorizontalLayout {
                         height: 44px;
-                        width: rk.preferred-width + 30px;
-                        border-radius: self.height / 2;
-                        background: Theme.glass;
-                        rk := Text {
+                        spacing: 6px;
+                        padding-left: 6px;
+                        // A cup: its bowl, the handles, the stem and the foot.
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                width: 22px;
+                                height: 22px;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                commands: "M 7 4 L 17 4 L 17 9 A 5 5 0 0 1 7 9 Z M 7 6 L 4 6 L 4 7.5 A 3 3 0 0 0 7.4 10.4 M 17 6 L 20 6 L 20 7.5 A 3 3 0 0 1 16.6 10.4 M 12 14 L 12 19 M 8 20 L 16 20";
+                                stroke: #f2c14e;
+                                stroke-width: 1.8px;
+                            }
+                        }
+                        Text {
+                            vertical-alignment: center;
                             text: "#" + h.rank;
                             color: Theme.text;
                             font-size: 16px;
@@ -329,6 +366,18 @@ component HeroBanner inherits Rectangle {
                         }
                         accessible-role: text;
                         accessible-label: "Место " + h.rank + " на kino.pub";
+                    }
+                    // The trailer's sound: the row's last round button (as
+                    // on a title's page).
+                    VerticalLayout {
+                        alignment: center;
+                        mb := MuteButton {
+                            visible: i == root.current && root.trailer;
+                            width: self.visible ? 36px : 0;
+                            muted: root.muted;
+                            bare: root.bare;
+                            clicked => { root.mute(); }
+                        }
                     }
                 }
             }
@@ -382,14 +431,6 @@ component HeroBanner inherits Rectangle {
                     clicked => { root.current = i; }
                 }
             }
-        }
-        // The trailer's sound, top right.
-        if root.trailer: MuteButton {
-            x: parent.width - Theme.side - self.width;
-            // (The line of «Смотреть»: 44 px tall, 60 px off the bottom.)
-            y: root.mac ? parent.height - 60px - 22px - self.height / 2 : 80px;
-            muted: root.muted;
-            clicked => { root.mute(); }
         }
         // Turns every 9 s; a trailer plays to its end first.
         Timer {
@@ -798,6 +839,8 @@ export component HomePage inherits Rectangle {
     /// macOS: the bar's tabs and «Настройки» float on native glass, drawn
     /// by a layer over the window (`Bar.chips`).
     in property <bool> native-bar;
+    /// The banner's buttons on glass (macOS), as it told them.
+    property <[Chip]> hero-chips;
     /// On screen (not kept under a title's page or the player).
     in property <bool> live: true;
     in property <[Hero]> heroes;
@@ -889,6 +932,9 @@ export component HomePage inherits Rectangle {
                 if root.heroes.length > 0: HeroBanner {
                     live: root.live && root.tab < 5;
                     mac: root.mac;
+                    bare: root.native-bar;
+                    scroll: page.content-y;
+                    placed(c) => { root.hero-chips = c; }
                     height: root.hero-height;
                     trailer: root.trailer-shown;
                     video: root.video;
@@ -992,6 +1038,8 @@ export component HomePage inherits Rectangle {
                 { x: t5.absolute-position.x, y: t5.absolute-position.y, w: t5.width, h: t5.height, r: t5.height / 2, a: 1, label: t5.label, on: t5.on, hover: t5.hover },
                 { x: gear.absolute-position.x, y: gear.absolute-position.y, w: gear.visible ? gear.width : 0, h: gear.height, r: gear.height / 2, a: gear.opacity, glass: true },
                 { x: gear.absolute-position.x, y: gear.absolute-position.y, w: gear.visible ? gear.width : 0, h: gear.height, r: gear.height / 2, a: gear.opacity, icon: "M 12 8.5 A 3.5 3.5 0 1 1 11.99 8.5 Z M 19.4 13 L 21.5 14.6 L 19.5 18.1 L 17 17.1 A 8 8 0 0 1 14.4 18.6 L 14 21.3 L 10 21.3 L 9.6 18.6 A 8 8 0 0 1 7 17.1 L 4.5 18.1 L 2.5 14.6 L 4.6 13 A 8 8 0 0 1 4.6 11 L 2.5 9.4 L 4.5 5.9 L 7 6.9 A 8 8 0 0 1 9.6 5.4 L 10 2.7 L 14 2.7 L 14.4 5.4 A 8 8 0 0 1 17 6.9 L 19.5 5.9 L 21.5 9.4 L 19.4 11 A 8 8 0 0 1 19.4 13 Z", hover: ga.has-hover },
+                { x: root.hero-chips[0].x, y: root.hero-chips[0].y, w: root.tab < 5 && root.heroes.length > 0 ? root.hero-chips[0].w : 0, h: root.hero-chips[0].h, r: root.hero-chips[0].r, a: 1, glass: true, symbol: root.hero-chips[0].symbol, label: root.hero-chips[0].label, prominent: true, hover: root.hero-chips[0].hover, scrolls: true },
+                { x: root.hero-chips[1].x, y: root.hero-chips[1].y, w: root.tab < 5 && root.heroes.length > 0 ? root.hero-chips[1].w : 0, h: root.hero-chips[1].h, r: root.hero-chips[1].r, a: 1, glass: true, symbol: root.hero-chips[1].symbol, hover: root.hero-chips[1].hover, scrolls: true },
             ];
         }
     }

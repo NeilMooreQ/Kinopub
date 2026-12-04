@@ -739,7 +739,8 @@ export component PlayerPage inherits Rectangle {
                     label: "Назад";
                     clicked => { root.close(); }
                 }
-                if !root.compact: PillButton {
+                // (macOS: the green button and a double click instead.)
+                if !root.compact && !root.mac: PillButton {
                     hovered => { root.idle = 0; }
                     glyph: root.fullscreen ? "window" : "full";
                     label: root.fullscreen ? "Окно" : "Во весь экран";
