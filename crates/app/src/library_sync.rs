@@ -92,16 +92,16 @@ fn run(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>, rx: &Receive
             // Only a first pass is worth a line: updates take a page or two.
             if (!lib.sync_state(kind).done || page < pages)
                 && done_pages % 5 == 1 {
-                    status(ui, format!("Библиотека загружается: {} тайтлов", fmt(lib.count())), true);
+                    status(ui, format!("Библиотека загружается: {} {}", fmt(lib.count()), titles(lib.count())), true);
                 }
         };
         // Through the household server: its catalog (read from kino.pub once
         // for everyone), not kino.pub page by page from here.
         let r = if client.via().is_some() { pull_catalog(client, lib, ui) } else { sync::sync_all(client, lib, &stop, &mut report) };
         match r {
-            Ok(()) => status(ui, format!("В библиотеке {} тайтлов", fmt(lib.count())), false),
+            Ok(()) => status(ui, format!("В библиотеке {} {}", fmt(lib.count()), titles(lib.count())), false),
             Err(Error::LoggedOut) => {}
-            Err(e) => status(ui, format!("В библиотеке {} тайтлов · не обновилась: {e}", fmt(count)), false),
+            Err(e) => status(ui, format!("В библиотеке {} {} · не обновилась: {e}", fmt(count), titles(count)), false),
         }
         // Until the next round, send what gets queued; through the
         // household server, the viewer's own every minute too.
@@ -277,6 +277,22 @@ fn flush(client: &Client, lib: &Library) {
 }
 
 /// 12400 → «12 400».
+/// The word that goes with `n` in Russian: `one` (1, 21), `few` (2–4,
+/// 22–24), `many` (the rest).
+pub fn plural<'a>(n: i64, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    let n = n.unsigned_abs();
+    match (n % 10, n % 100) {
+        (1, x) if x != 11 => one,
+        (2..=4, x) if !(12..=14).contains(&x) => few,
+        _ => many,
+    }
+}
+
+/// «тайтл», «тайтла» or «тайтлов», as goes with `n`.
+pub fn titles(n: i64) -> &'static str {
+    plural(n, "тайтл", "тайтла", "тайтлов")
+}
+
 pub fn fmt(n: i64) -> String {
     let s = n.to_string();
     let mut out = String::new();

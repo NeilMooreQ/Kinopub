@@ -166,6 +166,7 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_login_open, || login::open_link(&app));
     on!(app, on_player_toggle_pause, || player::toggle_pause(&app));
     on!(app, on_player_close, || player::close(&app));
+    on!(app, on_player_retry, || player::retry(&app));
     on!(app, on_player_next, || player::next(&app));
     on!(app, on_player_toggle_fullscreen, || player::toggle_fullscreen(&app));
     on!(app, on_pip_toggle, || pip::toggle(&app));

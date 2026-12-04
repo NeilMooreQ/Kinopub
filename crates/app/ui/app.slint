@@ -316,6 +316,7 @@ export component AppWindow inherits Window {
     callback player-seek(float);
     callback player-step(float);
     callback player-close();
+    callback player-retry();
     callback player-next();
     callback player-pick-audio(int);
     callback player-pick-sub(int);
@@ -599,6 +600,7 @@ export component AppWindow inherits Window {
                 seek(t) => { root.player-seek(t); keys.focus(); }
                 step(d) => { root.player-step(d); keys.focus(); }
                 close => { root.player-close(); }
+                retry => { root.player-retry(); }
                 next => { root.player-next(); }
                 pick-audio(i) => { root.player-pick-audio(i); }
                 pick-sub(i) => { root.player-pick-sub(i); }

@@ -152,7 +152,7 @@ pub fn before_frame(app: &Rc<App>) {
 /// label) when it is a button of its own.
 struct Pane {
     view: Retained<NSView>,
-    /// What its face shows now (symbol, label, main action).
+    /// What its face shows now (symbol, label, small).
     face: (String, String, bool),
     /// Its tint now (main action, the pointer over it).
     tint: (bool, bool),
@@ -207,19 +207,16 @@ fn glass(app: &Rc<App>, layer: &mut Layer, main: &NSWindow, chips: &[Chip]) {
         if (view.alphaValue() - f64::from(c.a)).abs() > 0.001 {
             view.setAlphaValue(f64::from(c.a));
         }
-        let face = (c.symbol.to_string(), if c.symbol.is_empty() { String::new() } else { c.label.to_string() }, c.prominent);
+        let face = (c.symbol.to_string(), if c.symbol.is_empty() { String::new() } else { c.label.to_string() }, c.h < 40.);
         if pane.face != face {
             let _: () = unsafe { objc2::msg_send![&**view, setContentView: face_view(&face.0, &face.1, face.2).as_deref()] };
             pane.face = face;
         }
-        let tint = (c.prominent, c.hover);
+        // (One glass for all the page's buttons, the main one too: the
+        // pointer over one lights it a little.)
+        let tint = (false, c.hover);
         if pane.tint != tint {
-            let a = match tint {
-                (true, true) => 0.34,
-                (true, false) => 0.22,
-                (false, true) => 0.14,
-                (false, false) => 0.,
-            };
+            let a = if c.hover { 0.14 } else { 0. };
             let color = (a > 0.).then(|| NSColor::colorWithWhite_alpha(1., a));
             let _: () = unsafe { objc2::msg_send![&**view, setTintColor: color.as_deref()] };
             pane.tint = tint;
@@ -229,18 +226,18 @@ fn glass(app: &Rc<App>, layer: &mut Layer, main: &NSWindow, chips: &[Chip]) {
 }
 
 /// A button's face on its glass: the symbol and the label, in the middle,
-/// white (none: nothing).
-fn face_view(symbol: &str, label: &str, prominent: bool) -> Option<Retained<NSView>> {
-    use objc2_app_kit::{NSFont, NSFontWeightBold, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation};
+/// white (none: nothing); `small` for a low one (32 px).
+fn face_view(symbol: &str, label: &str, small: bool) -> Option<Retained<NSView>> {
+    use objc2_app_kit::{NSFont, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation};
     use objc2_foundation::NSString;
     if symbol.is_empty() {
         return None;
     }
     let mtm = objc2::MainThreadMarker::new()?;
-    let weight = unsafe { if prominent { NSFontWeightBold } else { NSFontWeightSemibold } };
+    let weight = unsafe { NSFontWeightSemibold };
     let white = NSColor::whiteColor();
     let mut parts: Vec<Retained<NSView>> = Vec::new();
-    let size = if label.is_empty() { 17. } else { 14. };
+    let size = if label.is_empty() { 17. } else if small { 11. } else { 14. };
     if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None) {
         let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, weight);
         let image = image.imageWithSymbolConfiguration(&config).unwrap_or(image);
@@ -250,14 +247,14 @@ fn face_view(symbol: &str, label: &str, prominent: bool) -> Option<Retained<NSVi
     }
     if !label.is_empty() {
         let tf = NSTextField::labelWithString(&NSString::from_str(label), mtm);
-        tf.setFont(Some(&NSFont::systemFontOfSize_weight(15., weight)));
+        tf.setFont(Some(&NSFont::systemFontOfSize_weight(if small { 13. } else { 15. }, weight)));
         tf.setTextColor(Some(&white));
         parts.push(Retained::into_super(Retained::into_super(tf)));
     }
     let refs: Vec<&NSView> = parts.iter().map(|p| &**p).collect();
     let stack = NSStackView::stackViewWithViews(&objc2_foundation::NSArray::from_slice(&refs), mtm);
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    stack.setSpacing(9.);
+    stack.setSpacing(if small { 6. } else { 9. });
     stack.setAlignment(NSLayoutAttribute::CenterY);
     stack.setTranslatesAutoresizingMaskIntoConstraints(false);
     let holder = NSView::new(mtm);

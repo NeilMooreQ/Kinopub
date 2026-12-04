@@ -211,6 +211,54 @@ component Arrows inherits HorizontalLayout {
     }
 }
 
+/// The system's spinner: twelve spokes, the brightest going round.
+component Spinner inherits Rectangle {
+    in property <length> size: 40px;
+    width: root.size;
+    height: root.size;
+    property <float> step: mod(floor(animation-tick() / 83ms), 12);
+    for i in 12: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 40;
+        viewbox-height: 40;
+        commands: "M 20 3.5 L 20 11";
+        stroke: Theme.text;
+        stroke-width: root.size * 0.085;
+        stroke-line-cap: round;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: i * 30deg;
+        opacity: 1 - mod(root.step - i + 12, 12) / 12 * 0.85;
+    }
+}
+
+/// A text button in a capsule (the error's): white for the main one,
+/// glass for the other.
+component Capsule inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+    width: max(104px, t.preferred-width + 36px);
+    height: 36px;
+    border-radius: self.height / 2;
+    background: root.primary
+        ? (ta.pressed ? #d8d8de : ta.has-hover ? #ffffff : Theme.primary)
+        : (ta.pressed ? #ffffff4a : ta.has-hover ? #ffffff38 : #ffffff26);
+    animate background { duration: 120ms; }
+    t := Text {
+        text: root.text;
+        color: root.primary ? Theme.on-primary : Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.text;
+}
+
 /// A button in a pill: a glyph or a short text.
 component PillButton inherits Rectangle {
     in property <string> glyph;
@@ -334,6 +382,8 @@ export component PlayerPage inherits Rectangle {
     callback seek(float);
     callback step(float);
     callback close();
+    /// The error's «Повторить»: the same video again, from where it was.
+    callback retry();
     callback next();
     callback pick-audio(int);
     callback pick-sub(int);
@@ -421,11 +471,12 @@ export component PlayerPage inherits Rectangle {
                 { x: volume-box.absolute-position.x, y: volume-box.absolute-position.y, w: volume-box.visible ? volume-box.width : 0, h: volume-box.height, r: volume-box.height / 2 },
                 { x: br-box.absolute-position.x, y: br-box.absolute-position.y, w: br-box.visible ? br-box.width : 0, h: br-box.height, r: br-box.height / 2 },
                 { x: seek-box.absolute-position.x, y: seek-box.absolute-position.y, w: seek-box.visible ? seek-box.width : 0, h: seek-box.height, r: seek-box.height / 2 },
-                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: back-c.width, h: back-c.height, r: back-c.height / 2 },
-                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: play-c.visible ? play-c.width : 0, h: play-c.height, r: play-c.height / 2 },
-                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: fwd-c.width, h: fwd-c.height, r: fwd-c.height / 2 },
+                { x: back-c.absolute-position.x, y: back-c.absolute-position.y, w: root.error == "" ? back-c.width : 0, h: back-c.height, r: back-c.height / 2 },
+                { x: play-c.absolute-position.x, y: play-c.absolute-position.y, w: play-c.visible && root.error == "" ? play-c.width : 0, h: play-c.height, r: play-c.height / 2 },
+                { x: fwd-c.absolute-position.x, y: fwd-c.absolute-position.y, w: root.error == "" ? fwd-c.width : 0, h: fwd-c.height, r: fwd-c.height / 2 },
                 { x: next-box.absolute-position.x, y: next-box.absolute-position.y, w: next-box.visible ? next-box.width : 0, h: next-box.height, r: 16px },
                 { x: menu-box.absolute-position.x, y: menu-box.absolute-position.y, w: menu-box.visible ? menu-box.width : 0, h: menu-box.height, r: 16px },
+                { x: err-box.absolute-position.x, y: err-box.absolute-position.y, w: err-box.visible ? err-box.width : 0, h: err-box.height, r: err-box.border-radius },
             ];
         }
     }
@@ -612,35 +663,85 @@ export component PlayerPage inherits Rectangle {
             }
         }
     }
+    // Loading: the system's spinner (its twelve spokes, the light running
+    // round), alone over the picture.
     if root.buffering && root.error == "": Rectangle {
-        width: 56px;
-        height: 56px;
-        Rectangle {
-            border-radius: self.height / 2;
-            border-width: 4px;
-            border-color: #ffffff30;
-        }
-        Path {
-            width: 56px;
-            height: 56px;
-            viewbox-width: 56;
-            viewbox-height: 56;
-            commands: "M 28 2 A 26 26 0 0 1 54 28";
-            stroke: Theme.text;
-            stroke-width: 4px;
-            transform-origin: { x: self.width / 2, y: self.height / 2 };
-            transform-rotation: mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+        width: root.compact ? 44px : 72px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #00000066;
+        Spinner {
+            size: root.compact ? 26px : 38px;
         }
     }
-    if root.error != "": Text {
-        y: parent.height * 0.3;
-        width: parent.width - 80px;
-        x: 40px;
-        text: root.error;
-        color: Theme.text;
-        font-size: 17px;
-        horizontal-alignment: center;
-        wrap: word-wrap;
+    // Not playing: the picture dark, and on it why and what can be done
+    // (as AVKit's own card).
+    if root.error != "": Rectangle {
+        background: #000000b8;
+    }
+    err-box := Rectangle {
+        visible: root.error != "";
+        width: root.compact ? parent.width - 24px : min(400px, parent.width - 64px);
+        height: err-col.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: root.compact ? 16px : 24px;
+        background: root.glass ? transparent : #2c2c2ef2;
+        border-width: root.glass ? 0 : 1px;
+        border-color: Theme.hairline;
+        drop-shadow-blur: root.glass ? 0 : 30px;
+        drop-shadow-color: #00000080;
+        // (A click on it is not one on the picture: no pause.)
+        TouchArea { }
+        err-col := VerticalLayout {
+            padding: root.compact ? 14px : 28px;
+            padding-top: root.compact ? 14px : 30px;
+            spacing: 0;
+            HorizontalLayout {
+                alignment: center;
+                Path {
+                    width: root.compact ? 26px : 40px;
+                    height: self.width * 0.9;
+                    viewbox-width: 40;
+                    viewbox-height: 36;
+                    commands: "M 17.4 4.5 Q 20 0 22.6 4.5 L 37.4 30 Q 40 34.5 35 34.5 L 5 34.5 Q 0 34.5 2.6 30 Z M 20 12 L 20 22 M 20 27.6 L 20 27.8";
+                    stroke: Theme.text;
+                    stroke-width: root.compact ? 1.8px : 2.6px;
+                    stroke-line-cap: round;
+                }
+            }
+            Rectangle { height: root.compact ? 8px : 16px; }
+            Text {
+                text: "Не удалось воспроизвести";
+                color: Theme.text;
+                font-size: root.compact ? 13px : 19px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if !root.compact: Rectangle { height: 6px; }
+            if !root.compact: Text {
+                text: root.error;
+                color: Theme.muted;
+                font-size: 14px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if !root.compact: Rectangle { height: 22px; }
+            if !root.compact: HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                Capsule {
+                    text: "Закрыть";
+                    clicked => { root.close(); }
+                }
+                Capsule {
+                    text: "Повторить";
+                    primary: true;
+                    clicked => { root.retry(); }
+                }
+            }
+        }
     }
     // The jump, at its edge: arrows and the seconds (YouTube's).
     jump := Pop {
@@ -748,7 +849,7 @@ export component PlayerPage inherits Rectangle {
         }
         // Top right: the volume.
         volume-box := Rectangle {
-            visible: !root.compact;
+            visible: !root.compact && root.error == "";
             x: parent.width - self.width - 24px;
             y: root.mac ? root.bar-mid - self.height / 2 : 22px + root.top-room;
             width: 180px;
@@ -811,8 +912,9 @@ export component PlayerPage inherits Rectangle {
                 }
             }
         }
-        // The middle: ⟲ ▶ ⟳ (aside while a mark is there).
+        // The middle: ⟲ ▶ ⟳ (aside while a mark is there; none on an error).
         Rectangle {
+            visible: root.error == "";
             opacity: vpop.on || ppop.on ? 0 : 1;
             animate opacity { duration: 150ms; }
         HorizontalLayout {
@@ -856,7 +958,7 @@ export component PlayerPage inherits Rectangle {
             }
         }
         // Bottom left: what plays.
-        if !root.compact: VerticalLayout {
+        if !root.compact && root.error == "": VerticalLayout {
             x: 26px;
             y: parent.height - 72px - self.height - 14px;
             width: parent.width * 0.5;
@@ -898,7 +1000,7 @@ export component PlayerPage inherits Rectangle {
 
         // Bottom right: next, subtitles, voices, quality, the output, speed.
         br-box := Rectangle {
-            visible: !root.compact;
+            visible: !root.compact && root.error == "";
             x: parent.width - self.width - 24px;
             y: parent.height - 72px - self.height - 14px;
             width: br.preferred-width;
@@ -1026,7 +1128,7 @@ export component PlayerPage inherits Rectangle {
             }
         }
         seek-box := Rectangle {
-            visible: !root.compact;
+            visible: !root.compact && root.error == "";
             x: 24px;
             y: parent.height - self.height - 22px;
             width: parent.width - 48px;

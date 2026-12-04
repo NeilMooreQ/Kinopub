@@ -114,12 +114,13 @@ fn library_line(app: &Rc<App>) -> String {
     let pending = app.library.pending(1000).len();
     let total = app.library.meta(kinopub_core::sync::TOTAL).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
     let mut s = if total > n {
-        format!("{} из {} тайтлов на этом компьютере", crate::library_sync::fmt(n), crate::library_sync::fmt(total))
+        format!("{} из {} {} на этом компьютере", crate::library_sync::fmt(n), crate::library_sync::fmt(total), crate::library_sync::titles(total))
     } else {
-        format!("{} тайтлов на этом компьютере", crate::library_sync::fmt(n))
+        format!("{} {} на этом компьютере", crate::library_sync::fmt(n), crate::library_sync::titles(n))
     };
     if pending > 0 {
-        s += &format!(" · {pending} действий ждут отправки");
+        let words = crate::library_sync::plural(pending as i64, "действие ждёт", "действия ждут", "действий ждут");
+        s += &format!(" · {pending} {words} отправки");
     }
     s
 }

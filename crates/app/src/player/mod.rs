@@ -439,8 +439,19 @@ fn load(url: String) {
     });
 }
 
+/// The error's «Повторить»: the same video again, from where it stopped.
+pub fn retry(app: &Rc<App>) {
+    let now = app.player.now.borrow().clone();
+    let Some(now) = now else { return };
+    let at = app.ui.upgrade().map_or(0, |ui| ui.get_player_time() as i64);
+    play(app, &now.item, now.season, now.video.number, at);
+}
+
+/// Why the video doesn't play: the player's card says it (a sentence).
 fn show_error(ui: &AppWindow, e: &str) {
-    ui.set_player_error(format!("Не удалось включить видео: {e}").into());
+    let mut c = e.trim().chars();
+    let why: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
+    ui.set_player_error(why.into());
     ui.set_player_buffering(false);
     ui.set_screen(3);
 }

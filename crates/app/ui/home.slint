@@ -373,7 +373,9 @@ component HeroBanner inherits Rectangle {
                         alignment: center;
                         mb := MuteButton {
                             visible: i == root.current && root.trailer;
-                            width: self.visible ? 36px : 0;
+                            // (The row's size: «Смотреть»'s height.)
+                            width: self.visible ? 44px : 0;
+                            height: 44px;
                             muted: root.muted;
                             bare: root.bare;
                             clicked => { root.mute(); }
@@ -553,7 +555,7 @@ component SearchView inherits Rectangle {
         if root.query == "": Text {
             x: 50px;
             text: "Название, актёр или режиссёр";
-            color: Theme.faint;
+            color: Theme.placeholder;
             font-size: 17px;
             vertical-alignment: center;
             height: parent.height;
@@ -1128,16 +1130,13 @@ export component HomePage inherits Rectangle {
         }
     }
     // «Настройки»: under the window's buttons (on macOS, with nothing there,
-    // on the tabs' line); gone once the page scrolls.
+    // on the tabs' line); it stays as the page scrolls (a toolbar's button).
     gear := Rectangle {
         x: root.width - Theme.side - self.width + (root.mac ? 0 : 6px);
         y: root.mac ? root.bar-mid - 17px : 40px;
         width: 34px;
         height: 34px;
         border-radius: 17px;
-        opacity: root.tab >= 5 || page.content-y > -40px ? 1 : 0;
-        visible: self.opacity > 0.01;
-        animate opacity { duration: 200ms; }
         background: root.native-bar ? transparent : ga.has-hover ? Theme.glass-hover : #00000040;
         Path {
             visible: !root.native-bar;

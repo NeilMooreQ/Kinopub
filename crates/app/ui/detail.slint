@@ -539,6 +539,8 @@ export component DetailPage inherits Rectangle {
     /// The action row's buttons on glass (macOS), as it told them.
     property <[Chip]> row-chips;
     property <Chip> random-chip;
+    /// The season's «Отметить сезон просмотренным» (macOS glass).
+    property <Chip> season-chip;
     property <bool> entered;
     property <bool> on: root.entered && !root.leaving;
     changed nav => { root.entered = false; }
@@ -707,6 +709,7 @@ export component DetailPage inherits Rectangle {
                             if root.detail.series: VerticalLayout {
                                 alignment: center;
                                 rnd := Pill {
+                                    height: 48px;
                                     label: "Случайная серия";
                                     bare: root.native-bar;
                                     clicked => { root.play-random(); }
@@ -841,7 +844,9 @@ export component DetailPage inherits Rectangle {
                                 alignment: center;
                                 dmb := MuteButton {
                                     visible: root.trailer-shown;
-                                    width: self.visible ? 36px : 0;
+                                    // (The row's size: its round buttons'.)
+                                    width: self.visible ? 48px : 0;
+                                    height: 48px;
                                     muted: root.trailer-muted;
                                     bare: root.native-bar;
                                     clicked => { root.trailer-mute(); }
@@ -907,7 +912,9 @@ export component DetailPage inherits Rectangle {
                 if root.detail.series && root.seasons.length > 0: VerticalLayout {
                     spacing: 14px;
                     HorizontalLayout {
-                        padding-left: Theme.side;
+                        // (The title's text on the page's line: its hover
+                        // box reaches out past it.)
+                        padding-left: Theme.side - 6px;
                         alignment: start;
                         spacing: 12px;
                         Rectangle {
@@ -946,17 +953,26 @@ export component DetailPage inherits Rectangle {
                             accessible-role: button;
                             accessible-label: "Сезон";
                         }
-                        // The whole season watched, or not.
+                        // The whole season watched, or not: the row's glass
+                        // (a smaller one).
                         if root.episodes.length > 0: VerticalLayout {
                             alignment: center;
-                            Rectangle {
-                                height: 30px;
-                                width: swr.preferred-width + 24px;
+                            swb := Rectangle {
+                                height: 32px;
+                                width: swr.preferred-width + 28px;
                                 border-radius: self.height / 2;
-                                background: swa.has-hover ? Theme.glass-hover : Theme.glass;
+                                background: root.native-bar ? transparent : swa.has-hover ? Theme.glass-hover : Theme.glass;
                                 animate background { duration: 150ms; }
+                                Timer {
+                                    interval: 16ms;
+                                    running: root.native-bar && root.visible;
+                                    triggered => {
+                                        root.season-chip = { x: swb.absolute-position.x, y: swb.absolute-position.y - page.content-y, w: swb.width, h: swb.height, r: swb.height / 2, a: 1, glass: true, symbol: root.season-watched ? "xmark" : "checkmark", label: swt.text, hover: swa.has-hover, scrolls: true };
+                                    }
+                                }
                                 swr := HorizontalLayout {
-                                    x: 12px;
+                                    visible: !root.native-bar;
+                                    x: 14px;
                                     width: self.preferred-width;
                                     spacing: 7px;
                                     VerticalLayout {
@@ -968,14 +984,14 @@ export component DetailPage inherits Rectangle {
                                             viewbox-height: 12;
                                             commands: root.season-watched ? "M 2 2 L 10 10 M 10 2 L 2 10" : "M 1.5 6.5 L 4.8 9.5 L 10.5 2.5";
                                             stroke: Theme.text;
-                                            stroke-width: 1.7px;
+                                            stroke-width: 1.8px;
                                             stroke-line-cap: round;
                                         }
                                     }
-                                    Text {
+                                    swt := Text {
                                         text: root.season-watched ? "Снять отметки с сезона" : "Отметить сезон просмотренным";
                                         color: Theme.text;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         font-weight: 600;
                                         vertical-alignment: center;
                                     }
@@ -985,7 +1001,7 @@ export component DetailPage inherits Rectangle {
                                     clicked => { root.mark-season(root.episodes[0].season, !root.season-watched); }
                                 }
                                 accessible-role: button;
-                                accessible-label: root.season-watched ? "Снять отметки с сезона" : "Отметить сезон просмотренным";
+                                accessible-label: swt.text;
                             }
                         }
                     }
@@ -1121,13 +1137,14 @@ export component DetailPage inherits Rectangle {
         }
     }
     // Back, over everything.
-    // The page sinks into its own colour under the bar once scrolled; at
-    // the top of a picture only a light shade (the bar reads on it).
+    // The page sinks into its own colour under the bar once scrolled (as
+    // the home page's); at the top of a picture only a light shade (the bar
+    // reads on it).
     Rectangle {
         visible: !root.see-through;
         y: 0;
         height: 116px;
-        opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 1 : 0;
+        opacity: page.content-y < (root.playing ? -(root.grow - 80px) : -40px) ? 1 : 0;
         animate opacity { duration: 220ms; }
         background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, Theme.bg-clear 100%);
     }
@@ -1135,7 +1152,7 @@ export component DetailPage inherits Rectangle {
         visible: !root.see-through;
         y: 0;
         height: 110px;
-        opacity: page.content-y < -((root.playing ? root.grow : root.head-height) - 80px) ? 0 : 1;
+        opacity: page.content-y < (root.playing ? -(root.grow - 80px) : -40px) ? 0 : 1;
         animate opacity { duration: 220ms; }
         background: @linear-gradient(180deg, #00000070 0%, #00000000 100%);
     }
@@ -1197,6 +1214,7 @@ export component DetailPage inherits Rectangle {
                 { x: root.row-chips[2].x, y: root.row-chips[2].y, w: shown ? root.row-chips[2].w : 0, h: root.row-chips[2].h, r: root.row-chips[2].r, a: 1, glass: true, symbol: root.row-chips[2].symbol, label: root.row-chips[2].label, prominent: root.row-chips[2].prominent, hover: root.row-chips[2].hover, scrolls: true },
                 { x: root.row-chips[3].x, y: root.row-chips[3].y, w: shown ? root.row-chips[3].w : 0, h: root.row-chips[3].h, r: root.row-chips[3].r, a: 1, glass: true, symbol: root.row-chips[3].symbol, label: root.row-chips[3].label, prominent: root.row-chips[3].prominent, hover: root.row-chips[3].hover, scrolls: true },
                 { x: root.random-chip.x, y: root.random-chip.y, w: shown && root.detail.series ? root.random-chip.w : 0, h: root.random-chip.h, r: root.random-chip.r, a: 1, glass: true, symbol: root.random-chip.symbol, label: root.random-chip.label, hover: root.random-chip.hover, scrolls: true },
+                { x: root.season-chip.x, y: root.season-chip.y, w: shown && root.detail.series && root.episodes.length > 0 ? root.season-chip.w : 0, h: root.season-chip.h, r: root.season-chip.r, a: 1, glass: true, symbol: root.season-chip.symbol, label: root.season-chip.label, hover: root.season-chip.hover, scrolls: true },
             ];
         }
     }
