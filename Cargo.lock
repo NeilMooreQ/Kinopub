@@ -2227,7 +2227,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kinopub"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "block2 0.6.2",
  "image",
@@ -2247,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "kinopub-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "kinopub-setup"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "kinopub-core",
  "slint",
@@ -2268,7 +2268,7 @@ dependencies = [
 
 [[package]]
 name = "kp"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "kinopub-core",
  "serde_json",
