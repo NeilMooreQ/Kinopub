@@ -40,4 +40,4 @@ Remove-Item $msgFile -ErrorAction SilentlyContinue
 git push origin HEAD
 git push origin "v$Version"
 if ($LASTEXITCODE) { throw "push failed" }
-Write-Host "Tagged v$Version: the release is built and published by GitHub Actions"
+Write-Host "Tagged v${Version}: the release is built and published by GitHub Actions"
