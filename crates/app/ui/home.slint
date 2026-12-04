@@ -1,6 +1,6 @@
 import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton, Spinner } from "parts.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton, Spinner, Menus } from "parts.slint";
 
 /// A floating control drawn over native glass (macOS): the page keeps it
 /// (its place, the pointer, clicks) but draws nothing; a layer of its own
@@ -534,11 +534,12 @@ component SearchView inherits Rectangle {
         x: Theme.side;
         y: 84px;
         width: min(720px, parent.width - 2 * Theme.side);
-        height: 52px;
-        border-radius: 14px;
+        // A capsule, as the system's search fields; the accent's ring in focus.
+        height: 44px;
+        border-radius: self.height / 2;
         background: field.has-focus ? Theme.surface-hover : Theme.surface;
-        border-width: 1px;
-        border-color: field.has-focus ? #ffffff40 : Theme.hairline;
+        border-width: field.has-focus ? 3px : 1px;
+        border-color: field.has-focus ? #0a84ff99 : Theme.hairline;
         animate background, border-color { duration: 150ms; }
         // A magnifier.
         Path {
@@ -610,8 +611,16 @@ component SearchView inherits Rectangle {
             on: root.genre != 0;
             open: root.menu == 1;
             clicked => {
-                root.menu-x = self.x;
-                root.menu = root.menu == 1 ? 0 : 1;
+                if Menus.native {
+                    let j = Menus.drop(root.genres, root.genre, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    if j >= 0 && j != root.genre {
+                        root.genre = j;
+                        root.filter();
+                    }
+                } else {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 1 ? 0 : 1;
+                }
             }
         }
         c2 := FilterChip {
@@ -619,8 +628,16 @@ component SearchView inherits Rectangle {
             on: root.country != 0;
             open: root.menu == 2;
             clicked => {
-                root.menu-x = self.x;
-                root.menu = root.menu == 2 ? 0 : 2;
+                if Menus.native {
+                    let j = Menus.drop(root.countries, root.country, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    if j >= 0 && j != root.country {
+                        root.country = j;
+                        root.filter();
+                    }
+                } else {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 2 ? 0 : 2;
+                }
             }
         }
         c3 := FilterChip {
@@ -628,8 +645,16 @@ component SearchView inherits Rectangle {
             on: root.years != 0;
             open: root.menu == 3;
             clicked => {
-                root.menu-x = self.x;
-                root.menu = root.menu == 3 ? 0 : 3;
+                if Menus.native {
+                    let j = Menus.drop(root.years-list, root.years, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    if j >= 0 && j != root.years {
+                        root.years = j;
+                        root.filter();
+                    }
+                } else {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 3 ? 0 : 3;
+                }
             }
         }
         c4 := FilterChip {
@@ -637,8 +662,16 @@ component SearchView inherits Rectangle {
             on: root.rating != 0;
             open: root.menu == 4;
             clicked => {
-                root.menu-x = self.x;
-                root.menu = root.menu == 4 ? 0 : 4;
+                if Menus.native {
+                    let j = Menus.drop(root.rating-list, root.rating, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    if j >= 0 && j != root.rating {
+                        root.rating = j;
+                        root.filter();
+                    }
+                } else {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 4 ? 0 : 4;
+                }
             }
         }
         c5 := FilterChip {
@@ -646,8 +679,16 @@ component SearchView inherits Rectangle {
             on: root.sort != 0;
             open: root.menu == 5;
             clicked => {
-                root.menu-x = self.x;
-                root.menu = root.menu == 5 ? 0 : 5;
+                if Menus.native {
+                    let j = Menus.drop(root.sort-list, root.sort, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    if j >= 0 && j != root.sort {
+                        root.sort = j;
+                        root.filter();
+                    }
+                } else {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 5 ? 0 : 5;
+                }
             }
         }
         if root.any: KindPill {
@@ -992,14 +1033,14 @@ export component HomePage inherits Rectangle {
     Rectangle {
         y: 0;
         height: 116px;
-        opacity: !root.native-bar && (root.tab >= 5 || page.content-y < -40px) ? 1 : 0;
+        opacity: (root.tab >= 5 || page.content-y < -40px) ? 1 : 0;
         animate opacity { duration: 220ms; }
         background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg 52%, Theme.bg-clear 100%);
     }
     Rectangle {
         y: 0;
         height: 110px;
-        opacity: root.native-bar || !(root.tab >= 5 || page.content-y < -40px) ? 1 : 0;
+        opacity: (root.tab >= 5 || page.content-y < -40px) ? 0 : 1;
         animate opacity { duration: 220ms; }
         background: @linear-gradient(180deg, #00000070 0%, #00000000 100%);
     }

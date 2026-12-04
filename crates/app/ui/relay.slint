@@ -12,9 +12,12 @@ component Field inherits Rectangle {
     in property <bool> secret;
     callback accepted();
     width: 260px;
-    height: 32px;
-    border-radius: 8px;
-    background: Theme.surface-hover;
+    height: 26px;
+    border-radius: 7px;
+    background: #ffffff14;
+    // The focus ring, as the system's fields.
+    border-width: input.has-focus ? 3px : 1px;
+    border-color: input.has-focus ? #0a84ff99 : Theme.hairline;
     if root.text == "": Text {
         x: 10px;
         height: parent.height;
@@ -69,6 +72,8 @@ export component RelaySheet inherits Rectangle {
         y: round((root.height - self.height) / 2 / 1px) * 1px;
         border-radius: 20px;
         background: Theme.bg;
+        border-width: 1px;
+        border-color: #ffffff1f;
         drop-shadow-blur: 40px;
         drop-shadow-color: #000000c0;
         clip: true;
@@ -90,11 +95,13 @@ export component RelaySheet inherits Rectangle {
                     horizontal-stretch: 1;
                 }
                 Pill {
+                    small: true;
                     label: "Отмена";
                     horizontal-stretch: 0;
                     clicked => { root.cancel(); }
                 }
                 Pill {
+                    small: true;
                     label: "Готово";
                     primary: true;
                     horizontal-stretch: 0;
@@ -102,7 +109,7 @@ export component RelaySheet inherits Rectangle {
                 }
             }
             Group {
-                title: "ПОДКЛЮЧЕНИЕ";
+                title: "Подключение";
                 Row {
                     title: "Через мой сервер";
                     sub: "Списки и поиск идут через домашний сервер с его входом в kino.pub. Видео по-прежнему приходит напрямую.";
@@ -132,6 +139,7 @@ export component RelaySheet inherits Rectangle {
             HorizontalLayout {
                 spacing: 14px;
                 Pill {
+                    small: true;
                     label: "Проверить";
                     horizontal-stretch: 0;
                     clicked => { root.check(root.nick, root.key); }

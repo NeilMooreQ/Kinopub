@@ -8,20 +8,22 @@ import { Pill } from "parts.slint";
 export component Toggle inherits Rectangle {
     in-out property <bool> on;
     callback toggled(bool);
-    width: 46px;
-    height: 28px;
+    // The Mac's switch: the accent when on, a faint track when off.
+    width: 40px;
+    height: 24px;
     border-radius: self.height / 2;
-    background: root.on ? #34c759 : #48484a;
+    background: root.on ? Theme.accent : Theme.track;
     animate background { duration: 150ms; }
     Rectangle {
         x: root.on ? parent.width - self.width - 2px : 2px;
         animate x { duration: 150ms; easing: ease-out; }
-        width: 24px;
-        height: 24px;
-        border-radius: 12px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
         background: #ffffff;
-        drop-shadow-blur: 4px;
-        drop-shadow-color: #00000060;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000050;
     }
     TouchArea {
         mouse-cursor: pointer;
@@ -39,7 +41,7 @@ export component Row inherits Rectangle {
     in property <string> title;
     in property <string> sub;
     in property <bool> last;
-    height: max(56px, texts.preferred-height + 22px);
+    height: max(48px, texts.preferred-height + 20px);
     texts := VerticalLayout {
         x: 16px;
         y: (root.height - self.height) / 2;
@@ -49,13 +51,13 @@ export component Row inherits Rectangle {
         Text {
             text: root.title;
             color: Theme.text;
-            font-size: 14px;
-            font-weight: 600;
+            font-size: 13px;
+            font-weight: 500;
         }
         if root.sub != "": Text {
             text: root.sub;
             color: Theme.muted;
-            font-size: 12px;
+            font-size: 11px;
             wrap: word-wrap;
         }
     }
@@ -82,15 +84,19 @@ export component Row inherits Rectangle {
 export component Group inherits VerticalLayout {
     in property <string> title;
     spacing: 8px;
+    // (As the system's settings: the group's name in bold, not in capitals.)
     Text {
+        x: 4px;
         text: root.title;
-        color: Theme.muted;
-        font-size: 12px;
+        color: Theme.text;
+        font-size: 13px;
         font-weight: 700;
     }
     Rectangle {
-        border-radius: 14px;
-        background: Theme.surface;
+        border-radius: 12px;
+        background: #ffffff0d;
+        border-width: 1px;
+        border-color: Theme.hairline;
         clip: true;
         VerticalLayout {
             @children
@@ -128,6 +134,8 @@ export component SettingsSheet inherits Rectangle {
         y: round((root.height - self.height) / 2 / 1px) * 1px;
         border-radius: 20px;
         background: Theme.bg;
+        border-width: 1px;
+        border-color: #ffffff1f;
         drop-shadow-blur: 40px;
         drop-shadow-color: #000000c0;
         clip: true;
@@ -152,12 +160,13 @@ export component SettingsSheet inherits Rectangle {
                     Pill {
                         label: "Готово";
                         primary: true;
+                        small: true;
                         horizontal-stretch: 0;
                         clicked => { root.close(); }
                     }
                 }
                 Group {
-                    title: "КОНФИДЕНЦИАЛЬНОСТЬ";
+                    title: "Конфиденциальность";
                     Row {
                         title: "Анонимный режим";
                         sub: "Kino.pub не узнаёт, что вы смотрите: место остановки, просмотренное и закладки хранятся только на этом компьютере. К kino.pub приложение обращается лишь за списками и видео.";
@@ -177,7 +186,7 @@ export component SettingsSheet inherits Rectangle {
                     }
                 }
                 Group {
-                    title: "ВОСПРОИЗВЕДЕНИЕ";
+                    title: "Воспроизведение";
                     Row {
                         title: "Трейлеры";
                         sub: "Без звука за баннером на главной и на странице фильма.";
@@ -206,12 +215,12 @@ export component SettingsSheet inherits Rectangle {
                             Rectangle {
                                 height: 4px;
                                 border-radius: 2px;
-                                background: #ffffff30;
+                                background: Theme.track;
                                 Rectangle {
                                     x: 0;
                                     width: parent.width * clamp(slider.at, 0, 1);
                                     border-radius: 2px;
-                                    background: Theme.text;
+                                    background: Theme.accent;
                                 }
                             }
                             Rectangle {
@@ -220,6 +229,9 @@ export component SettingsSheet inherits Rectangle {
                                 height: 20px;
                                 border-radius: 10px;
                                 background: #ffffff;
+                                drop-shadow-blur: 3px;
+                                drop-shadow-offset-y: 1px;
+                                drop-shadow-color: #00000050;
                             }
                             gb := TouchArea {
                                 mouse-cursor: pointer;
@@ -245,9 +257,12 @@ export component SettingsSheet inherits Rectangle {
                         last: true;
                         Rectangle {
                             width: 260px;
-                            height: 32px;
-                            border-radius: 8px;
-                            background: Theme.surface-hover;
+                            height: 26px;
+                            border-radius: 7px;
+                            background: #ffffff14;
+                            // The focus ring, as the system's fields.
+                            border-width: dir.has-focus ? 3px : 1px;
+                            border-color: dir.has-focus ? #0a84ff99 : Theme.hairline;
                             dir-keys := EditKeys {
                                 width: parent.width;
                                 height: parent.height;
@@ -275,11 +290,12 @@ export component SettingsSheet inherits Rectangle {
                     }
                 }
                 Group {
-                    title: "БИБЛИОТЕКА";
+                    title: "Библиотека";
                     Row {
                         title: "Каталог";
                         sub: root.library;
                         Pill {
+                            small: true;
                             label: "Обновить";
                             clicked => { root.sync(); }
                         }
@@ -289,17 +305,19 @@ export component SettingsSheet inherits Rectangle {
                         sub: "Ответы kino.pub, постеры и предзагрузка. Библиотека, прогресс и закладки останутся.";
                         last: true;
                         Pill {
+                            small: true;
                             label: "Очистить";
                             clicked => { root.clear(); }
                         }
                     }
                 }
                 Group {
-                    title: "АККАУНТ";
+                    title: "Аккаунт";
                     Row {
                         title: root.user == "" ? "Kino.pub" : root.user;
                         sub: "Вход на этом компьютере";
                         Pill {
+                            small: true;
                             label: "Выйти";
                             clicked => { root.logout(); }
                         }

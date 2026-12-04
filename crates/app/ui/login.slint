@@ -34,14 +34,16 @@ export component LoginPage inherits Rectangle {
             }
             Text {
                 text: root.url;
-                color: la.has-hover ? #ffffff : Theme.text;
+                // A link, as the system's: the accent, underlined under the pointer.
+                color: #409cff;
                 font-size: 17px;
                 font-weight: 600;
-                // (Underlined: a link.)
                 Rectangle {
                     y: parent.height - 2px;
                     height: 1px;
-                    background: Theme.muted;
+                    background: #409cff;
+                    opacity: la.has-hover ? 1 : 0;
+                    animate opacity { duration: 120ms; }
                 }
                 la := TouchArea {
                     mouse-cursor: pointer;

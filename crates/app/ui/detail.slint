@@ -5,7 +5,7 @@
 // episodes, similar titles, the people, «О фильме», and the facts.
 import { Theme } from "theme.slint";
 import { Bar, Chip } from "home.slint";
-import { Card, Pill, Arrow, Chevron, Wheel, PosterCard, Scroller, ProgressLine, MuteButton } from "parts.slint";
+import { Card, Pill, Arrow, Chevron, Wheel, PosterCard, Scroller, ProgressLine, MuteButton, Menus } from "parts.slint";
 
 /// A title's page head.
 export struct Detail {
@@ -261,7 +261,22 @@ component EpisodeCard inherits Rectangle {
     property <length> menu-y;
     rc := TouchArea {
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+            // (On the button's release: the system's menu takes the
+            // pointer until it closes, the page would not see it go up.)
+            if Menus.native && e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                let i = Menus.pop([
+                    { label: root.ep.watched ? "Снять отметку «просмотрено»" : "Отметить просмотренной", symbol: root.ep.watched ? "eye.slash" : "checkmark.circle" },
+                    { label: "Отметить сезон просмотренным", symbol: "checkmark.circle.badge.plus" },
+                    { label: "Снять отметки с сезона", symbol: "arrow.uturn.backward.circle" },
+                    { label: "Скачать серию", symbol: "arrow.down.circle" },
+                    { label: "Скачать весь сезон", symbol: "square.and.arrow.down.on.square" },
+                ], self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                if i == 0 { root.mark(!root.ep.watched); }
+                if i == 1 { root.mark-season(true); }
+                if i == 2 { root.mark-season(false); }
+                if i == 3 { root.download(); }
+                if i == 4 { root.download-season(); }
+            } else if !Menus.native && e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
                 root.menu-x = min(self.mouse-x, root.width - 250px);
                 root.menu-y = self.mouse-y;
                 menu.show();
@@ -762,7 +777,29 @@ export component DetailPage inherits Rectangle {
                                 }
                                 ma2 := TouchArea {
                                     mouse-cursor: pointer;
-                                    clicked => { more.show(); }
+                                    clicked => {
+                                        if !Menus.native {
+                                            more.show();
+                                        } else if root.detail.series {
+                                            let i = Menus.pop(root.episodes.length > 0 ? [
+                                                { label: "Скачать следующую серию", symbol: "arrow.down.circle" },
+                                                { label: "Скачать весь сезон", symbol: "square.and.arrow.down.on.square" },
+                                                { label: root.season-watched ? "Снять отметки с сезона" : "Отметить сезон просмотренным", symbol: root.season-watched ? "eye.slash" : "checkmark.circle" },
+                                            ] : [
+                                                { label: "Скачать следующую серию", symbol: "arrow.down.circle" },
+                                            ], mr.absolute-position.x, mr.absolute-position.y + mr.height + 6px);
+                                            if i == 0 { root.download-next(); }
+                                            if i == 1 { root.download-season(root.episodes[0].season); }
+                                            if i == 2 { root.mark-season(root.episodes[0].season, !root.season-watched); }
+                                        } else {
+                                            let i = Menus.pop([
+                                                { label: "Скачать фильм", symbol: "arrow.down.circle" },
+                                                { label: root.detail.watched ? "Снять отметку «просмотрено»" : "Отметить просмотренным", symbol: root.detail.watched ? "eye.slash" : "checkmark.circle" },
+                                            ], mr.absolute-position.x, mr.absolute-position.y + mr.height + 6px);
+                                            if i == 0 { root.download-film(); }
+                                            if i == 1 { root.mark-film(!root.detail.watched); }
+                                        }
+                                    }
                                 }
                                 more := PopupWindow {
                                     x: 0;
@@ -897,7 +934,14 @@ export component DetailPage inherits Rectangle {
                             sm := TouchArea {
                                 mouse-cursor: pointer;
                                 enabled: root.seasons.length > 1;
-                                clicked => { root.seasons-open = true; }
+                                clicked => {
+                                    if Menus.native {
+                                        let i = Menus.choose(root.seasons, root.season, sl.absolute-position.x - 18px, sl.absolute-position.y + sl.height / 2 - 11px);
+                                        if i >= 0 && i != root.season { root.pick-season(i); }
+                                    } else {
+                                        root.seasons-open = true;
+                                    }
+                                }
                             }
                             accessible-role: button;
                             accessible-label: "Сезон";

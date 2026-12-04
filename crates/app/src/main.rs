@@ -24,6 +24,9 @@ mod stage;
 #[cfg(target_os = "macos")]
 #[path = "mac/floating.rs"]
 mod floating;
+#[cfg(target_os = "macos")]
+#[path = "mac/menu.rs"]
+mod menu;
 #[cfg_attr(target_os = "macos", path = "mac/pip.rs")]
 mod pip;
 mod relay;
@@ -235,6 +238,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ui = AppWindow::new()?;
     ui.set_mac(cfg!(target_os = "macos"));
+    #[cfg(target_os = "macos")]
+    {
+        let menus = ui.global::<Menus>();
+        menus.set_native(true);
+        menus.on_pop(|entries, x, y| menu::pop(&slint::Model::iter(&entries).collect::<Vec<_>>(), x, y, false));
+        let ticked = |lines: slint::ModelRc<slint::SharedString>, on: i32| -> Vec<MenuEntry> {
+            slint::Model::iter(&lines)
+                .enumerate()
+                .map(|(i, label)| MenuEntry { label, symbol: Default::default(), checked: i as i32 == on })
+                .collect()
+        };
+        menus.on_choose(move |lines, on, x, y| menu::pop(&ticked(lines, on), x, y, true));
+        menus.on_drop(move |lines, on, x, y| menu::pop(&ticked(lines, on), x, y, false));
+    }
     timing("window built");
     tray::install(start_hidden);
     // The close button (and Alt+F4): into the tray; «Выход» there ends it.

@@ -20,6 +20,25 @@ export struct Card {
     has-logo: bool,
 }
 
+/// A line of a small menu: its words, an SF Symbol's name (macOS), a tick.
+export struct MenuEntry {
+    label: string,
+    symbol: string,
+    checked: bool,
+}
+
+/// The small menus: on macOS the system's own (`native`; Rust shows it at
+/// the window's x, y and answers the line picked, or -1), elsewhere the
+/// page's popups.
+export global Menus {
+    in property <bool> native;
+    callback pop([MenuEntry], length, length) -> int;
+    /// A choice of one (the seasons): the lines, the one ticked.
+    callback choose([string], int, length, length) -> int;
+    /// The same, dropping down from (x, y) (a filter's list).
+    callback drop([string], int, length, length) -> int;
+}
+
 /// A row of the home screen.
 export struct Shelf {
     title: string,
@@ -76,10 +95,12 @@ export component Pill inherits Rectangle {
     in property <bool> play;
     /// Drawn natively elsewhere (macOS glass): only its place and the pointer.
     in property <bool> bare;
+    /// A sheet's button (settings): the size of the system's.
+    in property <bool> small;
     out property <bool> hover: ta.has-hover;
     callback clicked();
-    height: 44px;
-    min-width: t.preferred-width + 44px + (root.play ? 22px : 0px);
+    height: root.small ? 28px : 44px;
+    min-width: t.preferred-width + (root.small ? 28px : 44px) + (root.play ? 22px : 0px);
     border-radius: self.height / 2;
     background: root.bare ? transparent : root.primary ? (ta.has-hover ? #ffffff : Theme.primary) : (ta.has-hover ? Theme.glass-hover : Theme.glass);
     animate background { duration: 150ms; }
@@ -95,8 +116,8 @@ export component Pill inherits Rectangle {
         x: (parent.width - self.preferred-width + (root.play ? 22px : 0px)) / 2;
         text: root.label;
         color: root.bare ? transparent : root.primary ? Theme.on-primary : Theme.text;
-        font-size: Theme.size-body;
-        font-weight: 600;
+        font-size: root.small ? 13px : Theme.size-body;
+        font-weight: root.small ? 500 : 600;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
