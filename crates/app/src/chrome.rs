@@ -4,7 +4,9 @@
 //! (WM_NCHITTEST), so it handles their clicks and shows its snap layouts
 //! over «maximize». The resize edges stay; the page's bar drags the window
 //! (`drag`). The frame's styles stay too: rounded corners, the shadow,
-//! Windows' own animations — also in picture in picture.
+//! Windows' own animations. Picture in picture is a window of its own,
+//! handled here the same way (`install_pip`): no buttons, the video's shape
+//! kept while resized, no taskbar button.
 use slint::winit_030::{WinitWindowAccessor, winit};
 use std::{
     cell::Cell,
@@ -31,23 +33,31 @@ pub const BUTTON_W: f32 = 46.;
 pub const BUTTON_H: f32 = 32.;
 
 static HWND_: AtomicIsize = AtomicIsize::new(0);
-/// No buttons: picture in picture, full screen.
+/// Picture in picture's own window, once it is up.
+static PIP_HWND: AtomicIsize = AtomicIsize::new(0);
+/// The subclass' data for picture in picture's window.
+const PIP: usize = 1;
+/// Picture in picture's styles: resized by its edges, rounded, a shadow
+/// (no caption buttons, no maximizing).
+const PIP_STYLE: u32 = WS_CAPTION | WS_THICKFRAME;
+/// No buttons: full screen.
 static BARE: AtomicBool = AtomicBool::new(false);
 /// Full screen: no frame of any kind (corners, border, styles).
 static FULL: AtomicBool = AtomicBool::new(false);
-/// Picture in picture: the shape the window keeps while resized (the
+/// Picture in picture: the shape its window keeps while resized (the
 /// video's width / height, as f32 bits; 0: any).
 static SHAPE: AtomicU32 = AtomicU32::new(0);
 
-/// The scale of the screen the window is on (1.0 at 100 %).
-pub fn window_scale() -> Option<f32> {
-    let h = own()?;
+/// The scale of the screen picture in picture's window is on.
+pub fn pip_scale() -> Option<f32> {
+    let h = pip_own()?;
     // SAFETY: our own window's DPI.
     let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(h) };
     (dpi > 0).then(|| dpi as f32 / 96.)
 }
 
-/// The window keeps this shape (width / height) while resized; none: any.
+/// Picture in picture's window keeps this shape (width / height) while
+/// resized; none: any.
 pub fn keep_shape(aspect: Option<f32>) {
     SHAPE.store(aspect.filter(|a| a.is_finite() && *a > 0.).map_or(0, f32::to_bits), Ordering::Relaxed);
 }
@@ -94,11 +104,11 @@ fn scale(hwnd: HWND) -> f32 {
 }
 
 /// What is at client point (x, y), px: a button, a resize edge, or the page.
-unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> u32 {
+unsafe fn hit(hwnd: HWND, x: i32, y: i32, pip: bool) -> u32 {
     let mut c: RECT = unsafe { std::mem::zeroed() };
     unsafe { GetClientRect(hwnd, &mut c) };
     let k = scale(hwnd);
-    if !BARE.load(Ordering::Relaxed) {
+    if !pip && !BARE.load(Ordering::Relaxed) {
         let (bw, bh) = ((BUTTON_W * k) as i32, (BUTTON_H * k) as i32);
         if y >= 0 && y < bh && x >= c.right - 3 * bw && x < c.right {
             return match (c.right - x - 1) / bw {
@@ -109,7 +119,7 @@ unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> u32 {
         }
     }
     // Maximized or full screen: no edges to resize by.
-    if unsafe { IsZoomed(hwnd) } != 0 || FULL.load(Ordering::Relaxed) {
+    if unsafe { IsZoomed(hwnd) } != 0 || (!pip && FULL.load(Ordering::Relaxed)) {
         return HTCLIENT;
     }
     let e = (5. * k) as i32;
@@ -154,12 +164,17 @@ fn show_hot(h: u32, pressed: bool) {
     });
 }
 
-/// The pointer came over the window or left it: told to the pages (after
+/// The pointer came over a window or left it: told to its page (after
 /// the procedure returns; only a change is).
-fn pointer_in(yes: bool) {
+fn pointer_in(pip: bool, yes: bool) {
     static IN: AtomicBool = AtomicBool::new(true);
-    if IN.swap(yes, Ordering::Relaxed) != yes {
+    static PIP_IN: AtomicBool = AtomicBool::new(true);
+    if (if pip { &PIP_IN } else { &IN }).swap(yes, Ordering::Relaxed) != yes {
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if pip {
+                crate::pip::pointer_in(yes);
+                return;
+            }
             crate::with_app(|app| {
                 if let Some(ui) = app.ui.upgrade() {
                     ui.set_pointer_in(yes);
@@ -169,10 +184,11 @@ fn pointer_in(yes: bool) {
     }
 }
 
-unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, data: usize) -> LRESULT {
+    let pip = data == PIP;
     match msg {
-        WM_MOUSEMOVE => pointer_in(true),
-        0x02A3 /* WM_MOUSELEAVE */ => pointer_in(false),
+        WM_MOUSEMOVE => pointer_in(pip, true),
+        0x02A3 /* WM_MOUSELEAVE */ => pointer_in(pip, false),
         _ => {}
     }
     unsafe {
@@ -185,7 +201,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // frame, and the client would shrink by it until the next.)
             WM_NCCALCSIZE => {
                 // Full screen: the whole window is client (the monitor).
-                if FULL.load(Ordering::Relaxed) {
+                if pip || FULL.load(Ordering::Relaxed) {
                     return 0;
                 }
                 if IsZoomed(hwnd) != 0 {
@@ -209,12 +225,12 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // The mouse's side buttons and the keyboard's browser keys.
             // (Passed on too: the UI must see the button let go, or it
             // keeps the old page's press and loses the wheel.)
-            WM_XBUTTONUP => {
+            WM_XBUTTONUP if !pip => {
                 let forward = (w >> 16) & 0xffff == 2;
                 go(forward);
             }
             // The keyboard's browser keys (the mouse's come as XBUTTONUP).
-            WM_APPCOMMAND => {
+            WM_APPCOMMAND if !pip => {
                 let from_mouse = (l >> 16) & 0xf000 == 0x8000;
                 if !from_mouse {
                     match (l >> 16) & 0x0fff {
@@ -229,7 +245,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // showed over a full screen); the frame's look stays DWM's.
             WM_NCACTIVATE => return DefSubclassProc(hwnd, msg, w, -1),
             // In use or not: the sparing mode follows.
-            WM_ACTIVATE => crate::eco::active(w & 0xFFFF != 0),
+            WM_ACTIVATE if !pip => crate::eco::active(w & 0xFFFF != 0),
             // A new title or icon (winit sets them again with any of the
             // window's properties: picture in picture, full screen): Windows
             // paints its old, Windows 7 like title bar over the page for a
@@ -262,11 +278,11 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 }
                 return r;
             }
-            WM_NCPAINT if FULL.load(Ordering::Relaxed) => return 0,
+            WM_NCPAINT if !pip && FULL.load(Ordering::Relaxed) => return 0,
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
                 ScreenToClient(hwnd, &mut p);
-                return hit(hwnd, p.x, p.y) as LRESULT;
+                return hit(hwnd, p.x, p.y, pip) as LRESULT;
             }
             WM_NCMOUSEMOVE => {
                 let h = w as u32;
@@ -308,26 +324,26 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 return 0;
             }
             // Picture in picture: resized, still the video's shape (no bars).
-            WM_SIZING if SHAPE.load(Ordering::Relaxed) != 0 => {
+            WM_SIZING if pip && SHAPE.load(Ordering::Relaxed) != 0 => {
                 shaped(&mut *(l as *mut RECT), w as u32, f32::from_bits(SHAPE.load(Ordering::Relaxed)));
                 return 1;
             }
             // Picture in picture resized: back into its corner, whole on
             // the screen (stretched past an edge, it hung off it).
-            WM_EXITSIZEMOVE if SHAPE.load(Ordering::Relaxed) != 0 => {
+            WM_EXITSIZEMOVE if pip => {
                 slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(crate::pip::dropped));
             }
             // Picture in picture on a screen of another scale: winit sizes
             // it first (for a framed window), then it is sized as it is.
-            0x02E0 /* WM_DPICHANGED */ if SHAPE.load(Ordering::Relaxed) != 0 => {
+            0x02E0 /* WM_DPICHANGED */ if pip => {
                 let r = DefSubclassProc(hwnd, msg, w, l);
                 slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(crate::pip::rescaled));
                 return r;
             }
             // winit recomputes styles (maximize, focus): keep the frame's.
-            WM_STYLECHANGING if w as i32 == GWL_STYLE && !FULL.load(Ordering::Relaxed) => {
+            WM_STYLECHANGING if w as i32 == GWL_STYLE && (pip || !FULL.load(Ordering::Relaxed)) => {
                 let s = &mut *(l as *mut STYLESTRUCT);
-                s.styleNew |= FRAME_STYLE;
+                s.styleNew |= if pip { PIP_STYLE } else { FRAME_STYLE };
             }
             _ => {}
         }
@@ -360,6 +376,53 @@ pub fn install(window: &slint::Window) -> bool {
         }
     });
     HWND_.load(Ordering::Relaxed) != 0
+}
+
+/// Picture in picture's window, once it is up (false until then): the
+/// main window's look without its buttons; off the taskbar.
+pub fn install_pip(window: &slint::Window) -> bool {
+    if PIP_HWND.load(Ordering::Relaxed) != 0 {
+        return true;
+    }
+    window.with_winit_window(|w| {
+        use winit::platform::windows::WindowExtWindows;
+        let Some(hwnd) = handle(w) else { return };
+        w.set_skip_taskbar(true);
+        unsafe {
+            if SetWindowSubclass(hwnd, Some(subclass), ID, PIP) == 0 {
+                return;
+            }
+            PIP_HWND.store(hwnd as isize, Ordering::Relaxed);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, ((style & !(WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) | PIP_STYLE) as isize);
+            let dark: i32 = 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&dark as *const i32).cast(), 4);
+            let round: i32 = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4);
+            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    });
+    PIP_HWND.load(Ordering::Relaxed) != 0
+}
+
+fn pip_own() -> Option<HWND> {
+    let h = PIP_HWND.load(Ordering::Relaxed) as HWND;
+    (!h.is_null()).then_some(h)
+}
+
+/// Picture in picture's window placed at this outer rect, px.
+pub fn pip_place(x: i32, y: i32, w: i32, h: i32) {
+    let Some(hwnd) = pip_own() else { return };
+    // SAFETY: our own window.
+    unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+}
+
+/// Picture in picture's window's outer rect (left, top, width, height), px.
+pub fn pip_rect() -> Option<(i32, i32, i32, i32)> {
+    let hwnd = pip_own()?;
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    // SAFETY: our own window; a RECT to fill.
+    (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top))
 }
 
 /// This app's window, once it is up.
@@ -497,17 +560,6 @@ pub fn client() -> Option<(i32, i32)> {
     let mut r: RECT = unsafe { std::mem::zeroed() };
     // SAFETY: this window; a RECT to fill.
     (!hwnd.is_null() && unsafe { GetClientRect(hwnd, &mut r) } != 0).then_some((r.right, r.bottom))
-}
-
-/// Not maximized (picture in picture sizes the window itself).
-pub fn unmaximize() {
-    let h = HWND_.load(Ordering::Relaxed) as HWND;
-    // SAFETY: this window.
-    unsafe {
-        if !h.is_null() && IsZoomed(h) != 0 {
-            ShowWindow(h, SW_RESTORE);
-        }
-    }
 }
 
 /// Real full screen (as a browser's): a popup over the whole monitor,

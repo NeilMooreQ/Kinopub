@@ -214,6 +214,8 @@ impl Now {
 /// The window goes (into the tray, or the app ends): out of full screen and
 /// picture in picture, the film's place kept and paused, a trailer stopped.
 pub fn before_hide(app: &Rc<App>) {
+    // (Windows: picture in picture is a window of its own, it plays on.)
+    #[cfg(target_os = "macos")]
     crate::pip::leave(app);
     if let Some(ui) = app.ui.upgrade()
         && ui.get_player_fullscreen()
@@ -467,7 +469,7 @@ fn event(app: &Rc<App>, ev: Ev) {
             cell.set(*v as f32);
             ui.window().request_redraw();
             // Picture in picture takes the picture's shape (no bars).
-            if ui.get_pip() {
+            if cfg!(windows) && crate::pip::active() {
                 crate::pip::reshape(app);
             }
         }
@@ -732,6 +734,19 @@ pub fn toggle_mute(_app: &Rc<App>) {
     send(|mpv| {
         let _ = mpv.command(&["cycle", "mute"]);
     });
+}
+
+/// mpv's renderer in the OpenGL context current now (picture in
+/// picture's own window, on Windows).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn make_render(get_proc_address: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void) -> Result<mpv::Render, String> {
+    mpv_get()?.render_context(get_proc_address)
+}
+
+/// mpv itself (made on the first play).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn mpv_handle() -> Result<&'static mpv::Mpv, String> {
+    mpv_get()
 }
 
 /// The window's mpv renderer dropped (its OpenGL context current: macOS'

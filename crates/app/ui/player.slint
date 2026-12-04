@@ -1,7 +1,7 @@
 // The player over the video, as the Apple TV app lays it out: a pill with
-// back and full screen top left, the volume top right, ⟲10 ▶ ⟳10 in the
-// middle, what plays bottom left, the menus bottom right, and the seek bar
-// in a pill along the bottom. All of it fades while the video plays and the
+// back and full screen top left, ⟲10 ▶ ⟳10 in the middle, what plays
+// bottom left, the volume and the menus (picture in picture among them)
+// bottom right, and the seek bar in a pill along the bottom. All of it fades while the video plays and the
 // pointer rests. mpv draws the picture under it.
 import { Theme } from "theme.slint";
 import { Chevron } from "parts.slint";
@@ -453,8 +453,8 @@ export component PlayerPage inherits Rectangle {
     in property <length> lights-room;
     in property <length> bar-mid: 42px;
     in property <bool> mac;
-    /// The video plays in the system's picture in picture (macOS): black
-    /// in its place.
+    /// The video plays in picture in picture: black in its place (macOS:
+    /// the system writes its note over it; Windows: the page does).
     in property <bool> elsewhere;
     /// The video and the glass are native, under this page (macOS): no
     /// picture here, no pill under the seek bar.
@@ -532,8 +532,33 @@ export component PlayerPage inherits Rectangle {
         opacity: root.has-frame && !root.elsewhere ? 1 : 0;
         animate opacity { duration: 420ms; delay: root.has-frame ? 300ms : 0ms; easing: ease-out; }
     }
-    // (The system writes its own note over it.)
+    // (macOS: the system writes its own note over it.)
     if root.elsewhere: Rectangle { background: #000000; }
+    if root.elsewhere && !root.mac: VerticalLayout {
+        alignment: center;
+        spacing: 26px;
+        HorizontalLayout {
+            alignment: center;
+            // A screen and a small one in its corner.
+            Path {
+                width: 132px;
+                height: 96px;
+                viewbox-width: 110;
+                viewbox-height: 80;
+                commands: "M 52 70 L 9 70 Q 3 70 3 64 L 3 9 Q 3 3 9 3 L 91 3 Q 97 3 97 9 L 97 44 M 66 50 L 100 50 Q 106 50 106 56 L 106 72 Q 106 78 100 78 L 66 78 Q 60 78 60 72 L 60 56 Q 60 50 66 50 Z";
+                stroke: #8e8e93;
+                stroke-width: 5px;
+                stroke-line-cap: round;
+            }
+        }
+        Text {
+            text: "Это видео воспроизводится в окне «Картинка в картинке».";
+            color: #8e8e93;
+            font-size: 17px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
 
     Timer {
         interval: 1s;
@@ -839,19 +864,20 @@ export component PlayerPage inherits Rectangle {
                     label: root.fullscreen ? "Окно" : "Во весь экран";
                     clicked => { root.toggle-fullscreen(); }
                 }
-                PillButton {
+                // (The window's own button is with the menus, bottom right.)
+                if root.compact: PillButton {
                     hovered => { root.idle = 0; }
                     glyph: "pip";
-                    label: root.compact ? "Вернуть в окно" : "Картинка в картинке";
+                    label: "Вернуть в окно";
                     clicked => { root.pip(); }
                 }
             }
         }
-        // Top right: the volume.
+        // Bottom right, before the menus: the volume.
         volume-box := Rectangle {
             visible: !root.compact && root.error == "";
-            x: parent.width - self.width - 24px;
-            y: root.mac ? root.bar-mid - self.height / 2 : 22px + root.top-room;
+            x: br-box.x - self.width - 10px;
+            y: br-box.y;
             width: 180px;
             height: 40px;
             border-radius: 20px;
@@ -912,9 +938,10 @@ export component PlayerPage inherits Rectangle {
                 }
             }
         }
-        // The middle: ⟲ ▶ ⟳ (aside while a mark is there; none on an error).
+        // The middle: ⟲ ▶ ⟳ (aside while a mark is there; none on an error,
+        // nor over the note of picture in picture: pause is on the bar).
         Rectangle {
-            visible: root.error == "";
+            visible: root.error == "" && !(root.elsewhere && !root.mac);
             opacity: vpop.on || ppop.on ? 0 : 1;
             animate opacity { duration: 150ms; }
         HorizontalLayout {
@@ -961,7 +988,7 @@ export component PlayerPage inherits Rectangle {
         if !root.compact && root.error == "": VerticalLayout {
             x: 26px;
             y: parent.height - 72px - self.height - 14px;
-            width: parent.width * 0.5;
+            width: max(120px, min(parent.width * 0.5, volume-box.x - 26px - 20px));
             height: self.preferred-height;
             spacing: 2px;
             if root.has-logo: HorizontalLayout {
@@ -998,7 +1025,8 @@ export component PlayerPage inherits Rectangle {
             }
         }
 
-        // Bottom right: next, subtitles, voices, quality, the output, speed.
+        // Bottom right: subtitles, voices, quality, picture in picture, the
+        // output, speed.
         br-box := Rectangle {
             visible: !root.compact && root.error == "";
             x: parent.width - self.width - 24px;
@@ -1030,6 +1058,13 @@ export component PlayerPage inherits Rectangle {
                     label: "Качество";
                     on: root.menu == 3;
                     clicked => { root.menu = root.menu == 3 ? 0 : 3; }
+                }
+                PillButton {
+                    hovered => { root.idle = 0; }
+                    glyph: "pip";
+                    label: root.elsewhere ? "Вернуть в окно" : "Картинка в картинке";
+                    on: root.elsewhere;
+                    clicked => { root.pip(); }
                 }
                 // (Windows' default and one output: nothing to pick.)
                 if root.outputs.length > 2: PillButton {

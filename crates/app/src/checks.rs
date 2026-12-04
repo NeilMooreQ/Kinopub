@@ -112,8 +112,9 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         // `pipto:x/y`: picture in picture dragged there
                         // (its left top) and let go.
                         let v: Vec<i32> = r.split('/').filter_map(|n| n.parse().ok()).collect();
-                        if let ([x, y], Some((_, _, w, h))) = (&v[..], chrome::rect()) {
-                            chrome::place(*x, *y, w, h);
+                        #[cfg(windows)]
+                        if let ([x, y], Some((_, _, w, h))) = (&v[..], chrome::pip_rect()) {
+                            chrome::pip_place(*x, *y, w, h);
                             pip::dropped(app);
                         }
                     } else if step == "untuck" {
@@ -133,16 +134,18 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         if let Some(ui) = weak.upgrade() {
                             let (p, s) = (ui.window().position(), ui.window().size());
                             let what = format!(
-                                "window {}x{} at {},{} pip {} full {} max {} · os {:?} client {:?}",
+                                "window {}x{} at {},{} pip {} full {} max {} min {} · os {:?} client {:?}{}",
                                 s.width,
                                 s.height,
                                 p.x,
                                 p.y,
-                                ui.get_pip(),
+                                crate::pip::active(),
                                 ui.get_player_fullscreen(),
                                 ui.window().is_maximized(),
+                                ui.window().is_minimized(),
                                 chrome::rect(),
-                                chrome::client()
+                                chrome::client(),
+                                pip_note()
                             );
                             kinopub_core::trace::note(&what, std::time::Duration::ZERO);
                         }
@@ -150,5 +153,17 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                 });
             });
         }
+    }
+}
+
+/// Picture in picture's own window, for the trace (Windows).
+fn pip_note() -> String {
+    #[cfg(windows)]
+    {
+        format!(" · pip window {:?}", chrome::pip_rect())
+    }
+    #[cfg(not(windows))]
+    {
+        String::new()
     }
 }

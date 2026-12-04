@@ -45,7 +45,8 @@ pub fn visit(app: &Rc<App>, p: Place) {
 pub fn back(app: &Rc<App>) {
     let Some(ui) = app.ui.upgrade() else { return };
     // What is over the page goes first.
-    if ui.get_pip() {
+    // (Windows: picture in picture's own window.)
+    if ui.get_pip() || (cfg!(windows) && crate::pip::active()) {
         crate::pip::leave(app);
         return;
     }

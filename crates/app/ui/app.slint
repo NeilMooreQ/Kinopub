@@ -47,6 +47,101 @@ export component Floating inherits Window {
     }
 }
 
+/// Windows: picture in picture in a window of its own over every other —
+/// the video and the small player (play, the way back, the seek line).
+/// The app copies the player's state onto it and draws mpv's picture into
+/// `video`.
+export component PipWindow inherits Window {
+    title: "Kinopub";
+    icon: @image-url("../icon/icon.png");
+    background: #000000;
+    always-on-top: true;
+    min-width: 120px;
+    min-height: 68px;
+    in property <image> video;
+    in property <image> still;
+    in-out property <bool> has-frame;
+    in property <bool> still-dim;
+    in property <string> film;
+    in property <float> time;
+    in property <float> duration;
+    in property <bool> paused;
+    in property <bool> buffering;
+    in property <string> error;
+    in property <float> volume: 100;
+    in property <bool> muted;
+    in property <float> cached;
+    in property <float> saved;
+    in property <int> tucked;
+    in property <bool> pointer-in: true;
+    property <int> vol-tick;
+    property <int> flash;
+    property <int> flash-tick;
+    callback toggle-pause();
+    callback seek(float);
+    callback step(float);
+    callback retry();
+    callback back();
+    callback drag-by(length, length);
+    callback dropped();
+    callback untuck();
+    callback hold-fast(bool);
+    callback volume-by(int);
+    callback toggle-mute();
+    callback set-volume(float);
+    forward-focus: keys;
+    PlayerPage {
+        compact: true;
+        video: root.video;
+        still: root.still;
+        has-frame: root.has-frame;
+        still-dim: root.still-dim;
+        title: root.film;
+        time: root.time;
+        duration: root.duration;
+        paused: root.paused;
+        buffering: root.buffering;
+        error: root.error;
+        volume: root.volume;
+        muted: root.muted;
+        cached: root.cached;
+        saved: root.saved;
+        tucked: root.tucked;
+        pointer-in: root.pointer-in;
+        vol-tick: root.vol-tick;
+        flash: root.flash;
+        flash-tick: root.flash-tick;
+        toggle-pause => { root.toggle-pause(); keys.focus(); }
+        seek(t) => { root.seek(t); keys.focus(); }
+        step(d) => { root.step(d); keys.focus(); }
+        retry => { root.retry(); }
+        pip => { root.back(); }
+        drag-by(dx, dy) => { root.drag-by(dx, dy); }
+        dropped => { root.dropped(); }
+        untuck => { root.untuck(); }
+        hold-fast(on) => { root.hold-fast(on); }
+        volume-by(d) => { root.volume-by(d); }
+        toggle-mute => { root.toggle-mute(); }
+        set-volume(v) => { root.set-volume(v); }
+    }
+    // The player's keys, as in the window: space, the arrows, M; Esc and P
+    // back to the window.
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(e) => {
+            if e.text == " " { root.toggle-pause(); return accept; }
+            if e.text == Key.LeftArrow { root.step(-5); root.flash = -1; root.flash-tick += 1; return accept; }
+            if e.text == Key.RightArrow { root.step(5); root.flash = 1; root.flash-tick += 1; return accept; }
+            if e.text == Key.UpArrow { root.volume-by(5); root.vol-tick += 1; return accept; }
+            if e.text == Key.DownArrow { root.volume-by(-5); root.vol-tick += 1; return accept; }
+            if e.text == "m" || e.text == "M" || e.text == "ь" || e.text == "Ь" { root.toggle-mute(); root.vol-tick += 1; return accept; }
+            if e.text == Key.Escape || e.text == "p" || e.text == "P" || e.text == "з" || e.text == "З" { root.back(); return accept; }
+            return reject;
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Kinopub";
     icon: @image-url("../icon/icon.png");
