@@ -377,6 +377,7 @@ pub fn install(window: &slint::Window) -> bool {
             // showed the old frame while moving and lost the shadow).
             let round: i32 = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4);
+            composed_frame(hwnd);
             SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     });
@@ -404,6 +405,7 @@ pub fn install_pip(window: &slint::Window) -> bool {
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&dark as *const i32).cast(), 4);
             let round: i32 = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4);
+            composed_frame(hwnd);
             SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     });
@@ -428,6 +430,31 @@ pub fn pip_rect() -> Option<(i32, i32, i32, i32)> {
     let mut r: RECT = unsafe { std::mem::zeroed() };
     // SAFETY: our own window; a RECT to fill.
     (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// The window's frame is always the compositor's (DWM's), whatever its
+/// styles. By default that follows the styles: full screen takes the
+/// frame's styles off, and from then until they are back and settled
+/// Windows itself paints a frame whenever it thinks one is due — its old
+/// one, title bar and all (the Windows 7 look), over the page. On a paused
+/// video nothing drew over it again: it stayed.
+unsafe fn composed_frame(hwnd: HWND) {
+    let on: i32 = 2; // DWMNCRP_ENABLED
+    unsafe { DwmSetWindowAttribute(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, (&on as *const i32).cast(), 4) };
+}
+
+/// The page drawn again now and a few times soon (after full screen: over
+/// anything Windows painted on it meanwhile, also while a video is paused).
+fn redraw_soon() {
+    for ms in [0u64, 120, 400, 900] {
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
+            crate::with_app(|app| {
+                if let Some(ui) = app.ui.upgrade() {
+                    slint::ComponentHandle::window(&ui).request_redraw();
+                }
+            })
+        });
+    }
 }
 
 /// This app's window, once it is up.
@@ -601,6 +628,7 @@ pub fn full_screen(on: bool, restore: bool) {
             }
             QUIET.store(true, Ordering::Relaxed);
             slint::Timer::single_shot(std::time::Duration::from_millis(500), || QUIET.store(false, Ordering::Relaxed));
+            redraw_soon();
             set_full(false);
             if restore {
                 restore_normal();
