@@ -229,6 +229,12 @@ pub fn before_hide(app: &Rc<App>) {
     stop_trailer(app);
 }
 
+/// The screen stays on while a film plays (not paused, not a trailer).
+pub fn awake(app: &Rc<App>) {
+    let playing = playing(app) && app.ui.upgrade().is_some_and(|ui| !ui.get_player_paused() && ui.get_player_error().is_empty());
+    crate::shell::keep_awake(playing);
+}
+
 /// A film or an episode is open in the player.
 pub fn playing(app: &Rc<App>) -> bool {
     app.player.now.borrow().is_some()
@@ -517,7 +523,10 @@ fn event(app: &Rc<App>, ev: Ev) {
                 progress(app, v);
             }
             "duration" if v.is_finite() && v > 0. => ui.set_player_duration(v as f32),
-            "pause" => ui.set_player_paused(v > 0.5),
+            "pause" => {
+                ui.set_player_paused(v > 0.5);
+                awake(app);
+            }
             "volume" if v.is_finite() => ui.set_player_level(v as f32),
             "mute" => ui.set_player_muted(v > 0.5),
             "paused-for-cache" => {

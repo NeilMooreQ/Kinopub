@@ -83,6 +83,24 @@ pub fn picture(app: &Rc<App>, url: &str, width: u32, put: impl FnOnce(&Rc<App>, 
     app.images.load(url, width, move |px| on_ui(&weak, move |ui| with_app(|app| put(app, ui, slint::Image::from_rgba8(px)))));
 }
 
+/// The pointer over the window hidden, or back. The page's own «no
+/// pointer» over the picture is applied only as the pointer moves: left
+/// still, it stayed in sight over the video when the controls went. The
+/// window's is applied at once.
+fn pointer_shown(app: &Rc<App>, shown: bool) {
+    use slint::winit_030::WinitWindowAccessor;
+    thread_local! {
+        static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+    // (winit counts the hides on macOS: each change once.)
+    if SHOWN.replace(shown) == shown {
+        return;
+    }
+    if let Some(ui) = app.ui.upgrade() {
+        ui.window().with_winit_window(|w| w.set_cursor_visible(shown));
+    }
+}
+
 /// A line at the bottom of the window for a moment.
 pub fn toast(app: &Rc<App>, text: &str) {
     if let Some(ui) = app.ui.upgrade() {
@@ -187,6 +205,7 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_player_pick_quality, |i| player::pick_quality(&app, i));
     on!(app, on_player_pick_speed, |i| player::pick_speed(&app, i));
     on!(app, on_player_pick_output, |i| player::pick_output(&app, i));
+    on!(app, on_pointer_shown, |on| pointer_shown(&app, on));
     on!(app, on_player_hold_fast, |on| player::hold_fast(&app, on));
     on!(app, on_player_set_volume, |v| player::set_volume(&app, v));
     on!(app, on_player_toggle_mute, || player::toggle_mute(&app));

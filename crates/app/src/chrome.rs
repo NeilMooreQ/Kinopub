@@ -44,6 +44,11 @@ const PIP_STYLE: u32 = WS_CAPTION | WS_THICKFRAME;
 static BARE: AtomicBool = AtomicBool::new(false);
 /// Full screen: no frame of any kind (corners, border, styles).
 static FULL: AtomicBool = AtomicBool::new(false);
+/// On the way out of full screen (and a moment after): Windows' own
+/// drawing of a frame is left out. The window has no frame of its own to
+/// draw, but as its styles and place are put back Windows paints its old
+/// title bar (the Windows 7 one) over the page for a frame or two.
+static QUIET: AtomicBool = AtomicBool::new(false);
 /// Picture in picture: the shape its window keeps while resized (the
 /// video's width / height, as f32 bits; 0: any).
 static SHAPE: AtomicU32 = AtomicU32::new(0);
@@ -278,7 +283,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 }
                 return r;
             }
-            WM_NCPAINT if !pip && FULL.load(Ordering::Relaxed) => return 0,
+            WM_NCPAINT if !pip && (FULL.load(Ordering::Relaxed) || QUIET.load(Ordering::Relaxed)) => return 0,
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
                 ScreenToClient(hwnd, &mut p);
@@ -594,6 +599,8 @@ pub fn full_screen(on: bool, restore: bool) {
             if !FULL.load(Ordering::Relaxed) {
                 return;
             }
+            QUIET.store(true, Ordering::Relaxed);
+            slint::Timer::single_shot(std::time::Duration::from_millis(500), || QUIET.store(false, Ordering::Relaxed));
             set_full(false);
             if restore {
                 restore_normal();

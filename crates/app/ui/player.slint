@@ -481,8 +481,11 @@ export component PlayerPage inherits Rectangle {
             ];
         }
     }
+    /// The controls came or went: the pointer over the picture with them.
+    callback pointer-shown(bool);
     changed shown => {
         if root.mac && !root.compact { root.chrome-shown(self.shown); }
+        root.pointer-shown(self.shown);
     }
     callback pip();
     callback drag-by(length, length);

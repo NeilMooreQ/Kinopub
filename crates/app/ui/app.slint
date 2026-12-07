@@ -184,6 +184,8 @@ export component AppWindow inherits Window {
     out property <length> bar-mid: root.mac && !root.player-fullscreen ? root.lights-mid : 32px;
     /// macOS: the player's controls came or went; the system buttons follow.
     callback lights-shown(bool);
+    /// The pointer hidden over the playing video (with its controls), or back.
+    callback pointer-shown(bool);
     callback bar-pressed();
     callback pip-toggle();
     callback pip-drag(length, length);
@@ -434,7 +436,10 @@ export component AppWindow inherits Window {
     changed screen => {
         keys.focus();
         // Off the player: the window's buttons back (they go with its controls).
-        if root.screen != 3 { root.lights-shown(true); }
+        if root.screen != 3 {
+            root.lights-shown(true);
+            root.pointer-shown(true);
+        }
         // Playing: the page at its top (the head is the video).
         if root.screen == 3 {
             root.detail-scroll = 0;
@@ -727,6 +732,7 @@ export component AppWindow inherits Window {
                 elsewhere: root.pip-native;
                 glass: root.see-through;
                 chrome-shown(on) => { root.lights-shown(on); }
+                pointer-shown(on) => { root.pointer-shown(on); }
                 pip => { root.pip-toggle(); }
                 drag-by(dx, dy) => { root.pip-drag(dx, dy); }
                 dropped => { root.pip-dropped(); }

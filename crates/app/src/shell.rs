@@ -77,6 +77,20 @@ pub fn windows() -> String {
     format!("Windows {name} ({})", v.build)
 }
 
+/// While a video plays: the screen does not dim or turn off and the
+/// computer does not go to sleep by itself (mpv does this only for a window
+/// of its own, which it has not got here). Called on the UI thread: the
+/// request is the thread's, and ends with `false`.
+pub fn keep_awake(on: bool) {
+    use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+    static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ON.swap(on, std::sync::atomic::Ordering::Relaxed) == on {
+        return;
+    }
+    // SAFETY: a plain Win32 call.
+    unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
+}
+
 /// A QR code of `text`: dark on white, with its quiet edge.
 pub fn qr(text: &str) -> Option<slint::Image> {
     let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;

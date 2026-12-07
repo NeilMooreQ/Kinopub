@@ -35,6 +35,7 @@ pub fn active(yes: bool) {
 /// A film opened in the player, or closed.
 pub fn watch(app: &Rc<App>, yes: bool) {
     WATCHING.store(yes, Ordering::Relaxed);
+    crate::player::awake(app);
     apply(app);
 }
 

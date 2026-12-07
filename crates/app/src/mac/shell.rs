@@ -35,6 +35,33 @@ pub fn windows() -> String {
     }
 }
 
+thread_local! {
+    /// The system's token for «a video plays» (see `keep_awake`).
+    static AWAKE: std::cell::RefCell<Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While a video plays: the screen does not dim or turn off and the Mac
+/// does not go to sleep by itself (mpv does this only for a window of its
+/// own, which it has not got here). An activity of the process, begun and
+/// ended on the UI thread.
+pub fn keep_awake(on: bool) {
+    use objc2_foundation::NSActivityOptions;
+    AWAKE.with(|a| {
+        let mut a = a.borrow_mut();
+        if on == a.is_some() {
+            return;
+        }
+        let info = NSProcessInfo::processInfo();
+        if on {
+            let options = NSActivityOptions::IdleDisplaySleepDisabled | NSActivityOptions::IdleSystemSleepDisabled;
+            *a = Some(info.beginActivityWithOptions_reason(options, &NSString::from_str("Kinopub plays a video")));
+        } else if let Some(token) = a.take() {
+            // SAFETY: the token `beginActivityWithOptions:reason:` gave.
+            unsafe { info.endActivity(&token) };
+        }
+    });
+}
+
 /// A QR code of `text`: dark on white, with its quiet edge.
 pub fn qr(text: &str) -> Option<slint::Image> {
     let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;
