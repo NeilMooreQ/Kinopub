@@ -243,8 +243,12 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             }
             // No system title bar drawn when the window loses focus (it
             // showed over a full screen); the frame's look stays DWM's.
+            // (Focus in or out.) With a visual style Windows ignores the
+            // -1 («don't repaint») and paints its old caption anyway, for a
+            // moment, over the page: hidden from painting meanwhile, as for
+            // a new title below. The rest (winit's focus) goes on as usual.
             WM_NCACTIVATE => {
-                let r = DefSubclassProc(hwnd, msg, w, -1);
+                let r = hidden_from_painting(hwnd, || DefSubclassProc(hwnd, msg, w, -1));
                 repaint(pip);
                 return r;
             }
@@ -255,13 +259,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             // paints its old, Windows 7 like title bar over the page for a
             // moment. Not while it is hidden from painting.
             WM_SETTEXT | WM_SETICON => {
-                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                if style & WS_VISIBLE as isize == 0 {
-                    return DefSubclassProc(hwnd, msg, w, l);
-                }
-                SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_VISIBLE as isize));
-                let r = DefSubclassProc(hwnd, msg, w, l);
-                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                let r = hidden_from_painting(hwnd, || DefSubclassProc(hwnd, msg, w, l));
                 repaint(pip);
                 return r;
             }
@@ -455,6 +453,20 @@ unsafe fn composed_frame(hwnd: HWND) {
     let basic = std::env::var_os("KINOPUB_NC_BASIC").is_some();
     let policy: i32 = if basic { 1 /* DWMNCRP_DISABLED */ } else { 2 /* DWMNCRP_ENABLED */ };
     unsafe { DwmSetWindowAttribute(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, (&policy as *const i32).cast(), 4) };
+}
+
+/// `f` with the window's WS_VISIBLE off: Windows paints no frame or
+/// caption on a window it takes for hidden (the window does not go out of
+/// sight: only the style's bit changes, and back).
+unsafe fn hidden_from_painting(hwnd: HWND, f: impl FnOnce() -> LRESULT) -> LRESULT {
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    if style & WS_VISIBLE as isize == 0 {
+        return f();
+    }
+    unsafe { SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_VISIBLE as isize)) };
+    let r = f();
+    unsafe { SetWindowLongPtrW(hwnd, GWL_STYLE, style) };
+    r
 }
 
 /// The page drawn again at once (over anything Windows painted on the
