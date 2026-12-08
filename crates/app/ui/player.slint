@@ -481,11 +481,12 @@ export component PlayerPage inherits Rectangle {
             ];
         }
     }
-    /// The controls came or went: the pointer over the picture with them.
-    callback pointer-shown(bool);
+    /// The controls came or went: the pointer with them, over the video
+    /// only (the page's top and height in the window are told with it).
+    callback pointer-shown(bool, length, length);
     changed shown => {
         if root.mac && !root.compact { root.chrome-shown(self.shown); }
-        root.pointer-shown(self.shown);
+        root.pointer-shown(self.shown, self.absolute-position.y, self.height);
     }
     callback pip();
     callback drag-by(length, length);
@@ -584,7 +585,9 @@ export component PlayerPage inherits Rectangle {
     // The whole picture: a click pauses, a double click fills the screen,
     // a press held speeds it up.
     picture := TouchArea {
-        mouse-cursor: root.compact && self.pressed ? MouseCursor.grabbing : root.shown ? MouseCursor.default : MouseCursor.none;
+        // (No pointer over a video in picture in picture's note: nothing
+        // plays there.)
+        mouse-cursor: root.compact && self.pressed ? MouseCursor.grabbing : root.shown || (root.elsewhere && !root.compact) ? MouseCursor.default : MouseCursor.none;
         changed mouse-x => { root.idle = 0; }
         changed mouse-y => { root.idle = 0; }
         pointer-event(e) => {

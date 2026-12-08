@@ -299,6 +299,15 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 return hit(hwnd, p.x, p.y, pip) as LRESULT;
             }
             WM_NCMOUSEMOVE => {
+                // (The player hears it too: its controls come back.)
+                let mut at = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
+                ScreenToClient(hwnd, &mut at);
+                let k = scale(hwnd);
+                if pip {
+                    crate::pip::wake();
+                } else {
+                    crate::frame_mouse_moved(at.x as f32 / k, at.y as f32 / k);
+                }
                 let h = w as u32;
                 if is_button(h) {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -370,6 +379,10 @@ pub fn install(window: &slint::Window) -> bool {
     if HWND_.load(Ordering::Relaxed) != 0 {
         return true;
     }
+    window.on_winit_window_event(|w, e| {
+        crate::window_input(e, w.scale_factor());
+        slint::winit_030::EventResult::Propagate
+    });
     window.with_winit_window(|w| {
         let Some(hwnd) = handle(w) else { return };
         unsafe {

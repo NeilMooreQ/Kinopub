@@ -79,6 +79,8 @@ export component PipWindow inherits Window {
     in property <float> saved;
     in property <int> tucked;
     in property <bool> pointer-in: true;
+    /// Bumped: its controls show (the mouse moved, anywhere over it).
+    in property <int> wake;
     property <int> vol-tick;
     property <int> flash;
     property <int> flash-tick;
@@ -113,6 +115,7 @@ export component PipWindow inherits Window {
         saved: root.saved;
         tucked: root.tucked;
         pointer-in: root.pointer-in;
+        wake: root.wake;
         vol-tick: root.vol-tick;
         flash: root.flash;
         flash-tick: root.flash-tick;
@@ -184,8 +187,9 @@ export component AppWindow inherits Window {
     out property <length> bar-mid: root.mac && !root.player-fullscreen ? root.lights-mid : 32px;
     /// macOS: the player's controls came or went; the system buttons follow.
     callback lights-shown(bool);
-    /// The pointer hidden over the playing video (with its controls), or back.
-    callback pointer-shown(bool);
+    /// The pointer hidden over the playing video (with its controls), or
+    /// back; the video's top and height in the window.
+    callback pointer-shown(bool, length, length);
     callback bar-pressed();
     callback pip-toggle();
     callback pip-drag(length, length);
@@ -438,7 +442,7 @@ export component AppWindow inherits Window {
         // Off the player: the window's buttons back (they go with its controls).
         if root.screen != 3 {
             root.lights-shown(true);
-            root.pointer-shown(true);
+            root.pointer-shown(true, 0, 0);
         }
         // Playing: the page at its top (the head is the video).
         if root.screen == 3 {
@@ -732,7 +736,7 @@ export component AppWindow inherits Window {
                 elsewhere: root.pip-native;
                 glass: root.see-through;
                 chrome-shown(on) => { root.lights-shown(on); }
-                pointer-shown(on) => { root.pointer-shown(on); }
+                pointer-shown(on, top, height) => { root.pointer-shown(on, top, height); }
                 pip => { root.pip-toggle(); }
                 drag-by(dx, dy) => { root.pip-drag(dx, dy); }
                 dropped => { root.pip-dropped(); }

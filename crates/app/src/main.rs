@@ -83,22 +83,75 @@ pub fn picture(app: &Rc<App>, url: &str, width: u32, put: impl FnOnce(&Rc<App>, 
     app.images.load(url, width, move |px| on_ui(&weak, move |ui| with_app(|app| put(app, ui, slint::Image::from_rgba8(px)))));
 }
 
-/// The pointer over the window hidden, or back. The page's own «no
-/// pointer» over the picture is applied only as the pointer moves: left
-/// still, it stayed in sight over the video when the controls went. The
-/// window's is applied at once.
-fn pointer_shown(app: &Rc<App>, shown: bool) {
-    use slint::winit_030::WinitWindowAccessor;
-    thread_local! {
-        static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+thread_local! {
+    /// The pointer over the main window, logical px (NaN: not known yet).
+    static POINTER: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((f32::NAN, f32::NAN)) };
+    /// The window's pointer is in sight.
+    static POINTER_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The main window's mouse (its moves, buttons and wheel, from winit's own
+/// events, before the page's): any of it brings the player's controls and
+/// the pointer back — also over the buttons, the bar, the volume, a menu,
+/// where the picture's own area hears no move.
+pub fn window_input(event: &slint::winit_030::winit::event::WindowEvent, scale: f32) {
+    use slint::winit_030::winit::event::WindowEvent;
+    let moved = match event {
+        WindowEvent::CursorMoved { position, .. } => {
+            let at = (position.x as f32 / scale, position.y as f32 / scale);
+            POINTER.with(|p| p.replace(at)) != at
+        }
+        WindowEvent::MouseWheel { .. } | WindowEvent::MouseInput { .. } => true,
+        _ => false,
+    };
+    if moved {
+        mouse_activity();
     }
+}
+
+/// The pointer over the window's own edges or its buttons (Windows tells
+/// these apart from the page: neither the page nor winit hears them), at
+/// (x, y) logical px of the window.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn frame_mouse_moved(x: f32, y: f32) {
+    if POINTER.with(|p| p.replace((x, y))) != (x, y) {
+        mouse_activity();
+    }
+}
+
+/// The mouse did something over the window: the player's controls back
+/// (and the pointer); off the player, the pointer in sight.
+fn mouse_activity() {
+    with_app(|app| {
+        let Some(ui) = app.ui.upgrade() else { return };
+        if ui.get_screen() == 3 {
+            ui.set_player_wake(ui.get_player_wake().wrapping_add(1));
+        } else {
+            // Off the player the pointer is never hidden.
+            pointer_shown(app, true, 0., 0.);
+        }
+    });
+}
+
+/// The controls came or went (`shown`), the video at `top`, `height` in
+/// the window (logical px): the window's pointer hidden only while a video
+/// is watched here — the player open, the video not in picture in picture,
+/// no error — and only over the video (not over the page under it, scrolled
+/// to). Anywhere else, and on any other screen, in sight. (The page's own
+/// «no pointer» over the picture is applied only as the pointer moves: left
+/// still, it stayed in sight; the window's is applied at once.)
+fn pointer_shown(app: &Rc<App>, shown: bool, top: f32, height: f32) {
+    use slint::winit_030::WinitWindowAccessor;
+    let Some(ui) = app.ui.upgrade() else { return };
+    let (_, y) = POINTER.with(|p| p.get());
+    let watching = ui.get_screen() == 3 && !ui.get_pip_native() && ui.get_player_error().is_empty();
+    let over = y.is_finite() && y >= top && y < top + height;
+    let visible = shown || !watching || !over;
     // (winit counts the hides on macOS: each change once.)
-    if SHOWN.replace(shown) == shown {
+    if POINTER_SHOWN.with(|s| s.replace(visible)) == visible {
         return;
     }
-    if let Some(ui) = app.ui.upgrade() {
-        ui.window().with_winit_window(|w| w.set_cursor_visible(shown));
-    }
+    ui.window().with_winit_window(|w| w.set_cursor_visible(visible));
 }
 
 /// A line at the bottom of the window for a moment.
@@ -205,7 +258,7 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_player_pick_quality, |i| player::pick_quality(&app, i));
     on!(app, on_player_pick_speed, |i| player::pick_speed(&app, i));
     on!(app, on_player_pick_output, |i| player::pick_output(&app, i));
-    on!(app, on_pointer_shown, |on| pointer_shown(&app, on));
+    on!(app, on_pointer_shown, |on, top, height| pointer_shown(&app, on, top, height));
     on!(app, on_player_hold_fast, |on| player::hold_fast(&app, on));
     on!(app, on_player_set_volume, |v| player::set_volume(&app, v));
     on!(app, on_player_toggle_mute, || player::toggle_mute(&app));

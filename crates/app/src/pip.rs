@@ -212,6 +212,19 @@ fn small(app: &Rc<App>) -> Option<PipWindow> {
     w.on_volume_by(|d| crate::with_app(|app| crate::player::volume(app, d)));
     w.on_toggle_mute(|| crate::with_app(crate::player::toggle_mute));
     w.on_set_volume(|v| crate::with_app(|app| crate::player::set_volume(app, v)));
+    // The mouse anywhere over it (also over its buttons): its controls back.
+    {
+        use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+        let weak = w.as_weak();
+        w.window().on_winit_window_event(move |_, e| {
+            if matches!(e, WindowEvent::CursorMoved { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::MouseInput { .. })
+                && let Some(w) = weak.upgrade()
+            {
+                w.set_wake(w.get_wake().wrapping_add(1));
+            }
+            EventResult::Propagate
+        });
+    }
     // Closed by the system (Alt+F4): back to the usual window.
     w.window().on_close_requested(|| {
         crate::with_app(leave);
@@ -330,6 +343,15 @@ fn frame_due() {
             }
         });
     }
+}
+
+/// The mouse over the small window's edges: its controls back.
+pub fn wake() {
+    crate::with_app(|app| {
+        if let Some(w) = app.pip.window.borrow().as_ref() {
+            w.set_wake(w.get_wake().wrapping_add(1));
+        }
+    });
 }
 
 /// The small window drawn again (over anything Windows painted on it).

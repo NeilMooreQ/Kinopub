@@ -76,8 +76,9 @@ pub fn install(window: &slint::Window) -> bool {
             ui.on_lights_shown(lights);
         }
     });
-    window.on_winit_window_event(|_, e| {
+    window.on_winit_window_event(|w, e| {
         use winit::event::{ElementState, MouseButton, WindowEvent};
+        crate::window_input(e, w.scale_factor());
         match e {
             WindowEvent::Focused(yes) => crate::eco::active(*yes),
             WindowEvent::Occluded(hidden) => crate::eco::active(!*hidden),
