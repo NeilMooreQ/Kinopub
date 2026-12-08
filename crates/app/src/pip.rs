@@ -332,6 +332,11 @@ fn frame_due() {
     }
 }
 
+/// The small window drawn again (over anything Windows painted on it).
+pub fn repaint() {
+    crate::with_app(redraw_small);
+}
+
 fn redraw_small(app: &Rc<App>) {
     if let Some(w) = app.pip.window.borrow().as_ref() {
         w.window().request_redraw();

@@ -44,11 +44,6 @@ const PIP_STYLE: u32 = WS_CAPTION | WS_THICKFRAME;
 static BARE: AtomicBool = AtomicBool::new(false);
 /// Full screen: no frame of any kind (corners, border, styles).
 static FULL: AtomicBool = AtomicBool::new(false);
-/// On the way out of full screen (and a moment after): Windows' own
-/// drawing of a frame is left out. The window has no frame of its own to
-/// draw, but as its styles and place are put back Windows paints its old
-/// title bar (the Windows 7 one) over the page for a frame or two.
-static QUIET: AtomicBool = AtomicBool::new(false);
 /// Picture in picture: the shape its window keeps while resized (the
 /// video's width / height, as f32 bits; 0: any).
 static SHAPE: AtomicU32 = AtomicU32::new(0);
@@ -248,7 +243,11 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             }
             // No system title bar drawn when the window loses focus (it
             // showed over a full screen); the frame's look stays DWM's.
-            WM_NCACTIVATE => return DefSubclassProc(hwnd, msg, w, -1),
+            WM_NCACTIVATE => {
+                let r = DefSubclassProc(hwnd, msg, w, -1);
+                repaint(pip);
+                return r;
+            }
             // In use or not: the sparing mode follows.
             WM_ACTIVATE if !pip => crate::eco::active(w & 0xFFFF != 0),
             // A new title or icon (winit sets them again with any of the
@@ -263,6 +262,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_VISIBLE as isize));
                 let r = DefSubclassProc(hwnd, msg, w, l);
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                repaint(pip);
                 return r;
             }
             // The themes' own drawing of a title bar and a frame: none here.
@@ -283,7 +283,18 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 }
                 return r;
             }
-            WM_NCPAINT if !pip && (FULL.load(Ordering::Relaxed) || QUIET.load(Ordering::Relaxed)) => return 0,
+            // The window has no frame of its own to paint (it is all page):
+            // Windows' painting of one is never let through. (DWM draws the
+            // shadow and the border by itself; this is only Windows' GDI
+            // frame, the old look, painted over the page.)
+            WM_NCPAINT => {
+                repaint(pip);
+                return 0;
+            }
+            // Windows took the frame from the compositor or gave it back
+            // (full screen, a driver's own full screen): whatever it painted
+            // meanwhile goes under the page again.
+            0x031F /* WM_DWMNCRENDERINGCHANGED */ => repaint(pip),
             WM_NCHITTEST => {
                 let mut p = POINT { x: (l & 0xffff) as i16 as i32, y: ((l >> 16) & 0xffff) as i16 as i32 };
                 ScreenToClient(hwnd, &mut p);
@@ -439,8 +450,27 @@ pub fn pip_rect() -> Option<(i32, i32, i32, i32)> {
 /// one, title bar and all (the Windows 7 look), over the page. On a paused
 /// video nothing drew over it again: it stayed.
 unsafe fn composed_frame(hwnd: HWND) {
-    let on: i32 = 2; // DWMNCRP_ENABLED
-    unsafe { DwmSetWindowAttribute(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, (&on as *const i32).cast(), 4) };
+    // KINOPUB_NC_BASIC=1 (checks): the frame left to Windows itself, as in
+    // its worst moments — every way it could paint one shows.
+    let basic = std::env::var_os("KINOPUB_NC_BASIC").is_some();
+    let policy: i32 = if basic { 1 /* DWMNCRP_DISABLED */ } else { 2 /* DWMNCRP_ENABLED */ };
+    unsafe { DwmSetWindowAttribute(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, (&policy as *const i32).cast(), 4) };
+}
+
+/// The page drawn again at once (over anything Windows painted on the
+/// window: a paused video draws nothing by itself). After the message.
+fn repaint(pip: bool) {
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        if pip {
+            crate::pip::repaint();
+            return;
+        }
+        crate::with_app(|app| {
+            if let Some(ui) = app.ui.upgrade() {
+                slint::ComponentHandle::window(&ui).request_redraw();
+            }
+        })
+    });
 }
 
 /// The page drawn again now and a few times soon (after full screen: over
@@ -626,8 +656,6 @@ pub fn full_screen(on: bool, restore: bool) {
             if !FULL.load(Ordering::Relaxed) {
                 return;
             }
-            QUIET.store(true, Ordering::Relaxed);
-            slint::Timer::single_shot(std::time::Duration::from_millis(500), || QUIET.store(false, Ordering::Relaxed));
             redraw_soon();
             set_full(false);
             if restore {
