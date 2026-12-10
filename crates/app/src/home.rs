@@ -404,28 +404,29 @@ fn load_mine(app: &Rc<App>, generation: u64) {
 fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
     let lib = &app.library;
     let item_of = |id: i64| lib.detail(id).or_else(|| lib.item(id));
-    let news = news(app);
+    let follows = lib.listed("follows");
+    let news = news(app, &follows);
     let with_news = |id: i64, wide: bool| -> Option<CardData> {
         let mut item = item_of(id)?;
         let n = news.get(&id);
-        item.new = n.map_or(0, |n| n.0 as i32);
+        item.new = n.map_or(0, |n| n.new as i32);
         let mut c = card(&item, wide);
-        if let Some((count, Some((s, e)), _)) = n
-            && wide
+        if let Some(n) = n.filter(|n| n.new > 0 && wide)
+            && let Some((s, e)) = n.next
         {
-            c.subtitle = format!("Новых серий: {count} · дальше С{s} Э{e}");
-        } else if let Some((_, _, Some(air))) = n {
+            c.subtitle = format!("Новых серий: {} · дальше С{s} Э{e}", n.new);
+        } else if let Some(air) = n.and_then(|n| n.air.clone()) {
             // When the next one comes out (TMDB, through the server).
-            c.subtitle = air.clone();
+            c.subtitle = air;
         }
         Some(c)
     };
     let server = fetch_cached(&app.client, Source::Watching).unwrap_or_default();
     let mut rows: Vec<(String, i32, Vec<CardData>)> = vec![("Продолжить просмотр".into(), WIDE, continue_cards(app, &server))];
-    let mut fresh: Vec<(i64, usize)> = news.iter().filter(|(_, n)| n.0 > 0).map(|(id, n)| (*id, n.0)).collect();
+    let mut fresh: Vec<(i64, usize)> = follows.iter().filter_map(|id| news.get(id).filter(|n| n.new > 0).map(|n| (*id, n.new))).collect();
     fresh.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     rows.push(("Новые серии".into(), WIDE, fresh.iter().filter_map(|(id, _)| with_news(*id, true)).collect()));
-    rows.push(("Отслеживаю".into(), POSTERS, lib.listed("follows").into_iter().filter_map(|id| with_news(id, false)).collect()));
+    rows.push(("Отслеживаю".into(), POSTERS, follows.iter().filter_map(|id| with_news(*id, false)).collect()));
     rows.push(("Хочу посмотреть".into(), POSTERS, lib.listed("saved").into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
     rows.push(("Просмотрено".into(), POSTERS, lib.watched_films(60).into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
     if !crate::settings::anonymous() {
@@ -461,10 +462,10 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
     }
 }
 
-/// The followed series' news: id → (new episodes, the next to watch).
-/// Through the household server its count (it reads kino.pub every half
-/// hour); else from the title pages kept here.
-fn news(app: &Rc<App>) -> std::collections::HashMap<i64, (usize, Option<(i64, i64)>, Option<String>)> {
+/// The series' news by id: through the household server its answer (it
+/// reads kino.pub every half hour: the followed, and the series in own
+/// lists); for the rest of `series`, from the title pages kept here.
+pub fn news(app: &Rc<App>, series: &[i64]) -> std::collections::HashMap<i64, crate::lists::News> {
     let mut out = std::collections::HashMap::new();
     if app.client.via().is_some() {
         let v: serde_json::Value = app.library.meta("me_follows").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -474,24 +475,31 @@ fn news(app: &Rc<App>) -> std::collections::HashMap<i64, (usize, Option<(i64, i6
             let air = f["air"]["date"].as_str().filter(|d| !d.is_empty()).map(|d| {
                 format!("С{} Э{} — {}", f["air"]["season"].as_i64().unwrap_or(0), f["air"]["number"].as_i64().unwrap_or(0), crate::detail::ru_date(d))
             });
-            out.insert(id, (f["new"].as_u64().unwrap_or(0) as usize, next, air));
+            let done = f["episodes"].as_u64().unwrap_or(0) > 0 && f["watched"].as_u64().unwrap_or(0) > 0 && next.is_none();
+            out.insert(id, crate::lists::News { new: f["new"].as_u64().unwrap_or(0) as usize, next, done, air });
         }
-        return out;
     }
-    for id in app.library.listed("follows") {
-        let Some(item) = app.library.detail(id) else { continue };
-        let mut episodes: Vec<(i64, i64)> = item.seasons.iter().flat_map(|s| s.episodes.iter().map(move |e| (s.number as i64, e.number as i64))).collect();
-        episodes.sort();
-        let watched: std::collections::HashSet<(i64, i64)> =
-            app.library.progress(id).into_iter().filter(|p| p.watched).map(|p| (p.season as i64, p.video as i64)).collect();
-        let last = episodes.iter().rposition(|e| watched.contains(e));
-        let next = match last {
-            Some(i) => episodes.get(i + 1).copied(),
-            None => episodes.first().copied(),
-        };
-        out.insert(id, (last.map_or(0, |i| episodes.len() - i - 1), next, None));
+    for &id in series {
+        if !out.contains_key(&id)
+            && let Some(n) = local_news(app, id)
+        {
+            out.insert(id, n);
+        }
     }
     out
+}
+
+/// A series' news from its title page kept here (none: not kept, or no
+/// episodes in it).
+fn local_news(app: &Rc<App>, id: i64) -> Option<crate::lists::News> {
+    let item = app.library.detail(id)?;
+    let episodes: Vec<(i64, i64)> = item.seasons.iter().flat_map(|s| s.episodes.iter().map(move |e| (s.number as i64, e.number as i64))).collect();
+    if episodes.is_empty() {
+        return None;
+    }
+    let watched: std::collections::HashSet<(i64, i64)> =
+        app.library.progress(id).into_iter().filter(|p| p.watched).map(|p| (p.season as i64, p.video as i64)).collect();
+    Some(crate::lists::news_of(&episodes, &watched))
 }
 
 /// After playing: «Продолжить просмотр» again from the library.

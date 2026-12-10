@@ -97,8 +97,9 @@ pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bo
             item: item.id,
             season: s,
             video: v.number,
-            // Unwatched: from the start; watched: where it was.
-            time: if watched { v.watching.time } else { 0 },
+            // Unwatched: from the start; watched: at the end (seen to the
+            // end, as the player's 90 % — an own list goes by it).
+            time: if watched { v.duration.max(v.watching.time) } else { 0 },
             duration: v.duration,
             watched,
             changed: now,

@@ -15,6 +15,7 @@ mod gl;
 mod home;
 mod images;
 mod library_sync;
+mod lists;
 mod login;
 mod mpv;
 mod nav;
