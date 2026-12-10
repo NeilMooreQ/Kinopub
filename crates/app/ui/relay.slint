@@ -1,57 +1,8 @@
 // The hidden «Мой сервер» sheet (Ctrl+Shift+K): the API through the
 // household's relay: a key, and any name as a label.
-import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
-import { Pill } from "parts.slint";
+import { Pill, Field } from "parts.slint";
 import { Toggle, Row, Group } from "settings.slint";
-
-/// A one-line field.
-component Field inherits Rectangle {
-    in-out property <string> text;
-    in property <string> placeholder;
-    in property <bool> secret;
-    callback accepted();
-    width: 260px;
-    height: 26px;
-    border-radius: 7px;
-    background: #ffffff14;
-    // The focus ring, as the system's fields.
-    border-width: input.has-focus ? 3px : 1px;
-    border-color: input.has-focus ? #0a84ff99 : Theme.hairline;
-    if root.text == "": Text {
-        x: 10px;
-        height: parent.height;
-        text: root.placeholder;
-        color: Theme.muted;
-        font-size: 12px;
-        vertical-alignment: center;
-    }
-    input-keys := EditKeys {
-        width: parent.width;
-        height: parent.height;
-        secret: root.secret;
-        has-text: root.text != "";
-        cut => { input.cut(); }
-        copy => { input.copy(); }
-        paste => { input.paste(); }
-        select-all => { input.select-all(); }
-        undo => { input.undo(); }
-        redo => { input.redo(); }
-    }
-    input := TextInput {
-        x: 10px;
-        width: parent.width - 20px;
-        height: parent.height;
-        text <=> root.text;
-        color: Theme.text;
-        font-size: 12px;
-        vertical-alignment: center;
-        single-line: true;
-        input-type: root.secret ? InputType.password : InputType.text;
-        accepted => { root.accepted(); }
-        key-pressed(e) => { return input-keys.key(e); }
-    }
-}
 
 export component RelaySheet inherits Rectangle {
     in-out property <bool> on;

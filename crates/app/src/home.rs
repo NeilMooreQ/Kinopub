@@ -16,6 +16,8 @@ pub const SERIES: usize = 2;
 pub const ANIME: usize = 3;
 pub const BOOKMARKS: usize = 4;
 pub const SEARCH: usize = 5;
+/// An own list's page (under «Моё»; see `lists`).
+pub const LIST: usize = 6;
 
 #[derive(Clone, Copy)]
 enum Source {
@@ -130,23 +132,49 @@ struct Page {
 pub struct Models {
     pages: [Page; 5],
     tab: usize,
+    /// Where «Моё» was scrolled to when an own list's page opened from it
+    /// (back there: the same place).
+    mine_scroll: f32,
 }
 
 /// A card's data, off the UI thread.
 pub struct CardData {
-    id: i64,
-    title: String,
+    pub(crate) id: i64,
+    pub(crate) title: String,
     pub subtitle: String,
-    art: String,
-    badge: String,
-    rank: i32,
+    pub(crate) art: String,
+    pub(crate) badge: String,
+    pub(crate) rank: i32,
     /// «Фильм · Драма · Боевик» (Top 10: the first genre).
-    meta: String,
+    pub(crate) meta: String,
     /// 0..1 through (the app's own «continue»).
-    progress: f32,
+    pub(crate) progress: f32,
     /// The title's IMDb number (its poster from IMDb), 0 if unknown.
-    imdb: i64,
-    series: bool,
+    pub(crate) imdb: i64,
+    pub(crate) series: bool,
+    /// Watched, at the end of an own list: quieter.
+    pub(crate) dim: bool,
+}
+
+/// A row of «Моё» as built: its title and cards; for an own list, the list
+/// (its id as text), how many are left after the title, the lists' heading
+/// over it, and a note in place of no cards (with its button).
+#[derive(Default)]
+pub(crate) struct Row {
+    pub title: String,
+    pub style: i32,
+    pub cards: Vec<CardData>,
+    pub list: String,
+    pub info: String,
+    pub head: bool,
+    pub note: String,
+    pub action: String,
+}
+
+impl Row {
+    fn plain(title: &str, style: i32, cards: Vec<CardData>) -> Row {
+        Row { title: title.into(), style, cards, ..Default::default() }
+    }
 }
 
 struct HeroData {
@@ -165,6 +193,8 @@ struct HeroData {
 /// The top bar's tab: a page (loaded the first time), or search.
 pub fn pick_tab(app: &Rc<App>, tab: usize) {
     let Some(ui) = app.ui.upgrade() else { return };
+    // Back from an own list's page: «Моё» where it was, as it is now.
+    let from_list = tab == BOOKMARKS && ui.get_tab() == LIST as i32;
     crate::nav::visit(app, crate::nav::Place::Tab(tab));
     crate::player::stop_trailer(app);
     ui.set_tab(tab as i32);
@@ -176,17 +206,33 @@ pub fn pick_tab(app: &Rc<App>, tab: usize) {
     let shown = {
         let m = app.home.borrow();
         let p = &m.pages[tab];
-        p.loaded.then(|| (p.heroes.clone(), p.shelves.clone(), p.error.clone()))
+        (p.loaded || (from_list && p.shelves.is_some())).then(|| (p.heroes.clone(), p.shelves.clone(), p.error.clone(), p.loaded))
     };
     match shown {
-        Some((heroes, shelves, error)) => {
+        Some((heroes, shelves, error, loaded)) => {
             ui.set_heroes(heroes.map(ModelRc::from).unwrap_or_default());
             ui.set_shelves(shelves.map(ModelRc::from).unwrap_or_default());
             ui.set_hero_index(0);
             ui.set_home_error(error.into());
-            ui.set_home_scroll(0.);
+            if from_list {
+                if !loaded {
+                    refresh_mine(app);
+                }
+                ui.set_home_scroll(app.home.borrow().mine_scroll);
+            } else {
+                ui.set_home_scroll(0.);
+            }
         }
         None => load_tab(app, tab),
+    }
+}
+
+/// An own list's page opens: where «Моё» is scrolled to, if it shows.
+pub fn keep_mine_scroll(app: &Rc<App>) {
+    if let Some(ui) = app.ui.upgrade()
+        && ui.get_tab() == BOOKMARKS as i32
+    {
+        app.home.borrow_mut().mine_scroll = ui.get_home_scroll();
     }
 }
 
@@ -240,6 +286,7 @@ fn load_tab(app: &Rc<App>, tab: usize) {
                     loading: true,
                     cards: ModelRc::from(cards.clone()),
                     style: *style,
+                    ..Default::default()
                 })
                 .collect::<Vec<_>>(),
         )));
@@ -399,13 +446,18 @@ fn load_mine(app: &Rc<App>, generation: u64) {
 }
 
 /// «Моё»: what is being watched, the followed series' new episodes, the
-/// followed, the saved for later, the films watched; then kino.pub's
-/// bookmark folders (not when anonymous). Empty shelves are left out.
+/// viewer's own lists (none yet: what they are for), the followed, the
+/// saved for later, the films watched; then kino.pub's bookmark folders (not
+/// when anonymous). Empty shelves are left out (an own list stays, with a
+/// word in place of its cards).
 fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
     let lib = &app.library;
     let item_of = |id: i64| lib.detail(id).or_else(|| lib.item(id));
     let follows = lib.listed("follows");
-    let news = news(app, &follows);
+    let lists = crate::lists::held(app);
+    // The news of the followed and of the series in own lists, in one go.
+    let wanted: Vec<i64> = follows.iter().copied().chain(lists.iter().flat_map(|h| h.series())).collect();
+    let news = news(app, &wanted);
     let with_news = |id: i64, wide: bool| -> Option<CardData> {
         let mut item = item_of(id)?;
         let n = news.get(&id);
@@ -422,19 +474,25 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
         Some(c)
     };
     let server = fetch_cached(&app.client, Source::Watching).unwrap_or_default();
-    let mut rows: Vec<(String, i32, Vec<CardData>)> = vec![("Продолжить просмотр".into(), WIDE, continue_cards(app, &server))];
+    let mut rows = vec![Row::plain("Продолжить просмотр", WIDE, continue_cards(app, &server))];
     let mut fresh: Vec<(i64, usize)> = follows.iter().filter_map(|id| news.get(id).filter(|n| n.new > 0).map(|n| (*id, n.new))).collect();
     fresh.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    rows.push(("Новые серии".into(), WIDE, fresh.iter().filter_map(|(id, _)| with_news(*id, true)).collect()));
-    rows.push(("Отслеживаю".into(), POSTERS, follows.iter().filter_map(|id| with_news(*id, false)).collect()));
-    rows.push(("Хочу посмотреть".into(), POSTERS, lib.listed("saved").into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
-    rows.push(("Просмотрено".into(), POSTERS, lib.watched_films(60).into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
+    rows.push(Row::plain("Новые серии", WIDE, fresh.iter().filter_map(|(id, _)| with_news(*id, true)).collect()));
+    if lists.is_empty() {
+        rows.push(crate::lists::invite());
+    }
+    for (k, h) in lists.iter().enumerate() {
+        rows.push(crate::lists::row(app, h, &news, k == 0));
+    }
+    rows.push(Row::plain("Отслеживаю", POSTERS, follows.iter().filter_map(|id| with_news(*id, false)).collect()));
+    rows.push(Row::plain("Хочу посмотреть", POSTERS, lib.listed("saved").into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
+    rows.push(Row::plain("Просмотрено", POSTERS, lib.watched_films(60).into_iter().filter_map(|id| item_of(id).map(|i| card(&i, false))).collect()));
     if !crate::settings::anonymous() {
         for (id, title) in lib.folders() {
-            rows.push((title, POSTERS, lib.folder_items(id).iter().map(|i| card(i, false)).collect()));
+            rows.push(Row::plain(&title, POSTERS, lib.folder_items(id).iter().map(|i| card(i, false)).collect()));
         }
     }
-    rows.retain(|r| !r.2.is_empty());
+    rows.retain(|r| !r.cards.is_empty() || !r.note.is_empty());
     {
         let mut m = app.home.borrow_mut();
         let p = &mut m.pages[BOOKMARKS];
@@ -443,22 +501,46 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
         }
         let Some(shelves) = p.shelves.clone() else { return };
         // The same rows as shown stay (drawn again in place, their changed
-        // cards only); else the page's rows anew.
+        // cards and words only); else the page's rows anew.
         let same = shelves.row_count() == rows.len()
             && p.cards.len() == rows.len()
-            && rows.iter().enumerate().all(|(n, (title, style, _))| shelves.row_data(n).is_some_and(|s| s.title.as_str() == title && s.style == *style));
-        if !same {
+            && rows.iter().enumerate().all(|(n, r)| {
+                shelves.row_data(n).is_some_and(|s| s.title.as_str() == r.title && s.style == r.style && s.list.as_str() == r.list && s.head == r.head)
+            });
+        if same {
+            for (n, r) in rows.iter().enumerate() {
+                if let Some(mut s) = shelves.row_data(n)
+                    && (s.info.as_str() != r.info || s.note.as_str() != r.note || s.action.as_str() != r.action)
+                {
+                    s.info = r.info.as_str().into();
+                    s.note = r.note.as_str().into();
+                    s.action = r.action.as_str().into();
+                    shelves.set_row_data(n, s);
+                }
+            }
+        } else {
             p.cards.clear();
             shelves.set_vec(vec![]);
-            for (title, style, _) in &rows {
+            for r in &rows {
                 let cards = Rc::new(VecModel::<Card>::default());
                 p.cards.push(cards.clone());
-                shelves.push(Shelf { title: title.as_str().into(), wide: *style == WIDE, loading: !done, cards: ModelRc::from(cards), style: *style });
+                shelves.push(Shelf {
+                    title: r.title.as_str().into(),
+                    wide: r.style == WIDE,
+                    loading: !done,
+                    cards: ModelRc::from(cards),
+                    style: r.style,
+                    list: r.list.as_str().into(),
+                    info: r.info.as_str().into(),
+                    head: r.head,
+                    note: r.note.as_str().into(),
+                    action: r.action.as_str().into(),
+                });
             }
         }
     }
-    for (n, (_, _, cards)) in rows.into_iter().enumerate() {
-        show_shelf(app, BOOKMARKS, generation, n, cards, done);
+    for (n, r) in rows.into_iter().enumerate() {
+        show_shelf(app, BOOKMARKS, generation, n, r.cards, done);
     }
 }
 
@@ -524,6 +606,7 @@ pub fn bookmarks_changed(app: &Rc<App>) {
     if mine_shown(app) {
         refresh_mine(app);
     }
+    crate::lists::changed(app);
 }
 
 /// The viewer's own changed elsewhere (another computer, the server's
@@ -540,6 +623,7 @@ pub fn shown_again(app: &Rc<App>) {
     if mine_shown(app) && !app.home.borrow().pages[BOOKMARKS].loaded {
         refresh_mine(app);
     }
+    crate::lists::shown_again(app);
 }
 
 fn mine_shown(app: &Rc<App>) -> bool {
@@ -779,25 +863,8 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
         TALL => data.truncate(8),
         _ => {}
     }
-    let same = cards.row_count() == data.len() && data.iter().enumerate().all(|(i, c)| cards.row_data(i).is_some_and(|r| r.id as i64 == c.id));
-    if same {
-        // The same titles: only their words and marks change, the art stays
-        // (no flash of the whole row after a film is played).
-        for (i, c) in data.iter().enumerate() {
-            if let Some(mut r) = cards.row_data(i)
-                && (r.badge.as_str() != c.badge || r.subtitle.as_str() != c.subtitle || r.progress != c.progress || r.rank != c.rank)
-            {
-                r.badge = c.badge.as_str().into();
-                r.subtitle = c.subtitle.as_str().into();
-                r.progress = c.progress;
-                r.rank = c.rank;
-                cards.set_row_data(i, r);
-            }
-        }
-    } else {
-        cards.set_vec(vec![]);
-        let logos: Vec<(i64, i64, bool)> = if style == TALL { data.iter().map(|c| (c.id, c.imdb, c.series)).collect() } else { vec![] };
-        fill(app, &cards, data, wide, Target::Shelf { tab, generation, n });
+    let logos: Vec<(i64, i64, bool)> = if style == TALL { data.iter().map(|c| (c.id, c.imdb, c.series)).collect() } else { vec![] };
+    if put_cards(app, &cards, data, wide, Target::Shelf { tab, generation, n }) {
         for (i, (id, imdb, series)) in logos.into_iter().enumerate() {
             card_logo(app, Target::Shelf { tab, generation, n }, i, id, imdb, series);
         }
@@ -810,6 +877,31 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
     }
 }
 
+/// Cards into `cards`: the same titles as shown keep their art, only their
+/// words and marks change (no flash of the whole row after a film is
+/// played); else the cards anew, their art to follow. True if anew.
+pub fn put_cards(app: &Rc<App>, cards: &Rc<VecModel<Card>>, data: Vec<CardData>, wide: bool, target: Target) -> bool {
+    let same = cards.row_count() == data.len() && data.iter().enumerate().all(|(i, c)| cards.row_data(i).is_some_and(|r| r.id as i64 == c.id));
+    if !same {
+        cards.set_vec(vec![]);
+        fill(app, cards, data, wide, target);
+        return true;
+    }
+    for (i, c) in data.iter().enumerate() {
+        if let Some(mut r) = cards.row_data(i)
+            && (r.badge.as_str() != c.badge || r.subtitle.as_str() != c.subtitle || r.progress != c.progress || r.rank != c.rank || r.dim != c.dim)
+        {
+            r.badge = c.badge.as_str().into();
+            r.subtitle = c.subtitle.as_str().into();
+            r.progress = c.progress;
+            r.rank = c.rank;
+            r.dim = c.dim;
+            cards.set_row_data(i, r);
+        }
+    }
+    false
+}
+
 /// Where a card's art goes once loaded.
 #[derive(Clone, Copy)]
 pub enum Target {
@@ -817,6 +909,8 @@ pub enum Target {
     Search { generation: u64 },
     /// «Похожее» on a title's page.
     Similar { generation: u64 },
+    /// An own list's page.
+    List { generation: u64 },
 }
 
 impl Target {
@@ -830,6 +924,7 @@ impl Target {
             }
             Target::Search { generation } => crate::search::cards(app, generation),
             Target::Similar { generation } => crate::detail::similar_cards(app, generation),
+            Target::List { generation } => crate::lists::cards(app, generation),
         }
     }
 }
@@ -859,6 +954,7 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
             meta: c.meta.into(),
             logo: Default::default(),
             has_logo: false,
+            dim: c.dim,
         });
         let id = c.id;
         if imdb && c.imdb > 0 {
@@ -934,6 +1030,7 @@ pub fn card(i: &Item, wide: bool) -> CardData {
         meta: meta(i),
         imdb: i.imdb,
         series: i.is_series(),
+        dim: false,
     }
 }
 

@@ -1,7 +1,10 @@
 //! For checks: what the app does by itself when told through the
 //! environment (a tab, a search, a title, steps a few seconds apart).
 use crate::{App, AppWindow, chrome, detail, home, pip, player, search, with_app};
-use slint::ComponentHandle;
+use slint::{
+    ComponentHandle,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
 use std::rc::Rc;
 
 pub fn start(app: &Rc<App>, ui: &AppWindow) {
@@ -20,6 +23,11 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     }
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `keep` (it among the last searches), `scroll:<px>`, `back`;
+    // `mine`; the own lists: `list:new`, `list:name:<text>`, `list:add:<id>`, `list:open`,
+    // `list:watched:<0|1>`, `list:delete`, `list:confirm`, `lists` (the title page's
+    // «В список»), `menu:<id>` / `menu:pick:<i>` (a card's menu);
+    // as the mouse and the keys: `click:<x>/<y>`, `rclick:<x>/<y>` (the window's
+    // px), `key:esc`, `key:enter`, `key:<text>` (typed);
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
     // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `jump:<±n>` / `vol:<±n>` / `mute` / `toggle` (as the keys, with their marks; `<step>@<file.png>` shoots the window a moment after), `random` (an episode), `pause`, `fail:<why>` / `spin` (the player's error, its loading), `settings`, `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
     // shown, downloaded), `shot:<file.png>`; the window's rect goes to
@@ -150,6 +158,47 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         player::toggle_fullscreen(app);
                     } else if step == "dl" {
                         detail::download_shown_season(app);
+                    } else if step == "mine" {
+                        home::pick_tab(app, home::BOOKMARKS);
+                    } else if step == "list:new" {
+                        // The own lists: the name sheet, a name given.
+                        crate::lists::new_list(app, None);
+                    } else if let Some(name) = step.strip_prefix("list:name:") {
+                        crate::lists::named(app, name);
+                    } else if let Some(id) = step.strip_prefix("list:add:").and_then(|n| n.parse::<i64>().ok()) {
+                        // A title into the first list; its page.
+                        if let Some(l) = app.library.user_lists().first() {
+                            crate::lists::put(app, l.id, id, true);
+                        }
+                    } else if step == "list:open" {
+                        if let Some(l) = app.library.user_lists().first() {
+                            crate::lists::open(app, l.id);
+                        }
+                    } else if let Some(on) = step.strip_prefix("list:watched:") {
+                        ui.set_list_watched(on == "1");
+                        crate::lists::toggle_watched(app, on == "1");
+                    } else if step == "list:delete" {
+                        crate::lists::ask_delete(app);
+                    } else if step == "list:confirm" {
+                        crate::lists::delete(app);
+                    } else if step == "lists" {
+                        // «В список» on the title's page.
+                        crate::lists::picker(app);
+                    } else if let Some(i) = step.strip_prefix("menu:pick:").and_then(|n| n.parse::<i32>().ok()) {
+                        ui.set_card_menu_open(false);
+                        crate::lists::picked(app, i);
+                    } else if let Some(id) = step.strip_prefix("menu:").and_then(|n| n.parse::<i64>().ok()) {
+                        // A card's menu a third into the window (on a list's
+                        // page, as the list's card).
+                        let size = ui.window().size().to_logical(ui.window().scale_factor());
+                        let list = if ui.get_tab() == home::LIST as i32 { ui.get_list_id() } else { Default::default() };
+                        crate::lists::menu(app, id, size.width / 3., size.height / 3., &list);
+                    } else if let Some((x, y)) = step.strip_prefix("click:").and_then(point) {
+                        press(&ui, x, y, PointerEventButton::Left);
+                    } else if let Some((x, y)) = step.strip_prefix("rclick:").and_then(point) {
+                        press(&ui, x, y, PointerEventButton::Right);
+                    } else if let Some(what) = step.strip_prefix("key:") {
+                        keys(&ui, what);
                     } else if let Some(path) = step.strip_prefix("shot:") {
                         player::shot_window(&ui, std::ffi::OsStr::new(path));
                     } else if let Ok(id) = step.parse() {
@@ -180,6 +229,34 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                 });
             });
         }
+    }
+}
+
+/// `x/y`: a point of the window (logical px).
+fn point(s: &str) -> Option<(f32, f32)> {
+    let (x, y) = s.split_once('/')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+/// A click there, as the mouse's: over it, pressed, let go.
+fn press(ui: &AppWindow, x: f32, y: f32, button: PointerEventButton) {
+    let position = slint::LogicalPosition::new(x, y);
+    let w = ui.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed { position, button });
+    w.dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+/// Keys as typed: `esc`, `enter`, or text a letter at a time.
+fn keys(ui: &AppWindow, what: &str) {
+    let texts: Vec<slint::SharedString> = match what {
+        "esc" => vec![Key::Escape.into()],
+        "enter" => vec![Key::Return.into()],
+        t => t.chars().map(|c| c.to_string().into()).collect(),
+    };
+    for text in texts {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text });
     }
 }
 

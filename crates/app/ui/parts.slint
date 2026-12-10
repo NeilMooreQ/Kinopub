@@ -1,3 +1,4 @@
+import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
 
 /// A poster or a wide still on a shelf.
@@ -18,6 +19,8 @@ export struct Card {
     /// The name as a logo (the big cards), over the text.
     logo: image,
     has-logo: bool,
+    /// Watched, shown at the end of an own list: quieter.
+    dim: bool,
 }
 
 /// A line of a small menu: its words, an SF Symbol's name (macOS), a tick.
@@ -48,6 +51,17 @@ export struct Shelf {
     /// 0 posters, 1 wide stills (continue watching), 2 the top 10, 3 big
     /// cards with the name over the art.
     style: int,
+    /// An own list's row: the list (its id as text; empty: none). Its title
+    /// opens the list.
+    list: string,
+    /// After the title, quieter: how many are left of how many.
+    info: string,
+    /// Over it, the own lists' heading: «Мои списки» and «Новый список».
+    head: bool,
+    /// In place of the cards (an empty or watched-through list, no lists
+    /// yet): what is the matter, and a button for it (`action`, empty: none).
+    note: string,
+    action: string,
 }
 
 /// A title in the banner at the top.
@@ -91,6 +105,8 @@ export component Spinner inherits Rectangle {
 export component Pill inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
+    /// What cannot be undone (deleting): red.
+    in property <bool> danger;
     /// A play triangle before the label.
     in property <bool> play;
     /// Drawn natively elsewhere (macOS glass): only its place and the pointer.
@@ -102,7 +118,7 @@ export component Pill inherits Rectangle {
     height: root.small ? 28px : 44px;
     min-width: t.preferred-width + (root.small ? 28px : 44px) + (root.play ? 22px : 0px);
     border-radius: self.height / 2;
-    background: root.bare ? transparent : root.primary ? (ta.has-hover ? #ffffff : Theme.primary) : (ta.has-hover ? Theme.glass-hover : Theme.glass);
+    background: root.bare ? transparent : root.danger ? (ta.has-hover ? Theme.danger.brighter(0.15) : Theme.danger) : root.primary ? (ta.has-hover ? #ffffff : Theme.primary) : (ta.has-hover ? Theme.glass-hover : Theme.glass);
     animate background { duration: 150ms; }
     if root.play && !root.bare: Path {
         x: (parent.width - t.preferred-width - 22px) / 2;
@@ -115,7 +131,7 @@ export component Pill inherits Rectangle {
     t := Text {
         x: (parent.width - self.preferred-width + (root.play ? 22px : 0px)) / 2;
         text: root.label;
-        color: root.bare ? transparent : root.primary ? Theme.on-primary : Theme.text;
+        color: root.bare ? transparent : root.primary && !root.danger ? Theme.on-primary : Theme.text;
         font-size: root.small ? 13px : Theme.size-body;
         font-weight: root.small ? 500 : 600;
     }
@@ -231,6 +247,17 @@ export component Arrow inherits Rectangle {
     }
 }
 
+/// A right click on a card: its menu, at the pointer (the window's x, y).
+component MenuArea inherits TouchArea {
+    callback menu(length, length);
+    mouse-cursor: pointer;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+            root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
+}
+
 /// A card: the art grows a little under the pointer.
 export component PosterCard inherits Rectangle {
     in property <Card> card;
@@ -238,6 +265,7 @@ export component PosterCard inherits Rectangle {
     /// The name and year under the art (off on the home shelves).
     in property <bool> captions: true;
     callback clicked();
+    callback menu(length, length);
     property <length> art-w: root.wide ? Theme.wide-w : Theme.poster-w;
     property <length> art-h: root.wide ? Theme.wide-h : Theme.poster-h;
     property <bool> hot: ta.has-hover;
@@ -280,7 +308,8 @@ export component PosterCard inherits Rectangle {
             width: parent.width;
             height: parent.height;
             image-fit: cover;
-            opacity: root.card.loaded ? 1 : 0;
+            // Watched (at the end of an own list): faded, but for the pointer.
+            opacity: !root.card.loaded ? 0 : root.card.dim && !root.hot ? 0.38 : 1;
             animate opacity { duration: 300ms; }
         }
         // A light from the top-left while hovered, as on Apple TV.
@@ -305,7 +334,7 @@ export component PosterCard inherits Rectangle {
         y: root.art-h + 12px;
         width: parent.width;
         text: root.card.title;
-        color: root.hot ? Theme.text : #d8d8de;
+        color: root.hot ? Theme.text : root.card.dim ? Theme.muted : #d8d8de;
         font-size: Theme.size-card;
         font-weight: 600;
         overflow: elide;
@@ -314,13 +343,13 @@ export component PosterCard inherits Rectangle {
         y: root.art-h + 30px;
         width: parent.width;
         text: root.card.subtitle;
-        color: Theme.muted;
+        color: root.card.dim ? Theme.faint : Theme.muted;
         font-size: Theme.size-small;
         overflow: elide;
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    ta := MenuArea {
         clicked => { root.clicked(); }
+        menu(mx, my) => { root.menu(mx, my); }
     }
     accessible-role: button;
     accessible-label: root.card.title;
@@ -478,6 +507,7 @@ component Lift inherits Rectangle {
 export component WideCard inherits Rectangle {
     in property <Card> card;
     callback clicked();
+    callback menu(length, length);
     width: Theme.wide-w;
     height: Theme.wide-h;
     Lift {
@@ -543,9 +573,9 @@ export component WideCard inherits Rectangle {
             }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    ta := MenuArea {
         clicked => { root.clicked(); }
+        menu(mx, my) => { root.menu(mx, my); }
     }
     accessible-role: button;
     accessible-label: root.card.title;
@@ -555,6 +585,7 @@ export component WideCard inherits Rectangle {
 export component RankCard inherits Rectangle {
     in property <Card> card;
     callback clicked();
+    callback menu(length, length);
     width: Theme.poster-w;
     height: Theme.poster-h;
     Lift {
@@ -584,9 +615,9 @@ export component RankCard inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    ta := MenuArea {
         clicked => { root.clicked(); }
+        menu(mx, my) => { root.menu(mx, my); }
     }
     accessible-role: button;
     accessible-label: root.card.rank + ". " + root.card.title;
@@ -604,6 +635,7 @@ export component TallCard inherits Rectangle {
     in property <int> tick;
     callback clicked();
     callback hover(bool);
+    callback menu(length, length);
     width: 300px;
     height: 380px;
     Lift {
@@ -672,11 +704,275 @@ export component TallCard inherits Rectangle {
             }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    ta := MenuArea {
         clicked => { root.clicked(); }
+        menu(mx, my) => { root.menu(mx, my); }
         changed has-hover => { root.hover(self.has-hover); }
     }
     accessible-role: button;
     accessible-label: root.card.title;
+}
+
+/// A menu's sheet: dark, with a hairline and a shadow.
+export component Sheet inherits Rectangle {
+    border-radius: 12px;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.hairline;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: Theme.menu-shadow;
+}
+
+/// A row of a small menu: a label, hover highlight; `ticks`: room on the
+/// left for a tick (`checked`), as the system's menus with marks.
+export component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> ticks;
+    in property <bool> checked;
+    callback picked();
+    height: 34px;
+    border-radius: 8px;
+    background: mra.has-hover ? #ffffff18 : transparent;
+    if root.checked: Path {
+        x: 12px;
+        width: 12px;
+        height: 10px;
+        commands: "M 1 5 L 4.5 8.5 L 11 1";
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+    }
+    Text {
+        x: root.ticks ? 34px : 12px;
+        width: parent.width - self.x - 12px;
+        text: root.label;
+        color: Theme.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    mra := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+}
+
+/// A one-line field; Esc says so (`escaped`).
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> secret;
+    in property <length> size: 12px;
+    callback accepted();
+    callback escaped();
+    public function focus-field() {
+        input.focus();
+    }
+    /// Focused with what is in it chosen (typed over, as a name renamed).
+    public function focus-all() {
+        input.focus();
+        input.select-all();
+    }
+    width: 260px;
+    height: 26px;
+    border-radius: 7px;
+    background: #ffffff14;
+    // The focus ring, as the system's fields.
+    border-width: input.has-focus ? 3px : 1px;
+    border-color: input.has-focus ? #0a84ff99 : Theme.hairline;
+    if root.text == "": Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: root.size;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input-keys := EditKeys {
+        width: parent.width;
+        height: parent.height;
+        secret: root.secret;
+        has-text: root.text != "";
+        cut => { input.cut(); }
+        copy => { input.copy(); }
+        paste => { input.paste(); }
+        select-all => { input.select-all(); }
+        undo => { input.undo(); }
+        redo => { input.redo(); }
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: root.size;
+        vertical-alignment: center;
+        single-line: true;
+        // The chosen text in the focus ring's blue.
+        selection-background-color: #0a84ff73;
+        selection-foreground-color: Theme.text;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accepted => { root.accepted(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.escaped();
+                return accept;
+            }
+            return input-keys.key(e);
+        }
+    }
+}
+
+/// A small sheet in the middle of the window, the page dimmed under it (a
+/// click there is `cancel`).
+component Modal inherits Rectangle {
+    in property <length> sheet-width: 460px;
+    callback cancel();
+    background: #000000a0;
+    TouchArea {
+        clicked => { root.cancel(); }
+    }
+    sheet := Rectangle {
+        width: min(root.sheet-width, root.width - 48px);
+        height: round(min(root.height - 48px, col.preferred-height + 44px) / 1px) * 1px;
+        x: round((root.width - self.width) / 2 / 1px) * 1px;
+        y: round((root.height - self.height) / 2 / 1px) * 1px;
+        border-radius: 20px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #000000c0;
+        clip: true;
+        TouchArea {}
+        col := VerticalLayout {
+            x: 24px;
+            y: 22px;
+            width: sheet.width - 48px;
+            height: self.preferred-height;
+            spacing: 18px;
+            @children
+        }
+    }
+}
+
+/// A name to give: a new own list, or a list renamed. Enter gives it; Esc
+/// or a click beside lets it be.
+export component NameSheet inherits Modal {
+    in property <string> heading;
+    in property <string> action;
+    in-out property <string> text;
+    callback done(string);
+    init => { field.focus-all(); }
+    Text {
+        text: root.heading;
+        color: Theme.text;
+        font-size: 22px;
+        font-weight: 800;
+    }
+    Rectangle {
+        height: 40px;
+        field := Field {
+            width: parent.width;
+            height: parent.height;
+            size: Theme.size-body;
+            text <=> root.text;
+            placeholder: "Например, «С друзьями: документалки»";
+            accepted => { root.done(root.text); }
+            escaped => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: end;
+        Pill {
+            small: true;
+            label: "Отмена";
+            clicked => { root.cancel(); }
+        }
+        Pill {
+            small: true;
+            primary: true;
+            label: root.action;
+            clicked => { root.done(root.text); }
+        }
+    }
+}
+
+/// A question before what cannot be undone: what it is, and the red button.
+export component ConfirmSheet inherits Modal {
+    in property <string> heading;
+    in property <string> text;
+    in property <string> action;
+    callback done();
+    Text {
+        text: root.heading;
+        color: Theme.text;
+        font-size: 22px;
+        font-weight: 800;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.text;
+        color: Theme.muted;
+        font-size: Theme.size-body;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: end;
+        Pill {
+            small: true;
+            label: "Отмена";
+            clicked => { root.cancel(); }
+        }
+        Pill {
+            small: true;
+            danger: true;
+            label: root.action;
+            clicked => { root.done(); }
+        }
+    }
+}
+
+/// A card's menu over the page (not on macOS: there the system's own), at
+/// the pointer and kept inside the window; a click beside it closes it.
+export component CardMenu inherits Rectangle {
+    in property <[MenuEntry]> entries;
+    in property <length> at-x;
+    in property <length> at-y;
+    callback picked(int);
+    callback cancel();
+    TouchArea {
+        clicked => { root.cancel(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.cancel();
+            }
+        }
+    }
+    Rectangle {
+        width: 290px;
+        height: ml.preferred-height;
+        x: max(8px, min(root.at-x, root.width - self.width - 8px));
+        // Below the pointer; above it near the window's bottom.
+        y: root.at-y + self.height + 8px > root.height ? max(8px, root.at-y - self.height) : root.at-y;
+        Sheet { }
+        TouchArea {}
+        ml := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            for e[i] in root.entries: MenuRow {
+                label: e.label;
+                ticks: true;
+                checked: e.checked;
+                picked => { root.picked(i); }
+            }
+        }
+    }
 }

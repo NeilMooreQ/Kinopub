@@ -29,7 +29,8 @@ pub fn hero_shown(app: &Rc<App>, id: i32) {
     if ui.get_home_scroll() < -60. {
         return;
     }
-    if ui.get_screen() != 1 || ui.get_tab() == crate::home::SEARCH as i32 || id <= 0 {
+    // (Search and an own list's page have no banner.)
+    if ui.get_screen() != 1 || ui.get_tab() >= crate::home::SEARCH as i32 || id <= 0 {
         return;
     }
     wait_trailer(app, 1, i64::from(id), 2500);
@@ -80,7 +81,7 @@ pub(super) fn start_trailer(app: &Rc<App>, id: i64, url: String) {
     let page = if screen == 4 { 1 } else { screen };
     if app.player.trailers.trailer_for.get() != id
         || ui.get_screen() != page
-        || (page == 1 && ui.get_tab() == crate::home::SEARCH as i32)
+        || (page == 1 && ui.get_tab() >= crate::home::SEARCH as i32)
         || ui.get_settings_open()
         || app.player.now.borrow().is_some()
         || crate::eco::on()

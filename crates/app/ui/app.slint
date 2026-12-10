@@ -1,15 +1,15 @@
 // Inter (OFL): the app's face, close to Apple's own; built into the exe.
 import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero, Held, Pill, MenuEntry, Menus } from "parts.slint";
+import { Card, Shelf, Hero, Held, Pill, MenuEntry, Menus, NameSheet, ConfirmSheet, CardMenu } from "parts.slint";
 import { HomePage, Chip, Bar } from "home.slint";
 import { LoginPage } from "login.slint";
-import { Detail, Episode, DetailPage, SaveFolder, Person, Fact } from "detail.slint";
+import { Detail, Episode, DetailPage, ListPick, Person, Fact } from "detail.slint";
 import { PlayerPage, Pane, Panes } from "player.slint";
 import { SettingsSheet } from "settings.slint";
 import { RelaySheet } from "relay.slint";
 
-export { Card, Shelf, Hero, Detail, Episode, SaveFolder, Person, Fact, Pane, Panes, Chip, Bar, MenuEntry, Menus }
+export { Card, Shelf, Hero, Detail, Episode, ListPick, Person, Fact, Pane, Panes, Chip, Bar, MenuEntry, Menus }
 
 /// macOS: a see-through layer over the window, the page's floating controls
 /// drawn on it (labels, icons, their highlight) over the system's glass,
@@ -374,8 +374,61 @@ export component AppWindow inherits Window {
     in property <[Fact]> languages;
     in property <[Fact]> quality-facts;
     callback detail-save-in(int);
-    in property <[SaveFolder]> save-folders;
+    callback detail-lists();
+    callback detail-save-new(string);
+    in property <[ListPick]> save-folders;
     in-out property <bool> save-open;
+    /// The open title is in an own list.
+    in property <bool> detail-listed;
+    // The own lists: on «Моё» (one opened, a new one, a note's button) and
+    // a list's page (see HomePage).
+    callback list-open(string);
+    callback list-new();
+    callback list-action(string);
+    in property <string> list-title;
+    in property <string> list-info;
+    in property <[Card]> list-cards;
+    in property <string> list-note;
+    in property <string> list-id;
+    in-out property <bool> list-watched;
+    callback list-toggle(bool);
+    callback list-random();
+    callback list-rename();
+    callback list-delete();
+    /// A name to give (a new list, a list renamed): the sheet.
+    in-out property <bool> name-open;
+    in property <string> name-heading;
+    in property <string> name-action;
+    in-out property <string> name-text;
+    callback name-done(string);
+    callback name-cancel();
+    /// A question before what cannot be undone (a list deleted).
+    in-out property <bool> confirm-open;
+    in property <string> confirm-heading;
+    in property <string> confirm-text;
+    in property <string> confirm-action;
+    callback confirm-done();
+    callback confirm-cancel();
+    /// A card's right click (the window's x, y; the own list it is shown in,
+    /// or empty). Not on macOS (the system's menu there): its lines over the
+    /// page at the pointer, one picked.
+    callback card-menu(int, length, length, string);
+    in-out property <bool> card-menu-open;
+    in property <[MenuEntry]> card-menu-entries;
+    in property <length> card-menu-x;
+    in property <length> card-menu-y;
+    callback card-menu-pick(int);
+    changed name-open => {
+        if !self.name-open {
+            keys.focus();
+        }
+    }
+    // «В список» closed (by a click beside it too, its field gone with it).
+    changed save-open => {
+        if !self.save-open {
+            keys.focus();
+        }
+    }
     // The player.
     in property <string> player-title;
     in property <string> player-subtitle;
@@ -474,6 +527,18 @@ export component AppWindow inherits Window {
                 root.relay-cancel();
                 return accept;
             }
+            if e.text == Key.Escape && root.card-menu-open {
+                root.card-menu-open = false;
+                return accept;
+            }
+            if e.text == Key.Escape && root.confirm-open {
+                root.confirm-cancel();
+                return accept;
+            }
+            if e.text == Key.Escape && root.name-open {
+                root.name-cancel();
+                return accept;
+            }
             if e.modifiers.alt && e.text == Key.LeftArrow {
                 root.nav-back();
                 return accept;
@@ -513,6 +578,11 @@ export component AppWindow inherits Window {
             }
             if e.text == Key.Escape && root.settings-open {
                 root.settings-close();
+                return accept;
+            }
+            // «В список» over the title's page: it closes, the page stays.
+            if e.text == Key.Escape && root.screen == 2 && root.save-open {
+                root.save-open = false;
                 return accept;
             }
             if e.text == Key.Escape && root.screen == 2 {
@@ -609,6 +679,20 @@ export component AppWindow inherits Window {
             search-genres: root.search-genres;
             search-countries: root.search-countries;
             search-filter => { root.search-filter(); }
+            card-menu(id, mx, my, l) => { root.card-menu(id, mx, my, l); }
+            list-open(l) => { root.list-open(l); }
+            list-new => { root.list-new(); }
+            list-action(l) => { root.list-action(l); }
+            list-title: root.list-title;
+            list-info: root.list-info;
+            list-cards: root.list-cards;
+            list-note: root.list-note;
+            list-id: root.list-id;
+            list-watched <=> root.list-watched;
+            list-toggle(on) => { root.list-toggle(on); }
+            list-random => { root.list-random(); }
+            list-rename => { root.list-rename(); }
+            list-delete => { root.list-delete(); }
 
             search(t) => { root.search(t); }
             open(id) => { root.open-item(id); }
@@ -669,8 +753,13 @@ export component AppWindow inherits Window {
             quality: root.quality-facts;
             open(id) => { root.open-item(id); }
             save-in(i) => { root.detail-save-in(i); }
+            lists => { root.detail-lists(); }
+            save-new(name) => { root.detail-save-new(name); }
             save-folders: root.save-folders;
             save-open <=> root.save-open;
+            listed: root.detail-listed;
+            card-menu(id, mx, my) => { root.card-menu(id, mx, my, ""); }
+            field-left => { keys.focus(); }
             if root.screen == 3: PlayerPage {
                 video: root.video-frame;
                 title: root.player-title;
@@ -797,6 +886,32 @@ export component AppWindow inherits Window {
             y: root.height - self.height;
             height: 64px;
             background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg-clear 100%);
+        }
+        // Over the page and its edge: a card's menu, a name to give, a
+        // question before deleting.
+        if root.card-menu-open: CardMenu {
+            entries: root.card-menu-entries;
+            at-x: root.card-menu-x;
+            at-y: root.card-menu-y;
+            picked(i) => {
+                root.card-menu-open = false;
+                root.card-menu-pick(i);
+            }
+            cancel => { root.card-menu-open = false; }
+        }
+        if root.name-open: NameSheet {
+            heading: root.name-heading;
+            action: root.name-action;
+            text <=> root.name-text;
+            done(t) => { root.name-done(t); }
+            cancel => { root.name-cancel(); }
+        }
+        if root.confirm-open: ConfirmSheet {
+            heading: root.confirm-heading;
+            text: root.confirm-text;
+            action: root.confirm-action;
+            done => { root.confirm-done(); }
+            cancel => { root.confirm-cancel(); }
         }
         // The window's buttons (drawn; Windows handles them).
         if root.caption-room > 0: HorizontalLayout {

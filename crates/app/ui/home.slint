@@ -1,6 +1,7 @@
 import { EditKeys } from "edit.slint";
 import { Theme } from "theme.slint";
-import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton, Spinner, Menus } from "parts.slint";
+import { Card, Shelf, Hero, Pill, Arrow, PosterCard, Wheel, WideCard, RankCard, TallCard, Scroller, Badge, MuteButton, Spinner, Menus, Sheet, MenuRow, Chevron } from "parts.slint";
+import { Toggle } from "settings.slint";
 
 /// A floating control drawn over native glass (macOS): the page keeps it
 /// (its place, the pointer, clicks) but draws nothing; a layer of its own
@@ -73,6 +74,13 @@ component ShelfRow inherits Rectangle {
     in property <int> tick;
     callback card-hover(int, bool);
     callback open(int);
+    /// A card's right click: its menu at the window's x, y.
+    callback menu(int, length, length);
+    /// An own list's: its title (opens it), the heading's «Новый список»,
+    /// the note's button.
+    callback open-list(string);
+    callback new-list();
+    callback note-action(string);
     /// Its place among the page's rows, and the window's height: a row of
     /// big cards says when it is in sight (their trailers take turns).
     in property <int> index;
@@ -85,22 +93,56 @@ component ShelfRow inherits Rectangle {
     property <length> art-w: root.shelf.style == 1 ? Theme.wide-w : root.shelf.style == 3 ? 300px : Theme.poster-w;
     property <length> art-h: root.shelf.style == 1 ? Theme.wide-h : root.shelf.style == 3 ? 380px : Theme.poster-h;
     property <length> step: self.art-w + 18px;
-    /// Loaded and nothing in it: not shown at all.
-    property <bool> empty: !root.shelf.loading && root.shelf.cards.length == 0;
+    /// The own lists' heading over the row.
+    property <length> head-h: root.shelf.head ? 44px : 0px;
+    /// Loaded and nothing in it (nor a note in its place): not shown at all.
+    property <bool> empty: !root.shelf.loading && root.shelf.cards.length == 0 && root.shelf.note == "";
+    /// A note in place of the cards (an own list empty or all watched, no
+    /// lists yet): its card, lower than the cards.
+    property <bool> noted: !root.shelf.loading && root.shelf.cards.length == 0 && root.shelf.note != "";
+    property <length> body-h: root.noted ? 168px : root.art-h;
     visible: !root.empty;
     // The gap to the next row is the row's own (the page's column has none,
     // so an empty row takes no room).
-    height: root.empty ? 0 : 34px + 14px + self.art-h + 30px + 26px;
-    HorizontalLayout {
+    height: root.empty ? 0 : root.head-h + 34px + 14px + self.body-h + 30px + 26px;
+    if root.shelf.head: HorizontalLayout {
         x: Theme.side;
         y: 0;
+        width: self.preferred-width;
+        height: 28px;
+        spacing: 14px;
+        Text {
+            text: "Мои списки";
+            color: Theme.muted;
+            font-size: Theme.size-card;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Pill {
+            small: true;
+            label: "＋ Новый список";
+            clicked => { root.new-list(); }
+        }
+    }
+    title-line := HorizontalLayout {
+        x: Theme.side;
+        y: root.head-h;
+        width: self.preferred-width;
         height: 30px;
-        spacing: 6px;
+        spacing: 8px;
         Text {
             text: root.shelf.title;
             color: Theme.text;
             font-size: Theme.size-shelf;
             font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.shelf.info != "": Text {
+            text: root.shelf.info;
+            color: Theme.muted;
+            font-size: Theme.size-shelf;
+            font-weight: 600;
             vertical-alignment: center;
         }
         VerticalLayout {
@@ -109,19 +151,29 @@ component ShelfRow inherits Rectangle {
                 width: 7px;
                 height: 12px;
                 commands: "M 1 1 L 6 6 L 1 11";
-                stroke: Theme.muted;
+                stroke: tla.has-hover ? Theme.text : Theme.muted;
                 stroke-width: 2px;
             }
         }
+    }
+    // An own list's title opens the list.
+    tla := TouchArea {
+        x: Theme.side;
+        y: root.head-h;
+        width: title-line.preferred-width;
+        height: 30px;
+        enabled: root.shelf.list != "";
+        mouse-cursor: root.shelf.list != "" ? pointer : default;
+        clicked => { root.open-list(root.shelf.list); }
     }
     // Room around the cards for a lifted card's shadow (the list clips):
     // over the title above, into the next shelf's gap below.
     Scroller {
         step: root.step;
-        band-y: 34px + 14px - 30px;
-        band-h: 30px + root.art-h + 56px;
+        band-y: root.head-h + 34px + 14px - 30px;
+        band-h: 30px + root.body-h + 56px;
         pad-top: 30px;
-        arrow-y: 34px + 14px + root.art-h / 2 - 20px;
+        arrow-y: root.head-h + 34px + 14px + root.body-h / 2 - 20px;
         if root.shelf.loading && root.shelf.cards.length == 0: Rectangle {
             width: 6 * root.step;
             height: root.art-h;
@@ -134,6 +186,35 @@ component ShelfRow inherits Rectangle {
                 background: Theme.surface;
             }
         }
+        // An own list with nothing to show (empty, all watched), or no lists
+        // yet: a word in place of the cards, and what to do.
+        if root.noted: Rectangle {
+            width: min(600px, root.width - 2 * Theme.side);
+            height: root.body-h;
+            border-radius: Theme.r-card;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.hairline;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 18px;
+                alignment: center;
+                Text {
+                    text: root.shelf.note;
+                    color: Theme.on-art-soft;
+                    font-size: Theme.size-body;
+                    wrap: word-wrap;
+                }
+                if root.shelf.action != "": HorizontalLayout {
+                    alignment: start;
+                    Pill {
+                        small: true;
+                        label: root.shelf.action;
+                        clicked => { root.note-action(root.shelf.list); }
+                    }
+                }
+            }
+        }
         for c in root.shelf.cards: Rectangle {
             width: root.art-w;
             height: root.art-h;
@@ -141,14 +222,17 @@ component ShelfRow inherits Rectangle {
                 card: c;
                 captions: false;
                 clicked => { root.open(c.id); }
+                menu(mx, my) => { root.menu(c.id, mx, my); }
             }
             if root.shelf.style == 1: WideCard {
                 card: c;
                 clicked => { root.open(c.id); }
+                menu(mx, my) => { root.menu(c.id, mx, my); }
             }
             if root.shelf.style == 2: RankCard {
                 card: c;
                 clicked => { root.open(c.id); }
+                menu(mx, my) => { root.menu(c.id, mx, my); }
             }
             if root.shelf.style == 3: TallCard {
                 card: c;
@@ -159,8 +243,218 @@ component ShelfRow inherits Rectangle {
                 tick: root.tick;
                 hover(on) => { root.card-hover(c.id, on); }
                 clicked => { root.open(c.id); }
+                menu(mx, my) => { root.menu(c.id, mx, my); }
             }
         }
+    }
+}
+
+/// Posters in rows with their names under them: the search's results, an
+/// own list's titles. Scrolled by the wheel.
+component PosterGrid inherits Flickable {
+    in property <[Card]> cards;
+    callback open(int);
+    callback menu(int, length, length);
+    property <length> step-x: Theme.poster-w + 18px;
+    property <length> step-y: Theme.poster-h + 50px + 22px;
+    property <int> cols: max(1, floor((root.width - 2 * Theme.side + 18px) / self.step-x));
+    content-height: ceil(root.cards.length / root.cols) * root.step-y + 40px;
+    interactive: false;
+    animate content-y { duration: 180ms; easing: ease-out; }
+    Wheel {
+        width: root.width;
+        height: root.content-height;
+        offset <=> root.content-y;
+        room: root.content-height - root.height;
+        for c[i] in root.cards: PosterCard {
+            x: Theme.side + mod(i, root.cols) * root.step-x;
+            y: 14px + floor(i / root.cols) * root.step-y;
+            card: c;
+            clicked => { root.open(c.id); }
+            menu(mx, my) => { root.menu(c.id, mx, my); }
+        }
+    }
+}
+
+/// An own list: ‹ Моё, its name, how many are in it and how many watched;
+/// the watched shown or not, one of the rest at random, «⋯» (renamed,
+/// deleted); then its titles. The page's own scroll.
+component ListPage inherits Rectangle {
+    /// The list (its id as text): another, its titles from the top.
+    in property <string> list;
+    changed list => { grid.content-y = 0; }
+    in property <string> title;
+    in property <string> info;
+    in property <[Card]> cards;
+    /// Nothing to show: why (empty, all watched).
+    in property <string> note;
+    in-out property <bool> watched;
+    callback toggled(bool);
+    callback random();
+    callback rename();
+    callback delete();
+    callback back();
+    callback open(int);
+    callback menu(int, length, length);
+    // ‹ Моё
+    back-line := HorizontalLayout {
+        x: Theme.side;
+        y: 76px;
+        width: self.preferred-width;
+        height: 22px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Chevron {
+                size: 12px;
+                ink: bta.has-hover ? Theme.text : Theme.muted;
+            }
+        }
+        Text {
+            text: "Моё";
+            color: bta.has-hover ? Theme.text : Theme.muted;
+            font-size: Theme.size-body;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    bta := TouchArea {
+        x: back-line.x;
+        y: back-line.y;
+        width: back-line.width;
+        height: back-line.height;
+        mouse-cursor: pointer;
+        clicked => { root.back(); }
+    }
+    Text {
+        x: Theme.side;
+        y: 102px;
+        width: root.width - 2 * Theme.side;
+        text: root.title;
+        color: Theme.text;
+        font-size: 34px;
+        font-weight: 800;
+        overflow: elide;
+    }
+    Text {
+        x: Theme.side;
+        y: 150px;
+        text: root.info;
+        color: Theme.muted;
+        font-size: Theme.size-body;
+    }
+    HorizontalLayout {
+        x: Theme.side;
+        y: 182px;
+        width: self.preferred-width;
+        height: 32px;
+        spacing: 18px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Toggle {
+                    on <=> root.watched;
+                    toggled(on) => { root.toggled(on); }
+                }
+            }
+            Text {
+                text: "Показывать просмотренные";
+                color: Theme.text;
+                font-size: Theme.size-card;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Pill {
+                small: true;
+                label: "Случайный";
+                clicked => { root.random(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            more-b := Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: self.height / 2;
+                background: mta.has-hover ? Theme.glass-hover : Theme.glass;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    for d in 3: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 3px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: Theme.text;
+                        }
+                    }
+                }
+                mta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if Menus.native {
+                            let i = Menus.pop([
+                                { label: "Переименовать", symbol: "pencil" },
+                                { label: "Удалить список", symbol: "trash" },
+                            ], more-b.absolute-position.x, more-b.absolute-position.y + more-b.height + 6px);
+                            if i == 0 { root.rename(); }
+                            if i == 1 { root.delete(); }
+                        } else {
+                            more.show();
+                        }
+                    }
+                }
+                more := PopupWindow {
+                    x: 0;
+                    y: parent.height + 6px;
+                    width: 220px;
+                    height: mlm.preferred-height;
+                    Sheet { }
+                    mlm := VerticalLayout {
+                        padding: 6px;
+                        spacing: 2px;
+                        // Closed first: a popup closing gives the focus back
+                        // to where it was, away from the name sheet's field.
+                        MenuRow {
+                            label: "Переименовать";
+                            picked => {
+                                more.close();
+                                root.rename();
+                            }
+                        }
+                        MenuRow {
+                            label: "Удалить список";
+                            picked => {
+                                more.close();
+                                root.delete();
+                            }
+                        }
+                    }
+                }
+                accessible-role: button;
+                accessible-label: "Ещё";
+            }
+        }
+    }
+    grid := PosterGrid {
+        y: 228px;
+        height: root.height - 228px;
+        cards: root.cards;
+        open(id) => { root.open(id); }
+        menu(id, mx, my) => { root.menu(id, mx, my); }
+    }
+    if root.note != "": Text {
+        x: Theme.side;
+        y: 250px;
+        width: min(560px, root.width - 2 * Theme.side);
+        text: root.note;
+        color: Theme.muted;
+        font-size: Theme.size-body;
+        wrap: word-wrap;
     }
 }
 
@@ -532,9 +826,8 @@ component SearchView inherits Rectangle {
     property <[string]> menu-items: root.menu == 1 ? root.genres : root.menu == 2 ? root.countries : root.menu == 3 ? root.years-list : root.menu == 4 ? root.rating-list : root.sort-list;
     property <int> menu-at: root.menu == 1 ? root.genre : root.menu == 2 ? root.country : root.menu == 3 ? root.years : root.menu == 4 ? root.rating : root.sort;
     property <bool> any: root.kind != 0 || root.genre != 0 || root.country != 0 || root.years != 0 || root.rating != 0 || root.sort != 0;
-    property <length> step-x: Theme.poster-w + 18px;
-    property <length> step-y: Theme.poster-h + 50px + 22px;
-    property <int> cols: max(1, floor((root.width - 2 * Theme.side + 18px) / self.step-x));
+    /// A result's right click: its menu at the window's x, y.
+    callback card-menu(int, length, length);
     public function focus-field() {
         field.focus();
     }
@@ -782,24 +1075,12 @@ component SearchView inherits Rectangle {
             }
         }
     }
-    grid := Flickable {
+    PosterGrid {
         y: 262px;
         height: parent.height - 262px;
-        content-height: ceil(root.results.length / root.cols) * root.step-y + 40px;
-        interactive: false;
-        animate content-y { duration: 180ms; easing: ease-out; }
-        Wheel {
-            width: grid.width;
-            height: grid.content-height;
-            offset <=> grid.content-y;
-            room: grid.content-height - grid.height;
-            for c[i] in root.results: PosterCard {
-                x: Theme.side + mod(i, root.cols) * root.step-x;
-                y: 14px + floor(i / root.cols) * root.step-y;
-                card: c;
-                clicked => { root.open(c.id); }
-            }
-        }
+        cards: root.results;
+        open(id) => { root.open(id); }
+        menu(id, mx, my) => { root.card-menu(id, mx, my); }
     }
     // The open list (a click outside closes it).
     if root.menu != 0: TouchArea {
@@ -879,7 +1160,8 @@ export component HomePage inherits Rectangle {
     in property <string> error;
     in-out property <int> hero-index;
     in-out property <length> scroll <=> page.content-y;
-    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск.
+    /// 0 Главная, 1 Фильмы, 2 Сериалы, 3 Аниме, 4 Моё, 5 Поиск, 6 an own
+    /// list (under «Моё»).
     in property <int> tab;
     in property <[Card]> results;
     in property <string> search-status;
@@ -899,6 +1181,25 @@ export component HomePage inherits Rectangle {
     in property <[string]> search-genres;
     in property <[string]> search-countries;
     callback search-filter();
+    /// A card's right click (the window's x, y; the own list it is shown in,
+    /// as text, or empty).
+    callback card-menu(int, length, length, string);
+    /// The own lists on «Моё»: one opened, a new one, a note's button.
+    callback list-open(string);
+    callback list-new();
+    callback list-action(string);
+    /// An own list's page (the tab 6, under «Моё»).
+    in property <string> list-title;
+    in property <string> list-info;
+    in property <[Card]> list-cards;
+    in property <string> list-note;
+    /// The list's id as text (its cards' menus say where they are).
+    in property <string> list-id;
+    in-out property <bool> list-watched;
+    callback list-toggle(bool);
+    callback list-random();
+    callback list-rename();
+    callback list-delete();
 
     callback open(int);
     callback play(int);
@@ -1006,9 +1307,33 @@ export component HomePage inherits Rectangle {
                     tick: root.video-tick;
                     card-hover(id, on) => { root.card-hover(id, on); }
                     open(id) => { root.open(id); }
+                    menu(id, mx, my) => { root.card-menu(id, mx, my, s.list); }
+                    open-list(l) => { root.list-open(l); }
+                    new-list => { root.list-new(); }
+                    note-action(l) => { root.list-action(l); }
                 }
             }
         }
+    }
+    ListPage {
+        visible: root.tab == 6;
+        opacity: root.settled ? 1 : 0;
+        x: root.settled ? 0 : root.from-side * 48px;
+        animate opacity { duration: root.settled ? 280ms : 0ms; easing: ease-out; }
+        animate x { duration: root.settled ? 320ms : 0ms; easing: ease-out; }
+        list: root.list-id;
+        title: root.list-title;
+        info: root.list-info;
+        cards: root.list-cards;
+        note: root.list-note;
+        watched <=> root.list-watched;
+        toggled(on) => { root.list-toggle(on); }
+        random => { root.list-random(); }
+        rename => { root.list-rename(); }
+        delete => { root.list-delete(); }
+        back => { root.pick-tab(4); }
+        open(id) => { root.open(id); }
+        menu(id, mx, my) => { root.card-menu(id, mx, my, root.list-id); }
     }
     search := SearchView {
         visible: root.tab == 5;
@@ -1036,6 +1361,7 @@ export component HomePage inherits Rectangle {
         countries: root.search-countries;
         filter => { root.search-filter(); }
         open(id) => { root.open(id); }
+        card-menu(id, mx, my) => { root.card-menu(id, mx, my, ""); }
     }
     // The page sinks into its own colour under the bar once scrolled; at
     // the top of a picture only a light shade (the bar reads on it).
@@ -1120,7 +1446,7 @@ export component HomePage inherits Rectangle {
             }
             t4 := TabChip {
                 label: "Моё";
-                on: root.tab == 4;
+                on: root.tab == 4 || root.tab == 6;
                 bare: root.native-bar;
                 mid: root.bar-mid;
                 clicked => { root.pick-tab(4); }

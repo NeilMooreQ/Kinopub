@@ -77,6 +77,49 @@ pub fn open(app: &Rc<App>, id: i64) {
 /// (unless anonymous) as toggles where its mark differs.
 pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bool) {
     let Some(item) = app.detail.borrow().item.clone() else { return };
+    mark_in(app, &item, season, number, watched);
+    // The page again from the item kept, with the marks over it.
+    let generation = app.detail.borrow().generation;
+    show(app, generation, item, true);
+    crate::home::progress_changed(app);
+    crate::home::bookmarks_changed(app);
+    crate::library_sync::mine();
+}
+
+/// A film marked from its card (its page not open), as from its page. Its
+/// videos not known here: the film's one.
+pub fn mark_film(app: &Rc<App>, id: i64, watched: bool) {
+    let Some(item) = film(app, id) else { return };
+    mark_in(app, &item, None, None, watched);
+    crate::home::progress_changed(app);
+    crate::home::bookmarks_changed(app);
+    crate::library_sync::mine();
+}
+
+/// A film seen to the end (all its videos), as its page shows it.
+pub fn film_watched(app: &Rc<App>, id: i64) -> bool {
+    film(app, id).is_some_and(|i| i.videos.iter().all(watched))
+}
+
+/// A film as kept, with this computer's marks over kino.pub's.
+fn film(app: &Rc<App>, id: i64) -> Option<Item> {
+    let mut item = app.library.detail(id).or_else(|| app.client.item_cached(id)).or_else(|| app.library.item(id))?;
+    if item.videos.is_empty() {
+        item.videos.push(Video { number: 1, ..Default::default() });
+    }
+    overlay(app, &mut item, false);
+    Some(item)
+}
+
+/// The id of the title open (or last open).
+pub fn open_id(app: &Rc<App>) -> i64 {
+    app.detail.borrow().id
+}
+
+/// Marks into the library at once and, unless anonymous, to kino.pub as
+/// toggles where its mark differs: an episode, a season (`number` none), the
+/// film (`season` none).
+fn mark_in(app: &Rc<App>, item: &Item, season: Option<i32>, number: Option<i32>, watched: bool) {
     let mut targets: Vec<(i32, &Video)> = Vec::new();
     match season {
         Some(s) => {
@@ -115,12 +158,6 @@ pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bo
     if !crate::settings::anonymous() {
         crate::library_sync::outbox();
     }
-    // The page again from the item kept, with the marks over it.
-    let generation = app.detail.borrow().generation;
-    show(app, generation, item, true);
-    crate::home::progress_changed(app);
-    crate::home::bookmarks_changed(app);
-    crate::library_sync::mine();
 }
 
 /// The season shown, saved on disk (checks).
@@ -266,6 +303,7 @@ fn show(app: &Rc<App>, generation: u64, mut item: Item, fresh: bool) {
         logo: if again { old.logo.clone() } else { Default::default() },
         has_logo: again && old.has_logo,
     });
+    ui.set_detail_listed(crate::lists::listed(app, item.id));
     ui.set_detail_loading(false);
     ui.set_detail_error("".into());
     let art = if item.posters.wide.is_empty() { &item.posters.big } else { &item.posters.wide };
@@ -537,30 +575,6 @@ pub fn save(app: &Rc<App>) {
     if let Some(ui) = app.ui.upgrade() {
         let mut d = ui.get_detail();
         d.saved = on;
-        ui.set_detail(d);
-    }
-}
-
-pub fn save_in(app: &Rc<App>, index: i32) {
-    let id = app.detail.borrow().id;
-    if let Some((folder, _)) = app.library.folders().get(index.max(0) as usize) {
-        toggle(app, *folder, id);
-    }
-    save(app);
-}
-
-fn toggle(app: &Rc<App>, folder: i64, item: i64) {
-    let inside = !app.library.folders_of(item).contains(&folder);
-    app.library.set_in_folder(folder, item, inside);
-    if !crate::settings::anonymous() {
-        let path = if inside { "post:bookmarks/add" } else { "post:bookmarks/remove-item" };
-        app.library.queue(path, &[("item", item.to_string()), ("folder", folder.to_string())]);
-        crate::library_sync::outbox();
-    }
-    crate::home::bookmarks_changed(app);
-    if let Some(ui) = app.ui.upgrade() {
-        let mut d = ui.get_detail();
-        d.saved = !app.library.folders_of(item).is_empty();
         ui.set_detail(d);
     }
 }

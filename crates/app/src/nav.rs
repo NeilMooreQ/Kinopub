@@ -11,6 +11,8 @@ use std::{
 pub enum Place {
     Tab(usize),
     Title(i64),
+    /// An own list's page.
+    List(i64),
 }
 
 #[derive(Default)]
@@ -92,6 +94,15 @@ fn go(app: &Rc<App>, p: Place) {
             }
             if ui.get_tab() as usize != t {
                 crate::home::pick_tab(app, t);
+            }
+        }
+        Place::List(id) => {
+            if ui.get_screen() == 2 {
+                crate::detail::back(app);
+            }
+            // Deleted meanwhile: «Моё», where it was.
+            if !crate::lists::open(app, id) {
+                crate::home::pick_tab(app, crate::home::BOOKMARKS);
             }
         }
     }

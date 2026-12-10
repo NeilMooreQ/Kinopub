@@ -60,6 +60,7 @@ pub struct App {
     pub pip: pip::State,
     pub nav: nav::State,
     pub search: RefCell<search::State>,
+    pub lists: RefCell<lists::State>,
 }
 
 thread_local! {
@@ -223,7 +224,24 @@ fn wire(ui: &AppWindow, app: &Rc<App>) {
     on!(app, on_download_film, || detail::download(&app, None, None, false));
     on!(app, on_download_next, || detail::download(&app, None, None, true));
     on!(app, on_detail_save, || detail::save(&app));
-    on!(app, on_detail_save_in, |i| detail::save_in(&app, i));
+    // The own lists: «В список» on a title's page, the rows on «Моё», a
+    // list's page, a card's menu, the name sheet, the question.
+    on!(app, on_detail_lists, || lists::picker(&app));
+    on!(app, on_detail_save_in, |i| lists::pick(&app, i));
+    on!(app, on_detail_save_new, |t| lists::pick_new(&app, &t));
+    on!(app, on_list_open, |id| lists::open_text(&app, &id));
+    on!(app, on_list_new, || lists::new_list(&app, None));
+    on!(app, on_list_action, |id| lists::note_action(&app, &id));
+    on!(app, on_list_toggle, |on| lists::toggle_watched(&app, on));
+    on!(app, on_list_random, || lists::random(&app));
+    on!(app, on_list_rename, || lists::rename(&app));
+    on!(app, on_list_delete, || lists::ask_delete(&app));
+    on!(app, on_name_done, |t| lists::named(&app, &t));
+    on!(app, on_name_cancel, || lists::unnamed(&app));
+    on!(app, on_confirm_done, || lists::delete(&app));
+    on!(app, on_confirm_cancel, || lists::keep(&app));
+    on!(app, on_card_menu, |id, x, y, list| lists::menu(&app, i64::from(id), x, y, &list));
+    on!(app, on_card_menu_pick, |i| lists::picked(&app, i));
     on!(app, on_detail_play, || detail::play(&app, detail::Want::Next));
     on!(app, on_detail_play_random, || detail::play(&app, detail::Want::Random));
     on!(app, on_play_episode, |s, e| detail::play(&app, detail::Want::Episode(s, e)));
@@ -334,7 +352,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         slint::CloseRequestResponse::HideWindow
     });
     extras::set_client(client.clone());
-    let app = Rc::new(App { ui: ui.as_weak(), client, library, images: images::Loader::new(6), home: Default::default(), detail: Default::default(), player: Default::default(), pip: Default::default(), nav: Default::default(), search: Default::default() });
+    let app = Rc::new(App {
+        ui: ui.as_weak(),
+        client,
+        library,
+        images: images::Loader::new(6),
+        home: Default::default(),
+        detail: Default::default(),
+        player: Default::default(),
+        pip: Default::default(),
+        nav: Default::default(),
+        search: Default::default(),
+        lists: Default::default(),
+    });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     // Pictures for this screen's scale (the window's own once it is up).
     app.images.set_scale(chrome::system_scale());
