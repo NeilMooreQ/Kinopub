@@ -115,6 +115,44 @@ pub struct Outgoing {
     pub query: Vec<(String, String)>,
 }
 
+/// A list of the viewer's own making («Нолан», «С друзьями: документалки»).
+/// What is in it is in `lists` under [`UserList::key`]; a removed list is
+/// kept as removed (`present` false), so other computers learn of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserList {
+    /// Made from the time and chance: no two computers make the same.
+    pub id: i64,
+    pub title: String,
+    /// The order among the lists (the least first).
+    pub pos: i64,
+    /// The watched shown too (dimmed, at the end).
+    pub show_watched: bool,
+    pub present: bool,
+    /// Unix s; of two versions the later wins.
+    pub changed: i64,
+}
+
+impl UserList {
+    /// The key of what is in list `id` (in `lists`).
+    pub fn key(id: i64) -> String {
+        format!("u/{id}")
+    }
+
+    /// The list a `lists` key means, if it is an own list's.
+    pub fn id_of(key: &str) -> Option<i64> {
+        key.strip_prefix("u/").and_then(|d| d.parse().ok()).filter(|id| *id > 0)
+    }
+}
+
+/// A new own list's id: the time in ms and twelve bits of chance (unique
+/// between computers, and below 2^53).
+fn new_list_id() -> i64 {
+    use std::hash::BuildHasher;
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    let chance = std::collections::hash_map::RandomState::new().hash_one(std::time::Instant::now()) as i64 & 0xFFF;
+    (ms << 12) | chance
+}
+
 fn db_err(e: rusqlite::Error) -> Error {
     Error::Library(e.to_string())
 }
@@ -199,7 +237,7 @@ impl Library {
         {
             let db = fresh.db.lock().unwrap();
             if db.execute("ATTACH DATABASE ?1 AS old", params![old.to_string_lossy()]).is_ok() {
-                for t in ["progress", "folders", "folder_items", "outbox", "details", "posters", "lists", "meta"] {
+                for t in ["progress", "folders", "folder_items", "outbox", "details", "posters", "lists", "user_lists", "meta"] {
                     if let Err(e) = db.execute(&format!("INSERT OR IGNORE INTO main.{t} SELECT * FROM old.{t}"), []) {
                         eprintln!("library: {t} not saved: {e}");
                     }
@@ -243,6 +281,8 @@ impl Library {
              CREATE TABLE IF NOT EXISTS posters(imdb INTEGER PRIMARY KEY, url TEXT NOT NULL, fetched INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, query TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS lists(list TEXT NOT NULL, item INTEGER NOT NULL, present INTEGER NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY(list, item));
+             CREATE TABLE IF NOT EXISTS user_lists(id INTEGER PRIMARY KEY, title TEXT NOT NULL, pos INTEGER NOT NULL,
+                 show_watched INTEGER NOT NULL, present INTEGER NOT NULL, changed INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS items_updated_id ON items(updated, id);
              CREATE INDEX IF NOT EXISTS details_fetched_id ON details(fetched, id);
@@ -816,6 +856,115 @@ impl Library {
             > 0
     }
 
+    // ---- the viewer's own lists ----
+
+    /// A new own list (first among the lists): its id.
+    pub fn create_list(&self, title: &str) -> i64 {
+        let id = new_list_id();
+        let db = self.lock();
+        let first: i64 = db.query_row("SELECT COALESCE(MIN(pos), 1) FROM user_lists WHERE present = 1", [], |r| r.get(0)).unwrap_or(1);
+        let _ = db.execute(
+            "INSERT INTO user_lists(id, title, pos, show_watched, present, changed) VALUES (?1, ?2, ?3, 0, 1, ?4)",
+            params![id, title.trim(), first - 1, now()],
+        );
+        id
+    }
+
+    /// A list's name, view or presence changed here (its `changed` moves on,
+    /// past any version from elsewhere).
+    fn change_list(&self, id: i64, set: &str, value: &dyn rusqlite::ToSql) {
+        let db = self.lock();
+        let _ = db.execute(&format!("UPDATE user_lists SET {set} = ?2, changed = max(?3, changed + 1) WHERE id = ?1"), params![id, value, now()]);
+    }
+
+    pub fn rename_list(&self, id: i64, title: &str) {
+        self.change_list(id, "title", &title.trim());
+    }
+
+    pub fn set_show_watched(&self, id: i64, on: bool) {
+        self.change_list(id, "show_watched", &on);
+    }
+
+    /// The list goes (kept as removed), and what was in it is taken out (the
+    /// titles themselves stay where else they are).
+    pub fn remove_list(&self, id: i64) {
+        self.change_list(id, "present", &false);
+        let db = self.lock();
+        let _ = db.execute(
+            "UPDATE lists SET present = 0, changed = max(?2, changed + 1) WHERE list = ?1 AND present = 1",
+            params![UserList::key(id), now()],
+        );
+    }
+
+    fn user_list_row(r: &rusqlite::Row) -> rusqlite::Result<UserList> {
+        Ok(UserList {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            pos: r.get(2)?,
+            show_watched: r.get::<_, i64>(3)? != 0,
+            present: r.get::<_, i64>(4)? != 0,
+            changed: r.get(5)?,
+        })
+    }
+
+    /// The own lists, in their order (the newest first among equals).
+    pub fn user_lists(&self) -> Vec<UserList> {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT id, title, pos, show_watched, present, changed FROM user_lists WHERE present = 1 ORDER BY pos, changed DESC") else {
+            return vec![];
+        };
+        st.query_map([], Self::user_list_row).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn user_list(&self, id: i64) -> Option<UserList> {
+        let db = self.reader();
+        db.query_row("SELECT id, title, pos, show_watched, present, changed FROM user_lists WHERE id = ?1 AND present = 1", params![id], Self::user_list_row).ok()
+    }
+
+    /// What is in list `id`: (title, when it was put there), the last put
+    /// first (of two in the same second, the one written later).
+    pub fn list_members(&self, id: i64) -> Vec<(i64, i64)> {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT item, changed FROM lists WHERE list = ?1 AND present = 1 ORDER BY changed DESC, rowid DESC") else {
+            return vec![];
+        };
+        st.query_map(params![UserList::key(id)], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// The own lists a title is in.
+    pub fn lists_of(&self, item: i64) -> Vec<i64> {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT list FROM lists WHERE item = ?1 AND present = 1 AND list LIKE 'u/%'") else { return vec![] };
+        st.query_map(params![item], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().filter_map(|k| UserList::id_of(&k)).collect()).unwrap_or_default()
+    }
+
+    /// The own lists changed after `t` (the removed too).
+    pub fn user_lists_since(&self, t: i64) -> Vec<UserList> {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT id, title, pos, show_watched, present, changed FROM user_lists WHERE changed > ?1") else { return vec![] };
+        st.query_map(params![t], Self::user_list_row).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// An own list from elsewhere, kept only if newer: true if it was.
+    pub fn put_user_list_newer(&self, l: &UserList) -> bool {
+        let db = self.lock();
+        db.execute(
+            "INSERT INTO user_lists(id, title, pos, show_watched, present, changed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET title = ?2, pos = ?3, show_watched = ?4, present = ?5, changed = ?6 WHERE ?6 > user_lists.changed",
+            params![l.id, l.title, l.pos, l.show_watched as i64, l.present as i64, l.changed],
+        )
+        .unwrap_or(0)
+            > 0
+    }
+
+    /// What went in or out of the own lists after `t`: (key, title, present,
+    /// changed).
+    pub fn members_since(&self, t: i64) -> Vec<(String, i64, bool, i64)> {
+        let db = self.reader();
+        let Ok(mut st) = db.prepare_cached("SELECT list, item, present, changed FROM lists WHERE list LIKE 'u/%' AND changed > ?1") else { return vec![] };
+        st.query_map(params![t], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0, r.get(3)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
     /// Films watched to the end, the last first.
     pub fn watched_films(&self, limit: usize) -> Vec<i64> {
         let db = self.reader();
@@ -839,7 +988,7 @@ impl Library {
     /// server): the places, the lists and what was synced go.
     pub fn clear_mine(&self) {
         let db = self.lock();
-        let _ = db.execute_batch("DELETE FROM progress; DELETE FROM lists; DELETE FROM meta WHERE key LIKE 'me_%';");
+        let _ = db.execute_batch("DELETE FROM progress; DELETE FROM lists; DELETE FROM user_lists; DELETE FROM meta WHERE key LIKE 'me_%';");
     }
 
     /// Titles watched on this computer, newest first (each once, its last
@@ -1071,6 +1220,86 @@ mod mine_tests {
         assert!(lib.progress_since(50).is_empty());
         lib.clear_mine();
         assert!(lib.progress(1).is_empty());
+    }
+
+    #[test]
+    fn own_lists_are_made_named_and_removed() {
+        let lib = Library::in_memory().unwrap();
+        let nolan = lib.create_list("  Нолан ");
+        let docs = lib.create_list("С друзьями: документалки");
+        assert_ne!(nolan, docs);
+        assert!(nolan > 0 && nolan < 1 << 53);
+        // The newest first; names trimmed.
+        let names: Vec<String> = lib.user_lists().into_iter().map(|l| l.title).collect();
+        assert_eq!(names, vec!["С друзьями: документалки", "Нолан"]);
+        lib.rename_list(nolan, "Нолан и аниме");
+        lib.set_show_watched(nolan, true);
+        let l = lib.user_list(nolan).unwrap();
+        assert_eq!((l.title.as_str(), l.show_watched), ("Нолан и аниме", true));
+        // What is in a list: the last put first; a title can be in several.
+        lib.set_listed(&UserList::key(nolan), 10, true);
+        lib.set_listed(&UserList::key(nolan), 11, true);
+        lib.set_listed(&UserList::key(docs), 10, true);
+        assert_eq!(lib.list_members(nolan).iter().map(|m| m.0).collect::<Vec<_>>(), vec![11, 10]);
+        let mut of10 = lib.lists_of(10);
+        of10.sort();
+        let mut both = vec![nolan, docs];
+        both.sort();
+        assert_eq!(of10, both);
+        // Removed: gone from the lists, its titles out of it, kept as removed.
+        lib.remove_list(nolan);
+        assert!(lib.user_list(nolan).is_none());
+        assert_eq!(lib.user_lists().len(), 1);
+        assert!(lib.list_members(nolan).is_empty());
+        assert_eq!(lib.lists_of(10), vec![docs]);
+        assert!(lib.user_lists_since(0).iter().any(|l| l.id == nolan && !l.present));
+        assert!(lib.members_since(0).iter().any(|m| m.0 == UserList::key(nolan) && m.1 == 10 && !m.2));
+        // Someone else at this computer: none of it.
+        lib.clear_mine();
+        assert!(lib.user_lists_since(0).is_empty());
+        assert!(lib.members_since(0).is_empty());
+    }
+
+    #[test]
+    fn own_lists_merge_by_the_later_change() {
+        let lib = Library::in_memory().unwrap();
+        let id = lib.create_list("Мелодрамы");
+        let mine = lib.user_list(id).unwrap();
+        // An older version from elsewhere loses; a newer one wins.
+        assert!(!lib.put_user_list_newer(&UserList { title: "Старое".into(), changed: mine.changed - 10, ..mine.clone() }));
+        assert_eq!(lib.user_list(id).unwrap().title, "Мелодрамы");
+        assert!(lib.put_user_list_newer(&UserList { title: "С женой".into(), changed: mine.changed + 10, ..mine.clone() }));
+        assert_eq!(lib.user_list(id).unwrap().title, "С женой");
+        // A list made elsewhere comes in whole.
+        let there = UserList { id: 42, title: "Аниме".into(), pos: 5, show_watched: false, present: true, changed: 7 };
+        assert!(lib.put_user_list_newer(&there));
+        assert_eq!(lib.user_list(42), Some(there));
+        // A change here after one from elsewhere still moves past it.
+        assert!(lib.put_user_list_newer(&UserList { title: "Будущее".into(), changed: now() + 100, ..lib.user_list(id).unwrap() }));
+        lib.rename_list(id, "Сейчас");
+        let l = lib.user_list(id).unwrap();
+        assert_eq!(l.title, "Сейчас");
+        assert!(l.changed > now() + 100);
+        assert_eq!(UserList::id_of(&UserList::key(id)), Some(id));
+        assert_eq!(UserList::id_of("follows"), None);
+        assert_eq!(UserList::id_of("u/x"), None);
+    }
+
+    #[test]
+    fn own_lists_survive_a_rebuild() {
+        let dir = std::env::temp_dir().join(format!("kinopub-lists-{}", new_list_id()));
+        let path = dir.join("library.db");
+        {
+            let lib = Library::open(&path).unwrap();
+            let id = lib.create_list("Нолан");
+            lib.set_listed(&UserList::key(id), 10, true);
+        }
+        let lib = Library::rebuild(&path).unwrap();
+        let lists = lib.user_lists();
+        assert_eq!(lists.iter().map(|l| l.title.as_str()).collect::<Vec<_>>(), vec!["Нолан"]);
+        assert_eq!(lib.list_members(lists[0].id).iter().map(|m| m.0).collect::<Vec<_>>(), vec![10]);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
