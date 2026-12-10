@@ -238,13 +238,12 @@ export component AppWindow inherits Window {
         root.toast-on = true;
         toast-timer.restart();
     }
+    // Runs while the toast shows (restart() alone never starts a timer
+    // not started yet: the toast stayed).
     toast-timer := Timer {
         interval: 2200ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.toast-on = false;
-        }
+        running: root.toast-on;
+        triggered => { root.toast-on = false; }
     }
     in-out property <string> query;
     callback pick-tab(int);
