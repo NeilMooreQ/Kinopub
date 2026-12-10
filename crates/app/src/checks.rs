@@ -30,7 +30,8 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // px), `key:esc`, `key:enter`, `key:<text>` (typed);
     // `play` (where the viewer goes on), `quality:<i>` / `voice:<i>` / `out:<i>`
     // (picked from the player's menu), `seek:<share>`, `hud` (the controls shown), `jump:<±n>` / `vol:<±n>` / `mute` / `toggle` (as the keys, with their marks; `<step>@<file.png>` shoots the window a moment after), `random` (an episode), `pause`, `fail:<why>` / `spin` (the player's error, its loading), `settings`, `pip`, `pipto:<x>/<y>` (dragged there and let go), `untuck`, `full`, `min` / `hide` / `show` (the window), `dl` (the season
-    // shown, downloaded), `shot:<file.png>`; the window's rect goes to
+    // shown, downloaded), `shot:<file.png>`, `cards:<file>` (the page's
+    // titles, shelf by shelf); the window's rect goes to
     // the trace after each.
     if let Ok(list) = std::env::var("KINOPUB_OPEN_EACH") {
         let steps: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -204,6 +205,8 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         keys(&ui, what);
                     } else if let Some(path) = step.strip_prefix("shot:") {
                         player::shot_window(&ui, std::ffi::OsStr::new(path));
+                    } else if let Some(path) = step.strip_prefix("cards:") {
+                        write_cards(&ui, path);
                     } else if let Ok(id) = step.parse() {
                         detail::open(app, id);
                     }
@@ -232,6 +235,20 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                 });
             });
         }
+    }
+}
+
+/// `cards:<file>`: the page shown, a line each for its banner and its
+/// shelves: the name, a tab, its titles' ids.
+fn write_cards(ui: &AppWindow, path: &str) {
+    use slint::Model;
+    let ids = |ids: Vec<i32>| ids.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+    let mut out = format!("banner\t{}\n", ids(ui.get_heroes().iter().map(|h| h.id).collect()));
+    for s in ui.get_shelves().iter() {
+        out += &format!("{}\t{}\n", s.title, ids(s.cards.iter().map(|c| c.id).collect()));
+    }
+    if let Err(e) = std::fs::write(path, out) {
+        eprintln!("cards: {path}: {e}");
     }
 }
 

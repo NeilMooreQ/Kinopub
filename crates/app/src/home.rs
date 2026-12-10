@@ -1,12 +1,14 @@
 //! The pages under the top bar: Главная, Фильмы, Сериалы — a banner of what
-//! is watched now, then shelves — and Моё: what the viewer watches, follows
-//! and keeps for later (their own, on this computer or on the household
-//! server), then kino.pub's bookmark folders when not anonymous. Each
+//! is watched now, then shelves; Фильмы and Сериалы without anime, which
+//! has a page of its own (series and movies alike, from the catalog) — and
+//! Моё: what the viewer watches, follows and keeps for later (their own, on
+//! this computer or on the household server), then kino.pub's bookmark
+//! folders when not anonymous. Each
 //! shelf shows what was kept from the last time at once, then the fresh list
 //! from its own worker (replacing the cards only if the list changed); art
 //! follows, card by card. A page stays loaded: going back to it is instant.
 use crate::{App, Card, Hero, Shelf, on_ui, with_app};
-use kinopub_core::{Client, ContentType, Error, Feed, Item};
+use kinopub_core::{Client, ContentType, Error, Feed, Item, library::Library};
 use slint::{Model, ModelRc, VecModel};
 use std::rc::Rc;
 
@@ -33,7 +35,11 @@ enum Source {
 /// The anime page's rows.
 #[derive(Clone, Copy)]
 enum Anime {
+    /// Series, the last updated first (a new episode).
     Series,
+    /// Movies, the newest by year first.
+    NewMovies,
+    /// Movies, the most watched first.
     Movies,
     Top,
     Fresh,
@@ -44,12 +50,28 @@ fn this_year() -> i32 {
     1970 + (kinopub_core::library::now() / 31_557_600) as i32
 }
 
+/// The genre kino.pub gives anime, series and movies alike.
+const ANIME_GENRE: &str = "Аниме";
+
+/// An anime title, by its genres; from a list that comes without them
+/// («watching»), by the title's card in the catalog.
+fn is_anime(i: &Item, lib: &Library) -> bool {
+    let anime = |i: &Item| i.genres.iter().any(|g| g.title == ANIME_GENRE);
+    if i.genres.is_empty() { lib.item(i.id).is_some_and(|c| anime(&c)) } else { anime(i) }
+}
+
+/// A title on a page: Фильмы and Сериалы leave anime to its own page.
+fn shows(tab: usize, i: &Item, lib: &Library) -> bool {
+    !matches!(tab, MOVIES | SERIES) || !is_anime(i, lib)
+}
+
 fn anime_filter(a: Anime) -> kinopub_core::library::Filter {
     use kinopub_core::library::{Filter, Sort};
     let year = this_year();
-    let f = Filter { genre: "Аниме".into(), ..Default::default() };
+    let f = Filter { genre: ANIME_GENRE.into(), ..Default::default() };
     match a {
         Anime::Series => Filter { kinds: vec!["serial".into()], sort: Sort::Updated, ..f },
+        Anime::NewMovies => Filter { kinds: vec!["movie".into()], sort: Sort::Year, ..f },
         Anime::Movies => Filter { kinds: vec!["movie".into()], sort: Sort::Popular, ..f },
         Anime::Top => Filter { min_rating: 7.5, sort: Sort::Rating, ..f },
         Anime::Fresh => Filter { year_from: year - 1, sort: Sort::Popular, ..f },
@@ -96,6 +118,7 @@ fn shelves_of(tab: usize) -> Vec<(String, i32, Source)> {
         ],
         ANIME => vec![
             s("Новые серии", POSTERS, Source::Anime(Anime::Series)),
+            s("Новые фильмы", POSTERS, Source::Anime(Anime::NewMovies)),
             s("Популярное", TALL, Source::Anime(Anime::Fresh)),
             s("Высокий рейтинг", POSTERS, Source::Anime(Anime::Top)),
             s("Полнометражное", POSTERS, Source::Anime(Anime::Movies)),
@@ -318,11 +341,13 @@ fn load_banner(app: &Rc<App>, tab: usize, generation: u64) {
         return;
     }
     let per = 6 / kinds.len();
-    // Interleaved: a movie, a series, a movie...
+    let lib = app.library.clone();
     let pick = move |lists: Vec<Vec<Item>>| -> Vec<HeroData> {
-        let lists: Vec<Vec<Item>> =
-            lists.into_iter().map(|l| l.into_iter().filter(|i| !i.posters.wide.is_empty()).take(per).collect()).collect();
-        (0..per).flat_map(|i| lists.iter().filter_map(move |l| l.get(i)).map(move |it| hero(it, i))).collect()
+        let lists: Vec<Vec<Item>> = lists
+            .into_iter()
+            .map(|l| l.into_iter().filter(|i| !i.posters.wide.is_empty() && shows(tab, i, &lib)).take(per).collect())
+            .collect();
+        in_turn(&lists, per)
     };
     job(app, move |client, weak| {
         // The kept answers first (read and parsed here, not on the UI
@@ -344,6 +369,12 @@ fn load_banner(app: &Rc<App>, tab: usize, generation: u64) {
     });
 }
 
+/// Banner titles from lists of a kind each, in turn (a movie, a series, a
+/// movie…), `per` of each: each with its place in its own list.
+fn in_turn(lists: &[Vec<Item>], per: usize) -> Vec<HeroData> {
+    (0..per).flat_map(|i| lists.iter().filter_map(move |l| l.get(i)).map(move |it| hero(it, i))).collect()
+}
+
 /// Anime: all from the library, in the background (the page shows its
 /// empty rows meanwhile).
 fn load_anime(app: &Rc<App>, generation: u64, fixed: &[(String, i32, Source)]) {
@@ -358,9 +389,13 @@ fn load_anime(app: &Rc<App>, generation: u64, fixed: &[(String, i32, Source)]) {
         .collect();
     let (library, weak) = (app.library.clone(), app.ui.clone());
     crate::bg::run(move || {
-        let f = kinopub_core::library::Filter { genre: "Аниме".into(), sort: kinopub_core::library::Sort::Popular, ..Default::default() };
-        let heroes: Vec<HeroData> =
-            library.find("", &f, 60).iter().filter(|i| !i.posters.wide.is_empty()).take(6).enumerate().map(|(n, i)| hero(i, n)).collect();
+        use kinopub_core::library::{Filter, Sort};
+        // Series and movies in turn: the most watched with a wide picture.
+        let top = |kind: &str| -> Vec<Item> {
+            let f = Filter { genre: ANIME_GENRE.into(), kinds: vec![kind.into()], sort: Sort::Popular, ..Default::default() };
+            library.find("", &f, 30).into_iter().filter(|i| !i.posters.wide.is_empty()).take(3).collect()
+        };
+        let heroes = in_turn(&[top("serial"), top("movie")], 3);
         let shelves: Vec<(usize, Vec<CardData>)> =
             rows.into_iter().map(|(n, wide, a)| (n, library.find("", &anime_filter(a), 30).iter().map(|i| card(i, wide)).collect())).collect();
         on_ui(&weak, move |_| {
@@ -382,10 +417,12 @@ fn load_shelves(app: &Rc<App>, tab: usize, generation: u64, fixed: &[(String, i3
             continue;
         }
         let local_first = matches!(source, Source::Watching);
+        let lib = app.library.clone();
         job(app, move |client, weak| {
+            let keep = |i: &Item| shows(tab, i, &lib);
             // The kept answer first (read and parsed here, not on the UI
             // thread), then the fresh one.
-            let kept = fetch_cached(client, source);
+            let kept = fetch_cached(client, source, &keep);
             if local_first || kept.is_some() {
                 on_ui(&weak, move |_| {
                     with_app(|app| {
@@ -398,7 +435,7 @@ fn load_shelves(app: &Rc<App>, tab: usize, generation: u64, fixed: &[(String, i3
                     })
                 });
             }
-            match fetch(client, source) {
+            match fetch(client, source, &keep) {
                 Ok(items) => on_ui(&weak, move |_| {
                     with_app(|app| {
                         let cards: Vec<CardData> =
@@ -473,7 +510,7 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
         }
         Some(c)
     };
-    let server = fetch_cached(&app.client, Source::Watching).unwrap_or_default();
+    let server = fetch_cached(&app.client, Source::Watching, &|_| true).unwrap_or_default();
     let mut rows = vec![Row::plain("Продолжить просмотр", WIDE, continue_cards(app, &server))];
     let mut fresh: Vec<(i64, usize)> = follows.iter().filter_map(|id| news.get(id).filter(|n| n.new > 0).map(|n| (*id, n.new))).collect();
     fresh.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
@@ -594,7 +631,7 @@ pub fn progress_changed(app: &Rc<App>) {
         }
         p.generation
     };
-    let server = fetch_cached(&app.client, Source::Watching).unwrap_or_default();
+    let server = fetch_cached(&app.client, Source::Watching, &|_| true).unwrap_or_default();
     let cards = continue_cards(app, &server);
     show_shelf(app, HOME, generation, 0, cards, true);
 }
@@ -645,31 +682,65 @@ fn refresh_mine(app: &Rc<App>) {
     show_mine(app, generation, true);
 }
 
-/// What was kept from the last time, if anything.
-fn fetch_cached(client: &Client, source: Source) -> Option<Vec<Item>> {
-    match source {
+/// What was kept from the last time, if anything: what `keep` lets through.
+fn fetch_cached(client: &Client, source: Source, keep: &dyn Fn(&Item) -> bool) -> Option<Vec<Item>> {
+    let mut items = match source {
         Source::Watching => {
             let mut items = client.watching_serials_cached()?;
             items.extend(client.watching_movies_cached()?);
-            Some(items)
+            items
         }
-        Source::NewEpisodes => client.watching_serials_cached(),
-        Source::Feed(feed, kind) => Some(client.feed_cached(feed, kind, 1)?.items),
-        Source::Anime(_) => None,
-    }
+        Source::NewEpisodes => client.watching_serials_cached()?,
+        Source::Feed(feed, kind) => return gather(|n| Ok(client.feed_cached(feed, kind, n)), keep).ok().flatten(),
+        Source::Anime(_) => return None,
+    };
+    items.retain(|i| keep(i));
+    Some(items)
 }
 
-fn fetch(client: &Client, source: Source) -> kinopub_core::Result<Vec<Item>> {
-    match source {
+/// The fresh list: what `keep` lets through.
+fn fetch(client: &Client, source: Source, keep: &dyn Fn(&Item) -> bool) -> kinopub_core::Result<Vec<Item>> {
+    let mut items = match source {
         Source::Watching => {
             let mut items = client.watching_serials()?;
             items.extend(client.watching_movies()?);
-            Ok(items)
+            items
         }
-        Source::NewEpisodes => client.watching_serials(),
-        Source::Feed(feed, kind) => Ok(client.feed(feed, kind, 1)?.items),
-        Source::Anime(_) => Ok(vec![]),
+        Source::NewEpisodes => client.watching_serials()?,
+        Source::Feed(feed, kind) => return Ok(gather(|n| client.feed(feed, kind, n).map(Some), keep)?.unwrap_or_default()),
+        Source::Anime(_) => return Ok(vec![]),
+    };
+    items.retain(|i| keep(i));
+    Ok(items)
+}
+
+/// A shelf's titles from a feed: as many as a page of it.
+const SHELF: usize = 20;
+
+/// A shelf's worth of a feed: what `keep` lets through of its pages in
+/// turn, until there are as many as a page or no more (at most three pages:
+/// Сериалы leaves out anime, at times most of a page). `page` gives page n,
+/// None if not kept; a page after the first that fails or is not kept ends
+/// it with what there is.
+fn gather(mut page: impl FnMut(u32) -> kinopub_core::Result<Option<kinopub_core::Page<Item>>>, keep: &dyn Fn(&Item) -> bool) -> kinopub_core::Result<Option<Vec<Item>>> {
+    let mut out: Vec<Item> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for n in 1..=3 {
+        let p = match page(n) {
+            Ok(Some(p)) => p,
+            Ok(None) if n == 1 => return Ok(None),
+            Err(e) if n == 1 => return Err(e),
+            _ => break,
+        };
+        let more = p.has_more();
+        // (A title may have moved to the next page meanwhile: once.)
+        out.extend(p.items.into_iter().filter(|i| keep(i) && seen.insert(i.id)));
+        if out.len() >= SHELF || !more {
+            break;
+        }
     }
+    out.truncate(SHELF);
+    Ok(Some(out))
 }
 
 /// A lost login goes back to the code; anything else shows over the page.
@@ -1121,5 +1192,103 @@ mod tests {
             assert!(!super::banner_of(tab).is_empty());
         }
         assert!(super::banner_of(super::BOOKMARKS).is_empty());
+    }
+
+    use kinopub_core::{Item, Named, Page, Pagination, library::Library};
+
+    /// A series `id`: anime, or a drama.
+    fn title(id: i64, anime: bool) -> Item {
+        let genre = if anime { "Аниме" } else { "Драма" };
+        Item { id, kind: "serial".into(), genres: vec![Named { id: 1, title: genre.into() }], ..Default::default() }
+    }
+
+    /// Page `n` of five: titles `ids`, the odd ones anime.
+    fn page(n: u32, ids: std::ops::RangeInclusive<i64>) -> Page<Item> {
+        Page { items: ids.map(|id| title(id, id % 2 == 1)).collect(), pagination: Pagination { current: n as i32, total: 5, ..Default::default() } }
+    }
+
+    #[test]
+    fn movies_and_series_leave_anime_to_its_page() {
+        let lib = Library::in_memory().unwrap();
+        let (anime, drama) = (title(1, true), title(2, false));
+        for tab in [super::MOVIES, super::SERIES] {
+            assert!(!super::shows(tab, &anime, &lib));
+            assert!(super::shows(tab, &drama, &lib));
+        }
+        assert!(super::shows(super::HOME, &anime, &lib));
+        // A list without genres («watching»): by the title's card.
+        lib.put_items(&[serde_json::json!({"id": 7, "type": "serial", "title": "Наруто", "genres": [{"id": 25, "title": "Аниме"}]})]).unwrap();
+        assert!(!super::shows(super::SERIES, &Item { id: 7, ..Default::default() }, &lib));
+        assert!(super::shows(super::SERIES, &Item { id: 8, ..Default::default() }, &lib));
+    }
+
+    #[test]
+    fn a_shelf_fills_from_the_next_pages() {
+        let no_anime = |i: &Item| i.id % 2 == 0;
+        // Half anime: three pages (two titles moved to the second meanwhile).
+        let mut asked = vec![];
+        let got = super::gather(
+            |n| {
+                asked.push(n);
+                Ok(Some(match n {
+                    1 => page(1, 1..=20),
+                    2 => page(2, 19..=38),
+                    _ => page(n, 39..=58),
+                }))
+            },
+            &no_anime,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(asked, [1, 2, 3]);
+        let ids: Vec<i64> = got.iter().map(|i| i.id).collect();
+        // As many as a page.
+        assert_eq!(ids, (2..=40).step_by(2).collect::<Vec<_>>());
+        // Nothing left out: one page.
+        let mut asked = 0;
+        let got = super::gather(
+            |n| {
+                asked += 1;
+                Ok(Some(page(n, 1..=20)))
+            },
+            &|_| true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!((asked, got.len()), (1, 20));
+    }
+
+    #[test]
+    fn the_banner_takes_kinds_in_turn() {
+        let (series, movies) = (vec![title(1, true), title(3, true), title(5, true)], vec![title(2, true)]);
+        let got: Vec<(i64, i32)> = super::in_turn(&[series, movies], 3).iter().map(|h| (h.id, h.rank)).collect();
+        assert_eq!(got, [(1, 1), (2, 1), (3, 2), (5, 3)]);
+    }
+
+    #[test]
+    fn a_shelf_takes_what_pages_there_are() {
+        let no_anime = |i: &Item| i.id % 2 == 0;
+        // As kept: the first page only.
+        let got = super::gather(|n| Ok((n == 1).then(|| page(1, 1..=20))), &no_anime).unwrap().unwrap();
+        assert_eq!(got.len(), 10);
+        assert!(super::gather(|_| Ok(None), &no_anime).unwrap().is_none());
+        // The second fails: the first's; the first fails: the error.
+        let got = super::gather(|n| if n == 1 { Ok(Some(page(1, 1..=20))) } else { Err(kinopub_core::Error::Network("off".into())) }, &no_anime);
+        assert_eq!(got.unwrap().unwrap().len(), 10);
+        assert!(super::gather(|_| Err(kinopub_core::Error::Network("off".into())), &no_anime).is_err());
+        // The last page: no more asked.
+        let mut last = page(5, 1..=6);
+        last.pagination.current = 5;
+        let mut asked = 0;
+        let got = super::gather(
+            |_| {
+                asked += 1;
+                Ok(Some(last.clone()))
+            },
+            &no_anime,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!((asked, got.len()), (1, 3));
     }
 }
