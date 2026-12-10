@@ -59,11 +59,12 @@ pub(super) fn save_position(app: &Rc<App>) {
     }
 }
 
-/// The position into the library.
+/// The position into the library. Once watched (before, or at 90 % now)
+/// it stays watched: the saves after the mark keep it.
 pub(super) fn keep(app: &Rc<App>, t: f64, watched: bool) {
     let now = app.player.now.borrow();
     let Some(now) = now.as_ref() else { return };
-    let done = watched || app.player.place.watched_sent.get() && now.video.watched == 1;
+    let done = watched || app.player.place.watched_sent.get();
     app.library.put_progress(&kinopub_core::library::Progress {
         item: now.item.id,
         season: now.season.unwrap_or(0),

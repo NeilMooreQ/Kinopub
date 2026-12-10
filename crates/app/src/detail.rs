@@ -118,6 +118,7 @@ pub fn mark(app: &Rc<App>, season: Option<i32>, number: Option<i32>, watched: bo
     let generation = app.detail.borrow().generation;
     show(app, generation, item, true);
     crate::home::progress_changed(app);
+    crate::home::bookmarks_changed(app);
     crate::library_sync::mine();
 }
 
@@ -208,12 +209,13 @@ pub fn back(app: &Rc<App>) {
     });
 }
 
-/// Home is shown again: its banner's trailer.
+/// Home is shown again: its banner's trailer; «Моё» as it is now.
 fn home_again(app: &Rc<App>, ui: &crate::AppWindow) {
     let heroes = ui.get_heroes();
     if let Some(h) = slint::Model::row_data(&heroes, ui.get_hero_index().max(0) as usize) {
         crate::player::hero_shown(app, h.id);
     }
+    crate::home::shown_again(app);
 }
 
 pub fn retry(app: &Rc<App>) {

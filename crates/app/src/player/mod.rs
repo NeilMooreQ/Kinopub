@@ -852,9 +852,11 @@ pub fn close(app: &Rc<App>) {
         }
         ui.set_screen(2);
     }
-    // The page's progress and «continue» are stale now: read them again.
+    // The page's progress, «continue» and «Моё» are stale now: read them
+    // again.
     crate::detail::refresh(app);
     crate::home::progress_changed(app);
+    crate::home::bookmarks_changed(app);
     crate::library_sync::mine();
 }
 

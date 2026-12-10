@@ -441,12 +441,19 @@ fn show_mine(app: &Rc<App>, generation: u64, done: bool) {
             return;
         }
         let Some(shelves) = p.shelves.clone() else { return };
-        p.cards.clear();
-        shelves.set_vec(vec![]);
-        for (title, style, _) in &rows {
-            let cards = Rc::new(VecModel::<Card>::default());
-            p.cards.push(cards.clone());
-            shelves.push(Shelf { title: title.as_str().into(), wide: *style == WIDE, loading: !done, cards: ModelRc::from(cards), style: *style });
+        // The same rows as shown stay (drawn again in place, their changed
+        // cards only); else the page's rows anew.
+        let same = shelves.row_count() == rows.len()
+            && p.cards.len() == rows.len()
+            && rows.iter().enumerate().all(|(n, (title, style, _))| shelves.row_data(n).is_some_and(|s| s.title.as_str() == title && s.style == *style));
+        if !same {
+            p.cards.clear();
+            shelves.set_vec(vec![]);
+            for (title, style, _) in &rows {
+                let cards = Rc::new(VecModel::<Card>::default());
+                p.cards.push(cards.clone());
+                shelves.push(Shelf { title: title.as_str().into(), wide: *style == WIDE, loading: !done, cards: ModelRc::from(cards), style: *style });
+            }
         }
     }
     for (n, (_, _, cards)) in rows.into_iter().enumerate() {
@@ -502,10 +509,13 @@ pub fn progress_changed(app: &Rc<App>) {
     show_shelf(app, HOME, generation, 0, cards, true);
 }
 
-/// The «Моё» page is rebuilt from the library next time it shows.
+/// What «Моё» shows changed in the library (a mark, a list, a film played):
+/// drawn again at once if it shows, else when it shows again.
 pub fn bookmarks_changed(app: &Rc<App>) {
-    let mut m = app.home.borrow_mut();
-    m.pages[BOOKMARKS].loaded = false;
+    app.home.borrow_mut().pages[BOOKMARKS].loaded = false;
+    if mine_shown(app) {
+        refresh_mine(app);
+    }
 }
 
 /// The viewer's own changed elsewhere (another computer, the server's
@@ -513,10 +523,34 @@ pub fn bookmarks_changed(app: &Rc<App>) {
 pub fn mine_changed(app: &Rc<App>) {
     progress_changed(app);
     bookmarks_changed(app);
-    let shown = app.ui.upgrade().is_some_and(|ui| ui.get_tab() == BOOKMARKS as i32 && ui.get_screen() == 1);
-    if shown {
-        pick_tab(app, BOOKMARKS);
+}
+
+/// Home shows again (a title's page closed over it). «Моё» changed
+/// meanwhile is drawn again where it was: the same tab is not picked again
+/// (that would start it from the top).
+pub fn shown_again(app: &Rc<App>) {
+    if mine_shown(app) && !app.home.borrow().pages[BOOKMARKS].loaded {
+        refresh_mine(app);
     }
+}
+
+fn mine_shown(app: &Rc<App>) -> bool {
+    app.ui.upgrade().is_some_and(|ui| ui.get_tab() == BOOKMARKS as i32 && ui.get_screen() == 1)
+}
+
+/// «Моё» from the library again, in place: its rows and unchanged cards
+/// stay, and so does the page's scroll.
+fn refresh_mine(app: &Rc<App>) {
+    let generation = {
+        let mut m = app.home.borrow_mut();
+        let p = &mut m.pages[BOOKMARKS];
+        if p.shelves.is_none() {
+            return;
+        }
+        p.loaded = true;
+        p.generation
+    };
+    show_mine(app, generation, true);
 }
 
 /// What was kept from the last time, if anything.
@@ -737,9 +771,22 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
         TALL => data.truncate(8),
         _ => {}
     }
-    let same = cards.row_count() == data.len()
-        && data.iter().enumerate().all(|(i, c)| cards.row_data(i).is_some_and(|r| r.id as i64 == c.id && r.badge.as_str() == c.badge));
-    if !same {
+    let same = cards.row_count() == data.len() && data.iter().enumerate().all(|(i, c)| cards.row_data(i).is_some_and(|r| r.id as i64 == c.id));
+    if same {
+        // The same titles: only their words and marks change, the art stays
+        // (no flash of the whole row after a film is played).
+        for (i, c) in data.iter().enumerate() {
+            if let Some(mut r) = cards.row_data(i)
+                && (r.badge.as_str() != c.badge || r.subtitle.as_str() != c.subtitle || r.progress != c.progress || r.rank != c.rank)
+            {
+                r.badge = c.badge.as_str().into();
+                r.subtitle = c.subtitle.as_str().into();
+                r.progress = c.progress;
+                r.rank = c.rank;
+                cards.set_row_data(i, r);
+            }
+        }
+    } else {
         cards.set_vec(vec![]);
         let logos: Vec<(i64, i64, bool)> = if style == TALL { data.iter().map(|c| (c.id, c.imdb, c.series)).collect() } else { vec![] };
         fill(app, &cards, data, wide, Target::Shelf { tab, generation, n });
