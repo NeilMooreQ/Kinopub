@@ -24,7 +24,7 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
     // KINOPUB_OPEN_EACH=<step,step,…>, a step every 4 s (checks: what
     // stalls): a title's id, `tab:<n>`, `q:<text>` (a search), `keep` (it among the last searches), `scroll:<px>`, `back`;
     // `mine`; the own lists: `list:new`, `list:name:<text>`, `list:add:<id>`, `list:open`,
-    // `list:watched:<0|1>`, `list:delete`, `list:confirm`, `lists` (the title page's
+    // `list:rename` (then `list:name:`), `list:watched:<0|1>`, `list:delete`, `list:confirm`, `lists` (the title page's
     // «В список»), `menu:<id>` / `menu:pick:<i>` (a card's menu);
     // as the mouse and the keys: `click:<x>/<y>`, `rclick:<x>/<y>` (the window's
     // px), `key:esc`, `key:enter`, `key:<text>` (typed);
@@ -174,6 +174,9 @@ pub fn start(app: &Rc<App>, ui: &AppWindow) {
                         if let Some(l) = app.library.user_lists().first() {
                             crate::lists::open(app, l.id);
                         }
+                    } else if step == "list:rename" {
+                        // The open list's name sheet.
+                        crate::lists::rename(app);
                     } else if let Some(on) = step.strip_prefix("list:watched:") {
                         ui.set_list_watched(on == "1");
                         crate::lists::toggle_watched(app, on == "1");

@@ -3,7 +3,11 @@
 //! first time, after that only what kino.pub updated. Again every 20
 //! minutes, and the outbox at once whenever something is queued.
 use crate::{AppWindow, on_ui};
-use kinopub_core::{Client, Error, library::Library, sync};
+use kinopub_core::{
+    Client, Error,
+    library::{Library, UserList},
+    sync,
+};
 use std::{
     sync::{
         Arc, Mutex, OnceLock,
@@ -212,16 +216,22 @@ fn again(lib: &Library, total: i64) -> bool {
     true
 }
 
-/// The viewer's own (places, «watched», the followed and saved lists) to the
-/// household server and back: what changed here since the last time goes,
-/// what changed elsewhere (another computer of the same name) comes; the
-/// later change wins. Then the followed series' news.
+/// The viewer's own (places, «watched», the followed and saved lists, the
+/// own lists and what is in them) to the household server and back: what
+/// changed here since the last time goes, what changed elsewhere (another
+/// computer of the same name) comes; the later change wins. Then the news of
+/// the followed series and of those in the own lists.
 pub fn me_sync(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) {
     use serde_json::{Value, json};
     if client.via().is_none() {
         return;
     }
     let pushed: i64 = lib.meta("me_pushed").and_then(|v| v.parse().ok()).unwrap_or(0);
+    // The own lists go by their own mark: a server from before them takes
+    // them in silence and drops them, so they go again until a server
+    // answers with lists of its own (made before an update, they still get
+    // there after it).
+    let lists_pushed: i64 = lib.meta("me_lists_pushed").and_then(|v| v.parse().ok()).unwrap_or(0);
     let pulled: i64 = lib.meta("me_pulled").and_then(|v| v.parse().ok()).unwrap_or(0);
     // Changes of this very second may still come: sent again next time.
     let upto = kinopub_core::library::now() - 1;
@@ -231,7 +241,26 @@ pub fn me_sync(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) {
         .map(|p| json!({ "item": p.item, "season": p.season, "video": p.video, "time": p.time, "duration": p.duration, "watched": p.watched, "changed": p.changed }))
         .collect();
     let list = |name: &str| -> Vec<Value> { lib.list_since(name, pushed).iter().map(|(item, present, changed)| json!({ "item": item, "present": present, "changed": changed })).collect() };
-    let body = json!({ "since": pulled, "progress": progress, "follows": list("follows"), "saved": list("saved") });
+    // The own lists (names, places, views; the removed too) and what went
+    // in or out of them.
+    let user_lists: Vec<Value> = lib
+        .user_lists_since(lists_pushed)
+        .iter()
+        .map(|l| json!({ "id": l.id, "title": l.title, "pos": l.pos, "show_watched": l.show_watched, "present": l.present, "changed": l.changed }))
+        .collect();
+    let members: Vec<Value> = lib
+        .members_since(lists_pushed)
+        .iter()
+        .map(|(list, item, present, changed)| json!({ "list": list, "item": item, "present": present, "changed": changed }))
+        .collect();
+    let body = json!({
+        "since": pulled,
+        "progress": progress,
+        "follows": list("follows"),
+        "saved": list("saved"),
+        "user_lists": user_lists,
+        "members": members,
+    });
     let Ok(answer) = client.me("me/sync", Some(&body)) else { return };
     let mut changed = false;
     for p in answer["progress"].as_array().into_iter().flatten() {
@@ -252,11 +281,32 @@ pub fn me_sync(client: &Client, lib: &Library, ui: &slint::Weak<AppWindow>) {
             changed |= lib.put_listed_newer(name, item, e["present"].as_bool().unwrap_or(true), at);
         }
     }
+    // (A server before the own lists answers without them: nothing comes.)
+    for l in answer["user_lists"].as_array().into_iter().flatten() {
+        let (Some(id), Some(at)) = (l["id"].as_i64().filter(|id| *id > 0), l["changed"].as_i64()) else { continue };
+        changed |= lib.put_user_list_newer(&UserList {
+            id,
+            title: l["title"].as_str().unwrap_or_default().to_string(),
+            pos: l["pos"].as_i64().unwrap_or(0),
+            show_watched: l["show_watched"].as_bool().unwrap_or(false),
+            present: l["present"].as_bool().unwrap_or(true),
+            changed: at,
+        });
+    }
+    for e in answer["members"].as_array().into_iter().flatten() {
+        let key = e["list"].as_str().filter(|k| UserList::id_of(k).is_some());
+        let (Some(key), Some(item), Some(at)) = (key, e["item"].as_i64(), e["changed"].as_i64()) else { continue };
+        changed |= lib.put_listed_newer(key, item, e["present"].as_bool().unwrap_or(true), at);
+    }
     lib.set_meta("me_pushed", &upto.max(pushed).to_string());
+    if answer["user_lists"].is_array() {
+        lib.set_meta("me_lists_pushed", &upto.max(lists_pushed).to_string());
+    }
     if let Some(now) = answer["now"].as_i64() {
         lib.set_meta("me_pulled", &now.to_string());
     }
-    if let Ok(f) = client.me("me/follows", None) {
+    // The followed series' news, and the own lists' series' too.
+    if let Ok(f) = client.me("me/follows?lists=1", None) {
         let f = f.to_string();
         if lib.meta("me_follows").as_deref() != Some(f.as_str()) {
             lib.set_meta("me_follows", &f);
