@@ -415,11 +415,18 @@ component HeroBanner inherits Rectangle {
                 }
             }
         }
-        // Turns every 9 s; a trailer plays to its end first.
-        Timer {
+        // Turns every 9 s; a trailer plays to its end first. Not while the
+        // banner is held (dragged), and 9 s anew after any turn by hand.
+        turn := Timer {
             interval: 9s;
-            running: root.live && root.heroes.length > 1 && !root.trailer;
+            running: root.live && root.heroes.length > 1 && !root.trailer && !drag.pressed;
             triggered => { root.current = mod(root.current + 1, root.heroes.length); }
+        }
+    }
+    changed current => {
+        // (A stopped timer is left stopped: restart() would wake it.)
+        if turn.running {
+            turn.restart();
         }
     }
 }

@@ -575,15 +575,23 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
     if same {
         return;
     }
+    // The fresh list over the kept one: the title shown stays, if it is
+    // still there (the banner does not turn by itself under the pointer).
+    let ui = app.ui.upgrade().filter(|_| app.home.borrow().tab == tab);
+    let shown = ui.as_ref().and_then(|ui| model.row_data(ui.get_hero_index().max(0) as usize)).map(|r| i64::from(r.id));
     model.set_vec(vec![]);
-    // The first title's trailer (the banner's index does not change to it).
-    if let (Some(first), Some(ui)) = (data.first(), app.ui.upgrade())
-        && app.home.borrow().tab == tab
+    if let Some(ui) = &ui
+        && !data.is_empty()
     {
-        ui.set_hero_index(0);
-        crate::player::hero_shown(app, first.id as i32);
+        let at = shown.and_then(|id| data.iter().position(|h| h.id == id)).unwrap_or(0);
+        ui.set_hero_index(at as i32);
+        // Another title: its trailer (the index may stay as it was).
+        if shown != Some(data[at].id) {
+            crate::player::hero_shown(app, data[at].id as i32);
+        }
     }
     for (i, h) in data.into_iter().enumerate() {
+        let id = h.id;
         model.push(Hero {
             id: h.id as i32,
             title: h.title.into(),
@@ -597,15 +605,17 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
             logo: Default::default(),
             has_logo: false,
         });
-        hero_logo(app, tab, generation, i, h.imdb, h.series);
+        hero_logo(app, tab, generation, i, id, h.imdb, h.series);
         crate::picture(app, &h.art, 1920, move |app, _, picture| {
             let m = app.home.borrow();
             let p = &m.pages[tab];
             if p.generation != generation {
                 return;
             }
+            // (The row may hold another title by now: the fresh list.)
             if let Some(model) = &p.heroes
                 && let Some(mut row) = model.row_data(i)
+                && i64::from(row.id) == id
             {
                 row.art = picture;
                 row.loaded = true;
@@ -615,8 +625,9 @@ fn show_heroes(app: &Rc<App>, tab: usize, generation: u64, data: Vec<HeroData>) 
     }
 }
 
-/// A big card's title as its logo, when the open databases have one.
-fn card_logo(app: &Rc<App>, target: Target, i: usize, imdb: i64, series: bool) {
+/// A big card's title `id` (card `i`) as its logo, when the open databases
+/// have one (not put if the card holds another title by then).
+fn card_logo(app: &Rc<App>, target: Target, i: usize, id: i64, imdb: i64, series: bool) {
     if imdb <= 0 || !crate::settings::get().extras {
         return;
     }
@@ -625,6 +636,7 @@ fn card_logo(app: &Rc<App>, target: Target, i: usize, imdb: i64, series: bool) {
             crate::picture(app, &logo, 600, move |app, _, picture| {
                 if let Some(cards) = target.cards(app)
                     && let Some(mut row) = cards.row_data(i)
+                    && i64::from(row.id) == id
                 {
                     row.logo = picture;
                     row.has_logo = true;
@@ -658,8 +670,10 @@ pub fn shelf_ids(app: &Rc<App>, n: usize) -> Vec<i64> {
     (0..cards.row_count()).filter_map(|i| cards.row_data(i)).map(|c| i64::from(c.id)).collect()
 }
 
-/// The banner's title as its logo, when the open databases have one.
-fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, imdb: i64, series: bool) {
+/// The banner's title `id` (row `i`) as its logo, when the open databases
+/// have one. The logo comes late: the row may hold another title by then
+/// (the kept list gave way to the fresh one), and then it is not put.
+fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, id: i64, imdb: i64, series: bool) {
     if imdb <= 0 || !crate::settings::get().extras {
         return;
     }
@@ -673,6 +687,7 @@ fn hero_logo(app: &Rc<App>, tab: usize, generation: u64, i: usize, imdb: i64, se
                 }
                 if let Some(model) = &p.heroes
                     && let Some(mut row) = model.row_data(i)
+                    && i64::from(row.id) == id
                 {
                     row.logo = picture;
                     row.has_logo = true;
@@ -726,10 +741,10 @@ fn show_shelf(app: &Rc<App>, tab: usize, generation: u64, n: usize, data: Vec<Ca
         && data.iter().enumerate().all(|(i, c)| cards.row_data(i).is_some_and(|r| r.id as i64 == c.id && r.badge.as_str() == c.badge));
     if !same {
         cards.set_vec(vec![]);
-        let logos: Vec<(i64, bool)> = if style == TALL { data.iter().map(|c| (c.imdb, c.series)).collect() } else { vec![] };
+        let logos: Vec<(i64, i64, bool)> = if style == TALL { data.iter().map(|c| (c.id, c.imdb, c.series)).collect() } else { vec![] };
         fill(app, &cards, data, wide, Target::Shelf { tab, generation, n });
-        for (i, (imdb, series)) in logos.into_iter().enumerate() {
-            card_logo(app, Target::Shelf { tab, generation, n }, i, imdb, series);
+        for (i, (id, imdb, series)) in logos.into_iter().enumerate() {
+            card_logo(app, Target::Shelf { tab, generation, n }, i, id, imdb, series);
         }
     }
     if let Some(mut s) = shelves.row_data(n)
@@ -790,14 +805,15 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
             logo: Default::default(),
             has_logo: false,
         });
+        let id = c.id;
         if imdb && c.imdb > 0 {
             match known.get(&c.imdb) {
-                Some(url) if !url.is_empty() => art(app, &crate::extras::imdb_image(url, width), width, target, i),
-                Some(_) => art(app, &c.art, width, target, i),
-                None => later.push((i, c.imdb, c.art)),
+                Some(url) if !url.is_empty() => art(app, &crate::extras::imdb_image(url, width), width, target, i, id),
+                Some(_) => art(app, &c.art, width, target, i, id),
+                None => later.push((i, id, c.imdb, c.art)),
             }
         } else {
-            art(app, &c.art, width, target, i);
+            art(app, &c.art, width, target, i, id);
         }
     }
     if later.is_empty() {
@@ -806,16 +822,16 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
     // Not asked yet: IMDb in one go, then the pictures.
     let (weak, library) = (app.ui.clone(), app.library.clone());
     crate::bg::run(move || {
-        let ids: Vec<i64> = later.iter().map(|l| l.1).collect();
+        let ids: Vec<i64> = later.iter().map(|l| l.2).collect();
         let got = crate::extras::posters(&ids);
         library.put_posters(&got);
         let got: std::collections::HashMap<i64, String> = got.into_iter().collect();
         on_ui(&weak, move |_| {
             with_app(|app| {
-                for (i, n, fallback) in later {
+                for (i, id, n, fallback) in later {
                     match got.get(&n) {
-                        Some(url) if !url.is_empty() => art(app, &crate::extras::imdb_image(url, width), width, target, i),
-                        _ => art(app, &fallback, width, target, i),
+                        Some(url) if !url.is_empty() => art(app, &crate::extras::imdb_image(url, width), width, target, i, id),
+                        _ => art(app, &fallback, width, target, i, id),
                     }
                 }
             })
@@ -824,11 +840,13 @@ pub fn fill(app: &Rc<App>, model: &Rc<VecModel<Card>>, data: Vec<CardData>, wide
 }
 
 /// A card's picture `width` px wide (twice the card: sharp on a 150–200 %
-/// screen) into card `i` of `target`.
-fn art(app: &Rc<App>, url: &str, width: u32, target: Target, i: usize) {
+/// screen) into card `i` of `target`, if it still holds title `id` (a
+/// fresh list may have put another title there meanwhile).
+fn art(app: &Rc<App>, url: &str, width: u32, target: Target, i: usize, id: i64) {
     crate::picture(app, url, width, move |app, _, picture| {
         if let Some(cards) = target.cards(app)
             && let Some(mut row) = cards.row_data(i)
+            && i64::from(row.id) == id
         {
             row.art = picture;
             row.loaded = true;
